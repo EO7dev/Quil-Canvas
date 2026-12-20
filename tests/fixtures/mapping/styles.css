@@ -1,0 +1,18 @@
+/* 🏦 */
+main { display: grid; }
+#unique { width: 302px; padding: 12px; height: 40px }
+.card { width: 302px; padding: 8px !important; height: 40px; }
+#unique { height: 40px; }
+@media (max-width: 600px) {
+  #unique { width: 302px; }
+}
+.row { padding: 1px; width: 225px; }
+#container { width: 120px; }
+button { width: inherit; }
+
+#unique { border-radius: var(--radius); }
+#unique { --radius: 8px; }
+h1 { width: 102px; width: -2px; }
+
+#unique { justify-self: center; }
+h1 { border-radius: 7px; }
