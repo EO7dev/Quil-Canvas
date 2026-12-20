@@ -31,6 +31,7 @@ The desktop app writes to [example/cards.css](example/cards.css). Run `npm run e
 | Edit mode, Interact mode or history buttons | [Toolbar](src/editor/Toolbar.tsx) |
 | Width, radius or alignment controls | [Inspector](src/editor/Inspector.tsx) |
 | Preview zoom or the resize handle | [Canvas](src/canvas/Canvas.tsx) |
+| How a rendered property maps back to source | [Read-only mapping walkthrough](docs/SOURCE-MAPPING.md) |
 | The calculation behind a resize | [Geometry](src/engine/geometry.mjs) |
 | Allowed values or CSS edits | [Rules](src/engine/rules.mjs) and [stylesheet](src/engine/stylesheet.mjs) |
 | Undo, redo or recovery after a failed save | [Editor session](src/editor/useEditor.ts) |

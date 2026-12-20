@@ -1,0 +1,213 @@
+import postcss from "postcss";
+import type { Declaration, Rule } from "postcss";
+import type {
+  Property,
+  Source,
+  Span,
+} from "../../../contracts/Quil-Engine-Contract";
+import type { Evidence } from "../inspection/browser.ts";
+import { refuse } from "./result.ts";
+
+function ambiguous(): never {
+  return refuse(
+    "AMBIGUOUS_SOURCE",
+    "Cannot prove which authored declaration owns this property.",
+    "Inspect the active rules and use a direct declaration.",
+  );
+}
+function unsupported(): never {
+  return refuse(
+    "UNSUPPORTED",
+    "Style comes from an unsupported stylesheet or cascade feature.",
+    "Select an element using plain project CSS.",
+  );
+}
+
+// Accept only plain type, class, ID, universal, descendant and child selectors.
+// Lists are expanded by the probe. No guessing specificity for functional selectors.
+function specificity(selector: string) {
+  if (!/^[a-zA-Z0-9_#. *>-]+$/.test(selector)) return unsupported();
+  const parts = selector.split(/[ >]+/);
+  return [
+    (selector.match(/#/g) || []).length,
+    (selector.match(/\./g) || []).length,
+    parts.filter((part) => /^[a-zA-Z_-]/.test(part)).length,
+  ];
+}
+function affects(name: string, property: Property) {
+  if (name === property || name === "all") return true;
+  switch (property) {
+    case "padding":
+      return name.startsWith("padding-");
+    case "border-radius":
+      return /^border-.*-radius$/.test(name);
+    case "width":
+    case "height":
+      return ["block-size", "inline-size"].includes(name);
+    case "justify-self":
+      return name === "place-self";
+    default:
+      return false;
+  }
+}
+interface Candidate {
+  source: Source;
+  decl: Declaration;
+  priority: number[];
+}
+function outranks(a: Candidate, b: Candidate) {
+  for (let i = 0; i < a.priority.length; i++) {
+    if (a.priority[i] !== b.priority[i]) return a.priority[i] > b.priority[i];
+  }
+  return true; // Last declaration in stylesheet order wins a tie.
+}
+function valueSpan(
+  source: Source,
+  decl: Declaration,
+  property: Property,
+): Span {
+  const value = decl.value;
+  if (/^(inherit|unset|revert|revert-layer|initial)$/.test(value))
+    return unsupported();
+  if (/var\(|calc\(|env\(/.test(value))
+    return refuse(
+      "DYNAMIC_SOURCE",
+      "Value is computed from an expression.",
+      "Inspect the expression at its origin.",
+    );
+  if (
+    property === "justify-self"
+      ? !/^(start|center|end)$/.test(value)
+      : !/^(?:\d+(?:\.\d+)?|\.\d+)px$/.test(value)
+  )
+    return unsupported();
+  const offset = decl.source?.start?.offset;
+  if (offset === undefined || !decl.raws.between || decl.raws.value)
+    return ambiguous();
+  const start =
+    offset +
+    decl.prop.length +
+    decl.raws.between.length +
+    (source.text.startsWith("\uFEFF") ? 1 : 0);
+  if (source.text.slice(start, start + value.length) !== value)
+    return ambiguous();
+  return { start, end: start + value.length };
+}
+export function cascade(
+  data: Evidence,
+  property: Property,
+  sources: readonly Source[],
+) {
+  if (data.blocked === "UNSUPPORTED") return unsupported();
+  if (data.blocked) return ambiguous();
+  const winners = new Map<string, Candidate>();
+  const uncertain = new Set<string>();
+  const matched = new Map<Declaration, Set<string>>();
+  for (const sheet of data.sheets) {
+    const source = sources.find((s) => s.file === sheet.file);
+    if (!source) return unsupported();
+    const rules: Rule[] = [];
+    try {
+      const root = postcss.parse(source.text, { from: undefined });
+      root.walkAtRules((at) => {
+        if (at.name !== "media") unsupported();
+      });
+      root.walkRules((rule) => {
+        rules.push(rule);
+      });
+    } catch {
+      return unsupported();
+    }
+    if (rules.length !== sheet.rules.length) return ambiguous();
+    rules.forEach((rule, i) => {
+      const { active, matches, accepted, important } = sheet.rules[i];
+      if (!active) return;
+      if (rule.selectors.length !== matches.length) return ambiguous();
+      const declarations = rule.nodes.filter(
+        (d) => d.type === "decl" && d.prop.toLowerCase() === property,
+      );
+      // CSSOM drops invalid declarations and collapses fallbacks. Without
+      // an exact declaration position there is no safe source binding.
+      const dropped =
+        declarations.length > 0 &&
+        (declarations.length !== 1 ||
+          !accepted.includes(property) ||
+          (declarations[0].type === "decl" &&
+            Boolean(declarations[0].important) !==
+              important.includes(property)));
+      for (const decl of rule.nodes) {
+        if (decl.type !== "decl") continue;
+        if (decl.prop.includes("\\")) return unsupported();
+        const name = decl.prop.toLowerCase();
+        if (!affects(name, property)) continue;
+        for (const match of matches) {
+          const priority = [
+            Number(decl.important === true),
+            ...specificity(match.selector),
+          ];
+          const targets = matched.get(decl) ?? new Set<string>();
+          matched.set(decl, targets);
+          const candidate = { source, decl, priority };
+          for (const id of match.ids) {
+            if (dropped || name !== property) uncertain.add(id);
+            targets.add(id);
+            const previous = winners.get(id);
+            if (!previous || outranks(candidate, previous))
+              winners.set(id, candidate);
+          }
+        }
+      }
+    });
+  }
+  // Explicit inherit follows the nearest ancestor's winning declaration.
+  // None of the MVP properties inherit implicitly. Never invent an owner.
+  function owner(start: string) {
+    let id: string | undefined = start;
+    while (id) {
+      if (
+        uncertain.has(id) ||
+        data.animated.includes(id) ||
+        data.overrides[id]?.some((p) => affects(p, property))
+      )
+        return ambiguous();
+      const rule = winners.get(id);
+      if (rule?.decl.value.toLowerCase() !== "inherit") return rule;
+      id = data.parents[id];
+    }
+  }
+  const winner = owner(data.instance);
+  if (!winner)
+    refuse(
+      "UNMAPPED",
+      "No direct CSS declaration was found.",
+      "Select a property set in an approved stylesheet.",
+    );
+  const { source, decl } = winner;
+  for (const id of matched.get(decl) ?? [])
+    if (uncertain.has(id)) return ambiguous();
+  const span = valueSpan(source, decl, property);
+  const affected = Array.from(winners.keys()).filter((id) => {
+    const candidate = winners.get(id)!;
+    if (
+      candidate.decl !== decl &&
+      candidate.decl.value.toLowerCase() !== "inherit"
+    )
+      return false;
+    return owner(id)?.decl === decl;
+  });
+  // A child may inherit via an inline override even without a rule of its
+  // own. Do not undercount impact when inheritance cannot be ruled out.
+  const impact = new Set(affected);
+  for (const [child, parent] of Object.entries(data.parents)) {
+    if (!impact.has(parent)) continue;
+    const value = winners.get(child)?.decl.value;
+    if (
+      uncertain.has(child) ||
+      data.animated.includes(child) ||
+      data.overrides[child]?.some((name) => affects(name, property)) ||
+      (value && /var\(|env\(|revert|\\/i.test(value))
+    )
+      return ambiguous();
+  }
+  return { source, span, affected };
+}
