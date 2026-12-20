@@ -1,0 +1,31 @@
+import { build } from "esbuild";
+import { readFileSync, mkdirSync, writeFileSync } from "node:fs";
+const bundle = async (entry, define = {}) => {
+  const { outputFiles } = await build({
+    entryPoints: [entry],
+    define,
+    bundle: true,
+    write: false,
+    outdir: "dist",
+    minify: true,
+    loader: { ".woff2": "dataurl", ".woff": "dataurl" },
+  });
+  return (ext) => outputFiles.find((f) => f.path.endsWith(ext)).text;
+};
+const app = await bundle("example/cards.tsx");
+const script = (js) =>
+  "<script>" + js.replaceAll(/<\/script/gi, "<\\/script") + "</script>";
+const frame =
+  "<style>" +
+  app(".css") +
+  '</style><style id="rules"></style><div id="root"></div>' +
+  script(app(".js"));
+const studio = await bundle("src/main.tsx", {
+  FRAME: JSON.stringify(frame),
+  SOURCE: JSON.stringify(readFileSync("example/cards.css", "utf8")),
+});
+mkdirSync("dist", { recursive: true });
+writeFileSync(
+  "dist/index.html",
+  `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; font-src data:; frame-src 'self' about:"><title>Quil · Card studio</title><style>${studio(".css")}</style><div id="app"></div>${script(studio(".js"))}</html>`,
+);

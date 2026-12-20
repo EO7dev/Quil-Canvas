@@ -1,0 +1,10 @@
+#operating {
+  width: 302px;
+  border-radius: 22px;
+  justify-self: center;
+}
+#reserve {
+  width: 280px;
+  border-radius: 14px;
+  justify-self: start;
+}
