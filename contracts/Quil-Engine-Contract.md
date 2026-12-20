@@ -1,0 +1,232 @@
+# Quil Canvas · Ten-module engine contract
+
+**Version 0.1 · Proposed for review · 20 December 2026**
+
+**Product promise.** Open a trusted local React application, select a rendered element, edit its appearance and see the real source change during the gesture. Release to save. Reopen the project outside Quil and see the same result.
+
+**Audience.** Engine, desktop and UI contributors. The companion [TypeScript declarations](Quil-Engine-Contract.d.ts) define the message shapes. This document defines their meaning, sequence, invariants and tests. Both are design specifications. Neither changes the runtime.
+
+**Baseline.** [Quil-Canvas at 14e7673](https://github.com/EO7dev/Quil-Canvas/tree/14e7673a69be002b9899a3bbae1ef632c14c65d7) edits two known cards inside a bundled preview. It already demonstrates live width, radius, alignment, history and a checked file write. External projects, general source mapping and verified rebuilds are targets for this contract. The demo’s two IDs, 360px track and sizing limits belong to that example.
+
+## 1. What the MVP guarantees
+
+| Decision | Contract |
+|---|---|
+| Platform | Local-first Electron desktop. The project runs with its own development server and dependencies. Chromium displays the result. |
+| First editable target | Trusted React/Vite projects using JS, JSX, TS or TSX, direct CSS declarations and literal JSX text. Use the desktop filesystem for durable edits. |
+| First complete operation | Resize one element with an explicit pixel width. Verify the saved source, rendered result and unaffected sibling. Then add height, uniform radius, uniform padding, literal text and supported alignment. |
+| Placement | Start, Center and End inside the selected item’s existing independent grid cell. Only the selected item's horizontal self-alignment may change. |
+| Source authority | The project files define the committed interface. One in-memory draft represents an active gesture. A temporary DOM style alone never counts as a save. |
+| Unsupported cases | Keep interaction and inspection available where possible. Disable the affected control with a reason. Generated files, dependency internals, dynamic bindings and ambiguous ownership are read-only. |
+| Deferred | Free movement, reordering, reparenting, arbitrary offsets, multi-file commits, automatic merging, untrusted execution, AI generation and agent enforcement. |
+
+**Scope of verification.** A verified edit proves the specified checks for the recorded revision, mounted targets and tested viewports. It cannot prove that every unvisited route or future data state is unchanged. Show known shared impact and any limits before accepting a shared edit.
+
+## 2. How to navigate the engine
+
+A **port** is the small set of operations a module exposes to its callers. The proposed home for each module is `src/engine/<module>/`. Keep the public facade in `src/engine/index.ts`. Desktop adapters own privileged operations. Framework adapters supply build and source information. Canvas and inspector components issue the same editing commands.
+
+| ID | Module | Owns | May use |
+|---|---|---|---|
+| M01 | Project | Workspace discovery, file identities, source reads and change events | Desktop read adapter |
+| M02 | Runtime | Local server lifecycle, preview session and rebuild evidence | Project, process and preview adapters |
+| M03 | Inspection | Hit testing, measurements and mounted instance identity | Runtime bridge |
+| M04 | Mapping | Selecting the source declaration and determining its scope | Project, inspection evidence, framework adapters |
+| M05 | Layout | Constraints and permitted visual changes | Supplied observations and bindings |
+| M06 | Commands | Operation lifecycle, drafts and module coordination | Other nine ports |
+| M07 | Transformation | Minimal source patch and preview text | Parser adapters and supplied source |
+| M08 | Validation | Preflight, patch authorization and rendered verification | Project, runtime, inspection, mapping, layout and transformation |
+| M09 | Transactions | Serialization, recovery journal and source persistence | Project and private desktop writer |
+| M10 | History | Inverse patches, undo and redo stacks | Receipts, plans and recovery records |
+
+Dependencies flow through typed inputs. Lower modules never call Commands to initiate another edit. Shared types carry no runtime implementation. Commands coordinates history and transaction recovery, so neither module needs to call the other.
+
+### Public boundary
+
+The UI receives only `QuilEngine`. Project selection, runtime lifecycle and inspection have limited public methods. All source mutations go through `commands`. The renderer cannot send a filesystem path, a shell command, arbitrary JavaScript or a prebuilt patch as an edit.
+
+Electron’s trusted desktop layer issues folder, launch and shared-scope grants after user action. Treat all IPC payloads as untrusted even when TypeScript accepts them. Validate the sender, main frame, session, origin, exact fields, message size, value types and grant lifetime. Keep Node access out of the preview. Never interpolate project strings into shell commands. A trusted project script still runs with local privileges.
+
+### Identity and revision rules
+
+- **Project and file.** A ProjectId identifies one authorized workspace. FileId resolves to a canonical file inside that workspace. Reject traversal, symlink escapes, non-regular files, generated output and dependency directories. Recheck ownership at the write boundary.
+- **Rendered target.** A Target ties one mounted instance to a project, runtime session, document, generation and viewport. Its source site can be shared by many instances. A remount invalidates the old target even if the component name is unchanged.
+- **Source.** A Revision identifies exact file content. Retain the original bytes or a lossless equivalent. A Span uses zero-based UTF-16 offsets in the exact decoded text, inclusive start and exclusive end. Preserve encoding, line endings, comments and unrelated bytes. Reject a lossy round trip.
+- **Binding.** Capture the owning file revision, original span, dependent revisions, active style context, scope and known affected instances. A binding is valid only while that context holds.
+- **Capability.** An opaque, engine-issued ID binds one property, target, scope, constraints and dependency set. The UI cannot broaden it. Invalidate it on navigation, relevant external edits, changed layout constraints, new selection or session close. Ignore self-generated draft mutations when deciding if the original target is stale.
+- **Command.** A unique CommandId covers one gesture or history action. A TransactionId identifies a durable write attempt. Correlate events and responses by these IDs. Late results cannot update another operation’s UI.
+
+## 3. The ten module agreements
+
+### M01 · Project
+
+**Operations** — `discover`, `read`, `watch`, `close`.
+
+Inspect the selected folder without running scripts, installing dependencies or altering configuration. Detect manifests, lockfiles, candidate workspaces, available scripts and missing prerequisites. For multiple applications, return the candidates for user selection. Multiple conflicting lockfiles require resolution before launch.
+
+Return a Source containing the exact text and its revision. Watchers emit file changes or a rescan request. A watcher is a hint. Always read again before committing. Closing a project releases watchers and grants after pending writes settle.
+
+**Acceptance.** A monorepo offers the correct choices. Malformed manifests produce PROJECT_INVALID. A path escaping the chosen root fails with OUTSIDE_ROOT. Discovery leaves files and running processes unchanged.
+
+### M02 · Runtime
+
+**Operations** — `open`, `current`, `preview`, `clearPreview`, `awaitRender`, `close`.
+
+Launch only the approved script in the selected workspace, or attach to a validated local development origin. Bind the launch approval to the project, manifest revision, package manager and script. Record process ownership. A reachable URL alone is insufficient evidence that the correct project is running.
+
+An uninstrumented preview may run in interact-only mode. Enable source editing after the bridge confirms project and session identity. Tag every preview update with command and sequence. Drop earlier responses. Clearing a draft must never remove a newer one. Close only owned processes.
+
+After save, remove temporary preview overrides and wait for evidence that the running project applied the receipt’s exact source revision. A reload, timeout or successful HTTP response alone cannot provide that evidence.
+
+**Acceptance.** Detect missing dependencies, port conflicts and wrong origins. Attaching then closing leaves the external server alive. A preview crash leaves workspace controls and pending drafts available. Reject delayed acknowledgements from previous sessions.
+
+### M03 · Inspection
+
+**Operations** — `mode`, `hitTest`, `inspect`.
+
+The canvas converts workspace coordinates to viewport CSS pixels once. Inspection receives viewport coordinates and returns viewport-relative bounds. Use the same transform for handles, scrolling, zoom and pointer deltas. Ignore editor overlays during hit testing. Return a successful null for empty space.
+
+Edit mode intercepts selection gestures. Interact mode passes input to the running application. Switching modes keeps the mounted app alive. A disappeared element returns STALE_TARGET. Never select a nearby replacement automatically.
+
+**Acceptance.** Open a modal in Interact, switch to Edit, select a nested control and scroll. The outline follows the same instance. At 50% zoom a 400px viewport occupies 200 workspace pixels and retains its original breakpoint.
+
+### M04 · Mapping
+
+**Operations** — `resolve`, `invalidate`.
+
+Associate development-only JSX sites with source spans. Resolve a selected property using the active cascade, rule importance, specificity, inheritance, relevant breakpoint and source order. Record both the JSX location and actual declaration owner when they differ. Computed pixels alone cannot identify an editable rule.
+
+Distinguish component invocation, definition and mounted instance. Return a single provable source binding or an explicit failure. An instance request cannot fall back to modifying a shared selector. Shared editing requires a visible impact summary, an explicit shared request and fresh confirmation. Unknown scope remains read-only. Exclude development instrumentation from production output.
+
+**Acceptance.** Render twenty rows from one JSX expression. Selecting one row cannot silently edit all twenty. A changed stylesheet invalidates dependent mappings. A computed expression, third-party rule or unresolved cascade produces a specific reason.
+
+### M05 · Layout
+
+**Operations** — `assess`, `check`.
+
+Calculate legal changes from the owning declaration and actual layout constraints. Recheck the requested value against the current observation. Check box sizing, padding, min/max, aspect ratio, parent tracks, overflow, applicable breakpoint and known sibling impact. Return finite bounds or a reason the control is unavailable.
+
+| Existing declaration | Allowed first-version behaviour |
+|---|---|
+| Explicit pixel width or height | Edit the owned value within safe bounds. Convert border-box measurements into the declaration’s sizing model. |
+| Percentage, intrinsic size, flex growth, dynamic expression or coupled grid track | Preserve the existing declaration. Disable unsupported resizing and explain the constraint. |
+| Uniform pixel padding or corner radius | Edit only when one declaration controls the intended property. Preserve asymmetric values. |
+| Existing independent grid cell | Permit supported `justify-self` values for an item that fits. Disable alignment when there is no spare space or position is ambiguous. |
+| Existing positioning offsets | Inspect only. Never introduce offsets, transforms, sibling order or parent layout edits. |
+
+**Acceptance.** In a 360px left-to-right cell a 302px item starts at 0, 29 or 58px. Its sibling stays fixed. A width of 50% remains 50% when no relative-size adapter exists. Viewport resize and canvas zoom never patch source.
+
+### M06 · Commands
+
+**Operations** — `capabilities`, `begin`, `update`, `cancel`, `commit`, `undo`, `redo`, `status`, `verifyAgain`.
+
+Keep one active mutation per project for this first release. Return BUSY for an unrelated overlapping mutation. Inspection can continue. Acquire the permit before beginning. A disabled property returns a successful Availability with a reason. A failed inspection returns a failed Result.
+
+Freeze the starting source, geometry and revision at begin. Each update describes the absolute desired value, uses a strictly increasing sequence and produces a draft from the original source. Never apply pointer deltas cumulatively. During a gesture update source and live view in memory. The final commit must reference the latest accepted sequence.
+
+Escape, pointer cancellation and lost capture cancel before persistence begins. Once persistence begins, report pending status until the outcome is known. A late cancellation cannot claim a write was prevented. A repeated identical request returns its known outcome or pending status. Reusing an ID for different work returns ID_REUSED. A no-op creates no write or history entry.
+
+**Acceptance.** A drag with 150 updates creates one write and one undo entry. A delayed update cannot replace a newer draft. Duplicate release cannot write twice. Escape restores both draft and preview.
+
+### M07 · Transformation
+
+**Operations** — `create`, `apply`.
+
+Produce one minimal replacement in one file. The patch includes the exact expected original substring, span and base revision. Use a CSS parser for CSS declarations and a JSX-aware parser for literal text. Escape inserted text so that braces, markup and quotes remain literal where appropriate. Never interpret text input as executable expressions.
+
+Applying a patch is pure. It returns proposed source text with no disk access. Refuse stale revisions, mismatched original text, malformed spans, unsupported syntax and invalid units. Do not rewrite unrelated components or reformat the whole file.
+
+**Acceptance.** Changing 302px to 322px changes only those digits. A literal heading with markup characters renders as text. A dynamic translation expression remains untouched. Applying the inverse restores the original bytes.
+
+### M08 · Validation
+
+**Operations** — `preflight`, `validate`, `verify`.
+
+| Checkpoint | Required evidence | On failure |
+|---|---|---|
+| Begin | Live target, valid permit, matching scope, current dependencies and allowed file | Reject before previewing an unsafe change |
+| Before write | Exact original text and revision, authorized declaration, valid syntax, legal constraints and minimal diff | Retain the draft and identify the failed check |
+| After write | Receipt and matching render proof, refreshed target, expected computed value or text and protected sibling checks | Preserve the saved file and report saved-unverified |
+
+Only Validation issues a single-use ticket for the exact immutable plan. Transactions checks that ticket against engine-owned state. A copied or altered plan cannot reuse it. After a remount, resolve the target from its recorded site and instance evidence. If the original instance cannot be identified reliably, withhold verification.
+
+**Acceptance.** Reject an extra unrelated declaration in a proposed patch. A rebuild exception or stale render acknowledgement never displays Verified. Rechecking a confirmed save must never write it again.
+
+### M09 · Transactions
+
+**Operations** — `persist`, `recover`.
+
+Serialize writes per project. Validate the ticket, project authorization, canonical destination and all referenced revisions. Keep a durable local recovery record with the command, plan, original contents, expected new contents and transaction identity before replacement. Restrict recovery records to the owning project and keep source text out of telemetry.
+
+Write a temporary sibling file, preserve supported file metadata, flush as supported, compare the target again and replace safely. Confirm persisted bytes before issuing a receipt. File watchers and in-process locks cannot exclude all external writers. Document platform guarantees and refuse an unsafe write when a required guarantee cannot be provided. A plain compare followed by rename retains a race window.
+
+If a failure occurs after replacement may have started, classify by evidence. Confirmed original means no change. Confirmed new contents means saved. Any other result is uncertain. Never retry a write blindly or automatically restore over newer user changes.
+
+**Acceptance.** Force permission denial, a stale base, a modified dependency and interruption before and after replacement. On restart, reconcile before opening another mutation. A third version blocks automatic resolution and preserves recovery evidence.
+
+### M10 · History
+
+**Operations** — `peek`, `record`, `reconcile`. Users request undo and redo through Commands.
+
+Store one forward and one inverse patch for each confirmed edit. The inverse uses the resulting revision and the replacement’s actual length. Record receipts idempotently by transaction ID. A confirmed write belongs in history even if runtime verification fails. Keep verification state separate from source history.
+
+Undo and redo propose new revision-checked transactions through the same validation and persistence path. Move the history cursor only after a confirmed receipt. A fresh successful edit clears the redo branch. Failed or cancelled actions preserve it. If history recording fails after a save, retain the journal and block further writes until reconciliation.
+
+**Acceptance.** Undo restores exact source, including whitespace and line endings. Redo reproduces the change. An external file edit causes HISTORY_CONFLICT and leaves both file and cursor untouched. Replaying recovery twice does not duplicate history.
+
+## 4. One complete edit
+
+A developer opens a dashboard and selects a 302px card centered in a 360px cell. At 100% zoom the right edge moves 10px. Center anchoring moves the opposite edge by the same amount, so the requested width is 322px. At 50% zoom a 5px screen movement produces the same edit.
+
+| Step | Handoff | Required result |
+|---|---|---|
+| 1 | Project → Runtime | Authorized project and approved launch or attachment |
+| 2 | Runtime → Inspection | Ready frame and a live target |
+| 3 | Mapping → Layout | One owned CSS width, known scope, current revision and independent cell |
+| 4 | Layout → Commands | Permit for the selected target and legal width range |
+| 5 | Commands → Transformation | One absolute width request, tied to the active gesture |
+| 6 | Transformation → Runtime | Draft source and live preview before release |
+| 7 | Commands → Validation → Transactions | Final sequence, checked patch and one durable source write |
+| 8 | Transactions → History | Receipt and inverse operation recorded once |
+| 9 | Runtime → Validation → Commands | Fresh app render matches the receipt. Card width is 322px, left edge is 19px and the sibling stays fixed. |
+| 10 | Commands → UI | Show Verified only after all required checks pass |
+
+The same sequence applies to an inspector change. A discrete alignment click combines begin, one update and commit. A slider commits on release or completed keyboard action. Both must use identical validation.
+
+## 5. Failure and recovery contract
+
+A **Result** describes whether a read or preparation step succeeded. An **Outcome** describes what happened to the actual file. Any exception or timeout crossing a process must become a structured fault with a human-readable explanation and next action. Do not show internal stack traces, credentials or source files in user messages.
+
+| Outcome | What the user sees | Allowed recovery |
+|---|---|---|
+| unchanged | Cancelled or no change | Continue. No history entry. |
+| rejected | Change was not saved, with the specific cause | Preserve a valid draft. Re-resolve after a conflict and submit a new command after review. |
+| uncertain | Quil cannot confirm what is on disk | Block new writes. Inspect the journal and file. Never replay a possibly completed edit. |
+| saved-unverified | File saved, but the running result could not be confirmed | Keep the receipt. Fix the build or connection and verify again. Offer revision-safe undo when available. |
+| verified | Saved and checked against the running application | Continue or undo. |
+
+**Timeouts.** Losing the UI connection during commit gives the caller no proof of failure. Query status with the same command ID. If no durable evidence can establish the result, reconcile first. Do not create a second command for the same write.
+
+**Events.** The public facade emits `invalidated`, `runtime-failed` and `settled`. Commands own the authoritative outcome. Subscribe and unsubscribe with the workspace lifecycle. Ignore stale sessions. A delivery failure cannot change a persisted result.
+
+**Runtime input checks.** Reject unknown keys, absent required fields, non-finite numbers, negative dimensions, invalid units, invalid enums, malformed text, unknown commands and mismatched capabilities. Each adapter specifies actual bounds. A number within the allowed range still requires a supported declaration and scope. TypeScript alone cannot validate IPC or data at runtime.
+
+## 6. Acceptance and build sequence
+
+| Gate | Modules involved | Demonstration required before proceeding |
+|---|---|---|
+| A · Open | Project, Runtime | Open an independent React/Vite app, attach to another server, close both safely, recover from an unavailable port. |
+| B · Identify | Inspection, Mapping, Layout | Inspect a nested control and a repeated row. Report the source, scope and safe edits. Keep ambiguous controls disabled. |
+| C · Write once | All ten | Resize one card from 302px to 322px. Confirm the live diff, single persistent write, independent reload, sibling isolation, undo and redo. |
+| D · Fail safely | Commands, Validation, Transactions, History, Runtime | Inject stale responses, permissions failures, an interrupted replacement, a history failure and a failed rebuild. Check UI messages, disk, draft and history separately. |
+| E · Expand | All ten | Repeat gate C for height, padding, radius, literal text and eligible horizontal alignment. Verify each supported case at 390, 768 and 1440 CSS pixels. |
+
+Use a billing dashboard with two independent cards, repeated invoice rows, a shared button, a dialog and deterministic loading, empty, error and success states. Run it outside Quil and inside Electron at the same revision. Compare text, geometry, fonts, assets, focus and interaction. Check the production build for editor instrumentation.
+
+Retain the tested source revision, OS, architecture, runtime versions and observed results. Verify at least three independently developed React/Vite projects before broad compatibility claims. Record macOS Apple Silicon, macOS Intel, Windows and Linux separately. These are acceptance criteria. The current prototype’s passing tests cover only a subset.
+
+**Release blockers.** Any wrong-target write, unapproved scope change, silent data loss, false verification, unexpected repositioning or unrecoverable edit failure blocks release for the affected capability. Narrow the advertised support and disable that operation if it cannot be made reliable.
+
+## 7. Change control
+
+Changes to a public operation, error meaning, supported edit scope or persisted journal format require a contract revision and a matching failure test. Keep internal refactors behind the same observable behaviour. Version 0.1 assumes one active mutation per project and one source file per transaction. Revisit those limits explicitly before supporting coordinated multi-file changes.

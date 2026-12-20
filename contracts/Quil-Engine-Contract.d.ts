@@ -1,0 +1,378 @@
+/** Quil Canvas • MVP engine contract 0.1 • Design proposal, no implementation.
+ * Public application surface: QuilEngine. Everything else is a data type or
+ * an internal port. Use runtime validation at every process boundary.
+ */
+export type Id<K extends string> = string & { readonly __kind: K };
+export type ProjectId = Id<"project">;
+export type FileId = Id<"file">;
+export type Revision = Id<"file-revision">;
+export type SessionId = Id<"runtime">;
+export type InstanceId = Id<"mounted-instance">;
+export type CommandId = Id<"command">;
+export type TransactionId = Id<"transaction">;
+export type CapabilityId = Id<"capability">;
+export type Module =
+  | "project"
+  | "runtime"
+  | "inspection"
+  | "mapping"
+  | "layout"
+  | "commands"
+  | "transformation"
+  | "validation"
+  | "transactions"
+  | "history";
+export type Code =
+  | "INVALID_INPUT"
+  | "OUTSIDE_ROOT"
+  | "PROJECT_INVALID"
+  | "TRUST_REQUIRED"
+  | "RUNTIME_MISSING"
+  | "PORT_BUSY"
+  | "PREVIEW_FAILED"
+  | "BRIDGE_UNAVAILABLE"
+  | "STALE_TARGET"
+  | "UNMAPPED"
+  | "AMBIGUOUS_SOURCE"
+  | "DYNAMIC_SOURCE"
+  | "UNSUPPORTED"
+  | "UNSAFE_LAYOUT"
+  | "SCOPE_REQUIRED"
+  | "STALE_REVISION"
+  | "BUSY"
+  | "ID_REUSED"
+  | "CANCELLED"
+  | "INVALID_PATCH"
+  | "WRITE_FAILED"
+  | "RECOVERY_REQUIRED"
+  | "REBUILD_FAILED"
+  | "VERIFY_FAILED"
+  | "TIMEOUT"
+  | "HISTORY_EMPTY"
+  | "HISTORY_CONFLICT"
+  | "INTERNAL";
+export interface Fault {
+  readonly module: Module;
+  readonly code: Code;
+  readonly message: string;
+  readonly nextAction: string;
+  readonly retryable: boolean;
+  readonly command?: CommandId;
+  readonly file?: FileId;
+}
+export type Result<T> =
+  | { readonly ok: true; readonly value: T }
+  | { readonly ok: false; readonly error: Fault };
+export type Task<T> = Promise<Result<T>>;
+export type Unsubscribe = () => void;
+
+// M01 • Project
+export interface Project {
+  readonly id: ProjectId;
+  readonly label: string;
+  readonly workspace: Id<"workspace">;
+  readonly packageManager: "npm" | "pnpm" | "yarn" | "unknown";
+  readonly framework: "react-vite" | "other" | "unknown";
+  readonly scripts: readonly string[];
+  readonly warnings: readonly string[];
+}
+export interface Version {
+  readonly file: FileId;
+  readonly revision: Revision;
+}
+export interface Source extends Version {
+  readonly text: string;
+}
+export interface ProjectPort {
+  discover(folder: Id<"folder-grant">): Task<readonly Project[]>;
+  read(project: ProjectId, file: FileId): Task<Source>;
+  watch(
+    project: ProjectId,
+    notify: (change: Version | "rescan") => void,
+  ): Task<Unsubscribe>;
+  close(project: ProjectId): Task<void>;
+}
+
+// M02 • Runtime
+export type Open =
+  | {
+      readonly kind: "launch";
+      readonly script: string;
+      readonly approval: Id<"launch-grant">;
+    }
+  | { readonly kind: "attach"; readonly origin: string };
+export interface Runtime {
+  readonly project: ProjectId;
+  readonly session: SessionId;
+  readonly owned: boolean;
+  readonly origin: string;
+  readonly mode: "interact-only" | "instrumented";
+}
+export interface Frame {
+  readonly project: ProjectId;
+  readonly session: SessionId;
+  readonly document: Id<"document">;
+  readonly generation: number;
+  readonly viewport: Id<"viewport">;
+}
+export interface RenderProof {
+  readonly frame: Frame;
+  readonly applied: Version;
+  readonly transaction: TransactionId;
+}
+export interface RuntimePort {
+  open(project: ProjectId, request: Open): Task<Runtime>;
+  current(session: SessionId): Task<Frame>;
+  preview(draft: Draft): Task<void>;
+  clearPreview(command: CommandId): Task<void>;
+  awaitRender(
+    session: SessionId,
+    receipt: Receipt,
+    timeoutMs: number,
+  ): Task<RenderProof>;
+  close(session: SessionId): Task<void>;
+}
+
+// M03 • Inspection
+export interface Point {
+  readonly x: number;
+  readonly y: number;
+}
+export interface Box extends Point {
+  readonly width: number;
+  readonly height: number;
+}
+export interface Target {
+  readonly frame: Frame;
+  readonly instance: InstanceId;
+  readonly site: Id<"source-site"> | null;
+}
+export interface Observation {
+  readonly target: Target;
+  readonly bounds: Box;
+  readonly computed: Readonly<Record<string, string>>;
+  readonly parent: InstanceId | null;
+  readonly cell: Box | null;
+  readonly text: string | null;
+}
+export interface InspectionPort {
+  hitTest(frame: Frame, point: Point): Task<Target | null>;
+  inspect(target: Target): Task<Observation>;
+  mode(session: SessionId, mode: "edit" | "interact"): Task<void>;
+}
+
+// M04 • Mapping
+export type SizeProperty = "width" | "height" | "padding" | "border-radius";
+export type Alignment = "start" | "center" | "end";
+export type Change =
+  | { readonly property: SizeProperty; readonly px: number }
+  | { readonly property: "justify-self"; readonly value: Alignment }
+  | { readonly property: "text"; readonly value: string };
+export type Property = Change["property"];
+export type Scope = "instance" | "shared";
+export interface Span {
+  readonly start: number;
+  readonly end: number;
+}
+export interface Binding {
+  readonly target: Target;
+  readonly property: Property;
+  readonly owner: Version;
+  readonly span: Span;
+  readonly dependencies: readonly Version[];
+  readonly syntax: "css" | "jsx-literal";
+  readonly scope: Scope;
+  readonly affected: readonly InstanceId[];
+  readonly impactSummary: string;
+}
+export interface MappingPort {
+  resolve(
+    observation: Observation,
+    property: Property,
+    scope: Scope,
+  ): Task<Binding>;
+  invalidate(project: ProjectId, file: FileId): void;
+}
+
+// M05 • Layout
+export type Constraint =
+  | { readonly kind: "pixels"; readonly min: number; readonly max: number }
+  | { readonly kind: "alignment"; readonly options: readonly Alignment[] }
+  | { readonly kind: "text"; readonly maxLength: number };
+export interface Permit {
+  readonly capability: CapabilityId;
+  readonly property: Property;
+  readonly scope: Scope;
+  readonly constraint: Constraint;
+  readonly impactSummary: string;
+}
+export type Availability =
+  | { readonly editable: true; readonly permit: Permit }
+  | { readonly editable: false; readonly reason: Fault };
+export interface LayoutPort {
+  assess(binding: Binding, observation: Observation): Result<Permit>;
+  check(permit: Permit, change: Change, observation: Observation): Result<void>;
+}
+
+// M06 • Commands. The producer supplies intent, never a patch or file path.
+export interface Begin {
+  readonly command: CommandId;
+  readonly target: Target;
+  readonly capability: CapabilityId;
+  readonly scope: Scope;
+  readonly confirmation?: Id<"scope-confirmation">;
+}
+export interface Update {
+  readonly command: CommandId;
+  readonly sequence: number;
+  readonly change: Change;
+}
+export interface Draft {
+  readonly command: CommandId;
+  readonly sequence: number;
+  readonly target: Target;
+  readonly change: Change;
+  readonly sourcePreview: string;
+}
+export type Intent = "edit" | "undo" | "redo";
+export interface Receipt {
+  readonly transaction: TransactionId;
+  readonly command: CommandId;
+  readonly project: ProjectId;
+  readonly intent: Intent;
+  readonly before: Version;
+  readonly after: Version;
+}
+// A commit never returns a bare error without the disk outcome.
+export type Outcome =
+  | {
+      readonly state: "unchanged";
+      readonly command: CommandId;
+      readonly reason: "cancel" | "no-op";
+    }
+  | {
+      readonly state: "rejected";
+      readonly command: CommandId;
+      readonly error: Fault;
+    }
+  | {
+      readonly state: "uncertain";
+      readonly command: CommandId;
+      readonly transaction: TransactionId;
+      readonly error: Fault;
+    }
+  | {
+      readonly state: "saved-unverified";
+      readonly receipt: Receipt;
+      readonly error: Fault;
+    }
+  | {
+      readonly state: "verified";
+      readonly receipt: Receipt;
+      readonly proof: RenderProof;
+    };
+export interface CommandPort {
+  capabilities(
+    target: Target,
+    property: Property,
+    scope: Scope,
+  ): Task<Availability>;
+  begin(request: Begin): Task<void>;
+  update(request: Update): Task<Draft>;
+  cancel(command: CommandId): Task<void>;
+  commit(command: CommandId, sequence: number): Promise<Outcome>;
+  undo(project: ProjectId, command: CommandId): Promise<Outcome>;
+  redo(project: ProjectId, command: CommandId): Promise<Outcome>;
+  status(
+    command: CommandId,
+  ): Task<"editing" | "saving" | "verifying" | Outcome>;
+  verifyAgain(transaction: TransactionId): Promise<Outcome>;
+}
+
+// M07 • Transformation
+export interface Patch {
+  readonly base: Version;
+  readonly span: Span;
+  readonly expected: string;
+  readonly replacement: string;
+}
+export interface TransformationPort {
+  create(source: Source, binding: Binding, change: Change): Result<Patch>;
+  apply(source: Source, patch: Patch): Result<string>;
+}
+
+// M08 • Validation
+export type Plan =
+  | {
+      readonly intent: "edit";
+      readonly begin: Begin;
+      readonly binding: Binding;
+      readonly draft: Draft;
+      readonly patch: Patch;
+    }
+  | {
+      readonly intent: "undo" | "redo";
+      readonly command: CommandId;
+      readonly entry: Entry;
+      readonly patch: Patch;
+    };
+export interface Checked {
+  readonly ticket: Id<"validated-plan">;
+  readonly command: CommandId;
+  readonly project: ProjectId;
+  readonly plan: Plan;
+}
+export interface ValidationPort {
+  preflight(request: Begin, binding: Binding, permit: Permit): Task<void>;
+  validate(project: ProjectId, plan: Plan): Task<Checked>;
+  verify(plan: Plan, receipt: Receipt, proof: RenderProof): Task<void>;
+}
+
+// M09 • Transactions. Only this module may call the desktop source writer.
+export type WriteResult =
+  | Extract<Outcome, { state: "rejected" | "uncertain" }>
+  | { readonly state: "saved"; readonly receipt: Receipt };
+export interface Recovery {
+  readonly transaction: TransactionId;
+  readonly command: CommandId;
+  readonly result: "original-intact" | "saved" | "conflict";
+  readonly receipt?: Receipt;
+}
+export interface TransactionPort {
+  persist(checked: Checked): Promise<WriteResult>;
+  recover(project: ProjectId): Task<readonly Recovery[]>;
+}
+
+// M10 • History
+export interface Entry {
+  readonly original: Receipt;
+  readonly forward: Patch;
+  readonly inverse: Patch;
+  readonly binding: Binding;
+}
+export interface HistoryPort {
+  peek(project: ProjectId, direction: "undo" | "redo"): Result<Entry>;
+  record(receipt: Receipt, plan: Plan): Task<void>;
+  reconcile(project: ProjectId, recovery: readonly Recovery[]): Task<void>;
+}
+
+// The only public surface. Native grants are issued by the trusted desktop UI.
+export type EngineEvent =
+  | {
+      readonly type: "invalidated";
+      readonly project: ProjectId;
+      readonly file?: FileId;
+    }
+  | {
+      readonly type: "runtime-failed";
+      readonly session: SessionId;
+      readonly error: Fault;
+    }
+  | { readonly type: "settled"; readonly outcome: Outcome };
+export interface QuilEngine {
+  readonly projects: Pick<ProjectPort, "discover" | "close">;
+  readonly runtime: Pick<RuntimePort, "open" | "current" | "close">;
+  readonly inspection: InspectionPort;
+  readonly commands: CommandPort;
+  subscribe(listener: (event: EngineEvent) => void): Unsubscribe;
+}
