@@ -1,3 +1,4 @@
+import { traceWidth } from "./tailwind.ts";
 import { explain } from "./styles.ts";
 import { randomUUID } from "node:crypto";
 import type { WebContents } from "electron";
@@ -56,7 +57,7 @@ export function createMapper(
   root: string,
   files: readonly string[],
   buildInputs: readonly string[] = [],
-  options: { styles?: boolean } = {},
+  options: { styles?: boolean; tailwind?: string } = {},
 ) {
   return attempt("project", () => {
     const project = openSources(
@@ -68,13 +69,14 @@ export function createMapper(
     const {
       plugin,
       modules,
+      utilities,
       sites,
       nonce,
       invocationCandidates,
       clear,
       trackTransform,
       traceFor,
-    } = developmentPlugin(project, options.styles === true);
+    } = developmentPlugin(project, options.styles === true, options.tailwind);
     let connection = 0;
     let release: (() => void | Promise<void>) | undefined;
     async function browserProbe(
@@ -125,14 +127,23 @@ export function createMapper(
             "runtime",
           );
         const sheets = modules?.snapshot();
+        const output = utilities?.snapshot();
         const styles = Array.from(project.byPath)
           .filter(([, s]) => s.file.endsWith(".css"))
           .map(([viteId, s]) => ({
             viteId,
             file: s.file,
-            text: sheets?.get(s.file)?.text ?? s.text,
+            text:
+              output?.file === s.file
+                ? output.css
+                : (sheets?.get(s.file)?.text ?? s.text),
           }));
-        const config = { origin, nonce, styles, traceStyles: !!modules };
+        const config = {
+          origin,
+          nonce,
+          styles,
+          traceStyles: !!modules || !!utilities,
+        };
         const token = ++connection;
         const previous = release;
         release = undefined;
@@ -320,6 +331,21 @@ export function createMapper(
         };
         return {
           select,
+          tailwindWidth(observation: Observation, next: number) {
+            return attempt("mapping", async () => {
+              if (!Number.isSafeInteger(next) || next <= 0 || next > 100000)
+                return invalid();
+              const data = await refresh(observation);
+              const result = traceWidth(
+                data,
+                sites.get(data.site ?? ""),
+                output,
+                next,
+              );
+              await refresh(observation);
+              return freeze(result);
+            });
+          },
           explainStyle(
             observation: Observation,
             property: Property,

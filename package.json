@@ -16,7 +16,8 @@
     "check:scope": "node --test tests/scope.mjs",
     "check:chromium": "electron --ozone-platform=headless --disable-gpu tests/chromium.mjs",
     "check:transforms": "node --test tests/transforms.mjs",
-    "check:styles": "node --test tests/styles.mjs"
+    "check:styles": "node --test tests/styles.mjs",
+    "check:tailwind": "node --test tests/tailwind.mjs"
   },
   "dependencies": {
     "@fontsource/inter": "5.3.2",
@@ -29,6 +30,7 @@
     "@babel/parser": "7.29.21",
     "@babel/types": "7.29.20",
     "@jridgewell/sourcemap-codec": "1.6.0",
+    "@tailwindcss/vite": "4.3.5",
     "@types/react": "19.3.4",
     "@types/react-dom": "19.3.0",
     "electron": "45.8.2",
@@ -36,6 +38,7 @@
     "magic-string": "0.30.21",
     "playwright-core": "1.66.1",
     "prettier": "3.10.3",
+    "tailwindcss": "4.3.5",
     "typescript": "7.1.2",
     "vite": "8.4.4"
   }
