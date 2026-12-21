@@ -1,4 +1,4 @@
-import { callerTrace } from "./callers.ts";
+import { callerTrace, committedMount } from "./callers.ts";
 import { traceWidth } from "./tailwind.ts";
 import { explain } from "./styles.ts";
 import { randomUUID } from "node:crypto";
@@ -360,6 +360,18 @@ export function createMapper(
                   opening: { ...site.opening },
                 },
               });
+            });
+          },
+          componentMount(observation: Observation) {
+            return attempt("mapping", async () => {
+              const data = await refresh(observation);
+              const result = committedMount(
+                data,
+                sites.get(data.site ?? ""),
+                callers,
+              );
+              await refresh(observation);
+              return freeze(result);
             });
           },
           reactCaller(

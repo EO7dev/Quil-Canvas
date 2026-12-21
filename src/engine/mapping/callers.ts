@@ -247,3 +247,41 @@ export function callerTrace(
   }
   return uncertain();
 }
+
+// Component strategies may have a non-literal host class expression. Prove
+// the call separately, without treating that expression as a writable value.
+export function committedMount(
+  data: Evidence,
+  site: Site | undefined,
+  index: Callers | undefined,
+) {
+  if (!index || !site || site.tag !== data.tag) return uncertain();
+  const host = index.hosts.get(site.source.file + "@" + site.opening.start);
+  const marker = data.calls?.[data.instance];
+  if (!marker || !host) return uncertain();
+  const [id, nonce] = marker.split("/")[0].split(".");
+  const call = index.calls.get(id);
+  if (!call || call.target !== host.receiver.identity || !nonce)
+    return uncertain();
+  const domId = data.contexts?.[data.instance]?.domId;
+  const supplied = attribute(call, "id");
+  if (
+    supplied.type !== "StringLiteral" ||
+    !domId ||
+    domId !== supplied.value ||
+    member(host, attribute(host, "id")) !== "id"
+  )
+    return uncertain();
+  const mounted = data.repeated.filter((instance) =>
+    data.calls?.[instance]?.startsWith(id + "."),
+  );
+  return {
+    component: call.target,
+    caller: call.path.node.openingElement.start,
+    selected: domId,
+    instance: data.instance,
+    route: data.route ? new URL(data.route).pathname : null,
+    viewport: JSON.parse(data.viewport)[0],
+    repeated: call.repeated || mounted.length !== 1,
+  };
+}
