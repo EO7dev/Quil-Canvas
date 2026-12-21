@@ -19,6 +19,7 @@ export interface RuleEvidence {
 export interface Evidence {
   instance: string;
   site: string | null;
+  classes: string | null;
   tag: string;
   parent: string | null;
   bounds: { x: number; y: number; width: number; height: number };
@@ -45,6 +46,7 @@ export interface Evidence {
     }
   >;
   registered?: string[];
+  calls?: Record<string, string>;
   containers?: number[][];
   route?: string;
   sheetCount?: number;
@@ -111,7 +113,9 @@ export function openProbe({
 
     const data: Evidence = {
       instance: identify(el),
+      route: location.href,
       site,
+      classes: el.getAttribute("class"),
       tag: el.localName,
       parent: el.parentElement ? identify(el.parentElement) : null,
       text: el.textContent,
@@ -141,13 +145,15 @@ export function openProbe({
     if (traceStyles) {
       data.sheetCount =
         document.styleSheets.length + document.adoptedStyleSheets.length;
-      data.route = location.href;
+
       data.containers = [];
       for (let parent = el.parentElement; parent; parent = parent.parentElement)
         data.containers.push([parent.clientWidth, parent.clientHeight]);
     }
     for (const node of document.querySelectorAll("*")) {
       const id = identify(node);
+      const call = node.getAttribute("data-quil-call");
+      if (call) (data.calls ??= {})[id] = call;
       if (traceStyles) {
         const computed = getComputedStyle(node);
         (data.contexts ??= {})[id] = {

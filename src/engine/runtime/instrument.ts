@@ -1,3 +1,4 @@
+import { callerIndex, type Callers } from "./callers.ts";
 import { utilityIndex } from "./tailwind.ts";
 import { moduleIndex } from "./modules.ts";
 import { componentName, traceIndex, type Chain } from "./trace.ts";
@@ -28,6 +29,7 @@ function instrument(
   sites: Map<string, Site>,
   calls: Map<string, Invocation[]>,
   input: string,
+  callers: Callers | undefined,
   chain: {
     record: Chain;
     resolve?: (span: Span, component: string | null) => Span[];
@@ -41,6 +43,7 @@ function instrument(
   const code = new MagicString(input);
   const bom = text === input ? 0 : 1;
   const collected: Site[] = [];
+  if (!chain.record.stages.length) callers?.collect(source, ast, code, bom);
   // Collect lexical candidates only. Rendering a component never proves
   // which call site supplied its props. Never forward metadata through props.
   const imports = new Map<string, { file: string; name: string }>();
@@ -144,7 +147,9 @@ export function developmentPlugin(
   project: Sources,
   styles = false,
   entry?: string,
+  react = false,
 ) {
+  const callers = react ? callerIndex(project) : undefined;
   const utilities = entry ? utilityIndex(project, entry) : undefined;
   const modules = styles ? moduleIndex(project) : undefined;
   const calls = new Map<string, Invocation[]>();
@@ -168,6 +173,12 @@ export function developmentPlugin(
     name: "quil-read-only",
     enforce: "pre",
     apply: "serve",
+    resolveId(id) {
+      return callers?.resolveId(id);
+    },
+    load(id) {
+      return callers?.load(id);
+    },
     configResolved(config) {
       traces.configure(config);
       modules?.configure(config);
@@ -203,7 +214,7 @@ export function developmentPlugin(
       const chain = traces.take(source, id, code, environment);
       if (!chain) return;
       try {
-        return instrument(source, sites, calls, code, chain);
+        return instrument(source, sites, calls, code, callers, chain);
       } catch (error) {
         if (!chain.resolve) throw error;
         chain.record.error =
@@ -217,12 +228,14 @@ export function developmentPlugin(
     plugin,
     modules,
     utilities,
+    callers,
     sites,
     nonce,
     invocationCandidates,
     trackTransform: traces.trackTransform,
     traceFor: traces.inspect,
     clear() {
+      callers?.clear();
       traces.clear();
       sites.clear();
       calls.clear();
