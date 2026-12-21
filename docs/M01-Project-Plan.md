@@ -2,6 +2,8 @@
 
 [Parent issue #1](https://github.com/EO7dev/Quil-Canvas/issues/1) · [Engine contract](../contracts/Quil-Engine-Contract.md) · [Typed ports](../contracts/Quil-Engine-Contract.d.ts)
 
+The [v0.4 browser plan](Browser-Local-Plan.md) extends this original Electron milestone to the local Node host.
+
 ## User journey
 
 Choose a local folder, inspect the candidate applications and warnings, select a workspace and resolve package manager conflicts. Review the technologies, potential pages, components, state hints and transitions before deciding whether to run the app. Discovery leaves the application untouched. Keep the bundled example available separately.
