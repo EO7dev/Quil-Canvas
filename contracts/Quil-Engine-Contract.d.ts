@@ -399,7 +399,7 @@ export interface SharedIdentity {
 export interface SharedChoice {
   readonly scope: EditScope;
   readonly strategy: EditStrategy;
-  readonly syntax: "tailwind" | "css-variable" | "jsx-literal";
+  readonly syntax: "tailwind" | "css-variable" | "jsx-literal" | "css-in-js";
   readonly source: (Version & Span) | null;
   readonly affected: readonly string[];
   readonly overrides: readonly string[];

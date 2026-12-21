@@ -1,3 +1,4 @@
+import { inspectGenerated } from "./css-in-js.ts";
 import { callerTrace, committedMount } from "./callers.ts";
 import { traceWidth } from "./tailwind.ts";
 import { explain } from "./styles.ts";
@@ -58,7 +59,12 @@ export function createMapper(
   root: string,
   files: readonly string[],
   buildInputs: readonly string[] = [],
-  options: { styles?: boolean; tailwind?: string; react?: boolean } = {},
+  options: {
+    styles?: boolean;
+    tailwind?: string;
+    react?: boolean;
+    cssInJs?: boolean;
+  } = {},
 ) {
   return attempt("project", () => {
     const project = openSources(
@@ -83,6 +89,7 @@ export function createMapper(
       options.styles === true,
       options.tailwind,
       options.react === true,
+      options.cssInJs === true,
     );
     let connection = 0;
     let release: (() => void | Promise<void>) | undefined;
@@ -102,7 +109,11 @@ export function createMapper(
       }
       return {
         capture: (arg: { point: Point } | { instance: string }) =>
-          bridgeReply(handle.evaluate((fn, input) => fn!(input), arg)),
+          config.cssInJs
+            ? bridgeReply(
+                handle.evaluate((fn, input) => JSON.stringify(fn!(input)), arg),
+              ).then((json): Evidence | null => JSON.parse(json))
+            : bridgeReply(handle.evaluate((fn, input) => fn!(input), arg)),
         dispose: () => handle.dispose(),
       };
     }
@@ -149,7 +160,8 @@ export function createMapper(
           origin,
           nonce,
           styles,
-          traceStyles: !!modules || !!utilities,
+          traceStyles: !!modules || !!utilities || !!options.cssInJs,
+          cssInJs: !!options.cssInJs,
         };
         const token = ++connection;
         const previous = release;
@@ -360,6 +372,19 @@ export function createMapper(
                   opening: { ...site.opening },
                 },
               });
+            });
+          },
+          cssInJsWidth(observation: Observation) {
+            return attempt("mapping", async () => {
+              const data = await refresh(observation);
+              const result = inspectGenerated(
+                data,
+                sites.get(data.site ?? ""),
+                sites,
+                callers,
+              );
+              await refresh(observation);
+              return freeze(result);
             });
           },
           componentMount(observation: Observation) {

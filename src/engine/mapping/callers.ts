@@ -285,3 +285,24 @@ export function committedMount(
     repeated: call.repeated || mounted.length !== 1,
   };
 }
+
+// A direct style prop has the same ownership requirements as text. No
+// evaluating callbacks, fallbacks, conditional props or theme access here.
+export function styleCaller(
+  data: Evidence,
+  site: Site,
+  index: Callers | undefined,
+  prop: string,
+) {
+  const mount = committedMount(data, site, index);
+  if (!index || mount.repeated) return uncertain();
+  const host = index.hosts.get(site.source.file + "@" + site.opening.start);
+  const id = data.calls?.[data.instance]?.split(".")[0];
+  const call = id && index.calls.get(id);
+  if (!host || !call) return uncertain();
+  const name = member(host, attribute(host, prop));
+  const value = display(call, attribute(call, name), data.computed.width);
+  if (value.kind === "branch" || !/^\d+px$/.test(value.value.text))
+    return dynamic();
+  return value.value;
+}

@@ -193,3 +193,63 @@ test("a shared layout or a page provider leaking into Reports disables the page 
   });
   assert.match((await layout()).offers.page.reason, /Shared layout/);
 });
+
+test("a CSS-in-JS scope requires the exact live set for the selected route", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "style-receipt-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const file = join(root, "main.jsx");
+  const text = 'const Skin=styled.article({width:"320px"})';
+  await writeFile(file, text);
+  const start = text.indexOf("320px");
+  const owner = {
+    file: "main.jsx",
+    revision: revision(text),
+    expected: "320px",
+    start,
+    end: start + 5,
+  };
+  const profile = {
+    revision: owner.revision,
+    library: "@emotion/styled",
+    slots: { global: owner },
+    selected: "a",
+    page: "Billing",
+    route: "/billing",
+    slot: "root",
+    component: "Card",
+    componentUses: ["a", "b", "c"],
+    pageUses: ["a", "b"],
+    members: { "/billing": ["a", "b", "other"], "/reports": ["c"] },
+  };
+  for (const consumers of [
+    [],
+    ["a"],
+    ["b"],
+    ["a", "b", "b"],
+    ["a", "b", "c"],
+    ["a", "other"],
+  ]) {
+    const style = {
+      kind: "definition",
+      library: profile.library,
+      owner,
+      consumers,
+    };
+    const inspect = () => ({
+      selected: "a",
+      pageOwner: "Billing",
+      route: "/billing",
+      component: "Card",
+      slot: "root",
+      style,
+    });
+    const resolve = componentResolver({
+      file,
+      profile,
+      inspect,
+      render: () => assert.fail("unverified set reached compilation"),
+    });
+    await assert.rejects(resolve(), { code: "AMBIGUOUS_SOURCE" });
+  }
+  assert.equal(await readFile(file, "utf8"), text);
+});
