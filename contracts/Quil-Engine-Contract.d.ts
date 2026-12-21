@@ -1,4 +1,4 @@
-/** Quil Canvas • MVP engine contract 0.3 • Project discovery.
+/** Quil Canvas • MVP engine contract 0.4 • Browser and local runtime.
  * Public application surface: QuilEngine. Everything else is a data type or
  * an internal port. Use runtime validation at every process boundary.
  */
@@ -359,7 +359,7 @@ export interface ValidationPort {
   verify(plan: Plan, receipt: Receipt, proof: RenderProof): Task<void>;
 }
 
-// M09 • Transactions. Only this module may call the desktop source writer.
+// M09 • Transactions. Only this module may call the local source writer.
 export type WriteResult =
   | Extract<Outcome, { state: "rejected" | "uncertain" }>
   | { readonly state: "saved"; readonly receipt: Receipt };
@@ -387,7 +387,7 @@ export interface HistoryPort {
   reconcile(project: ProjectId, recovery: readonly Recovery[]): Task<void>;
 }
 
-// The only public surface. Native grants are issued by the trusted desktop UI.
+// Target engine surface. Only the trusted local host issues grants.
 export type EngineEvent =
   | {
       readonly type: "invalidated";
@@ -454,3 +454,19 @@ export type ScopeFailure = {
   readonly code: "SCOPE_REQUIRED" | "STALE_TARGET" | "INVALID_PATCH" | "RECOVERY_REQUIRED";
   readonly nextAction: "review" | "reselect" | "inspect" | "reconcile";
 };
+
+// v0.4 • Browser discovery is a strict subset of the engine. Never expose ProjectPort.
+export interface StudioProjects {
+  choose(): Task<readonly Project[]>;
+  select(id: ProjectId, manager?: Manager): Task<Catalog>;
+  rescan(id: ProjectId): Task<Catalog>;
+  close(): Task<void>;
+  listen(changed: (id: ProjectId) => void, offline: (message: string) => void): Unsubscribe;
+}
+export type StudioRequest =
+  | ["pair"] | ["changes"] | ["choose"] | ["close"]
+  | ["select", ProjectId, Manager | null] | ["rescan", ProjectId];
+export interface StudioChange {
+  readonly cursor: number;
+  readonly project: ProjectId | null;
+}

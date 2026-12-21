@@ -14,10 +14,14 @@ Quil has two interfaces on screen. The **editor** provides the toolbar, selectio
 | [example](../example) | The independent React project under edit | Editor imports |
 | [tests](../tests) | Behaviour checks across these boundaries | Application code that ships to users |
 
-## Starting the app
+## Browser and local host
+
+The [CLI](../runtime/cli.mjs) starts the [loopback host](../runtime/local.mjs). The [browser adapter](../src/storage/local.ts) pairs once and exposes only the project picker operations. The [shared discovery session](../runtime/discovery.mjs) owns one registry per connection. Electron retains its own sender checks and chooser. The discovery host never receives the sample writer or an imported app launch command.
+
+## Starting the sample
 
 1. [build.mjs](../build.mjs) packages the example’s component and base styles, then builds the editor. It supplies the sample page as `FRAME` and the initial stylesheet as `SOURCE`. Generated files live in `dist`. Edit the originals instead of the build output.
-2. [desktop/main.cjs](../desktop/main.cjs) opens a Chromium window. [preload.cjs](../desktop/preload.cjs) exposes just two operations to the main window, `load` and `save`. The desktop process chooses the file path.
+2. [desktop/main.cjs](../desktop/main.cjs) opens a Chromium window. [preload.cjs](../desktop/preload.cjs) exposes the sample command and history bridge alongside discovery. The desktop process chooses the file path.
 3. [src/main.tsx](../src/main.tsx) loads and validates the CSS. [project.ts](../src/storage/project.ts) uses the desktop bridge when available. A standalone browser starts with the bundled CSS and keeps its changes in memory.
 4. [Editor.tsx](../src/editor/Editor.tsx) creates one session and passes it to the toolbar, canvas and inspector. All three see the same draft.
 

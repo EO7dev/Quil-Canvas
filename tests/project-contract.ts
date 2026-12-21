@@ -13,3 +13,16 @@ void port.read(file, project);
 void port.discover("/tmp/app");
 // @ts-expect-error Revision-aware reads require opaque file identities
 void port.read(project, "src/App.tsx");
+
+import type {
+  StudioProjects,
+  StudioRequest,
+} from "../contracts/Quil-Engine-Contract";
+declare const studio: StudioProjects;
+void studio.select(project, "npm");
+// @ts-expect-error Only trusted hosts can choose paths
+void studio.choose("/tmp/other");
+// @ts-expect-error No source access from the studio
+void studio.read(project, file);
+// @ts-expect-error M02 is not an operation of the discovery transport
+const launch: StudioRequest = ["open", project];

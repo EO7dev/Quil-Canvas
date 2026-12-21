@@ -1,0 +1,146 @@
+import { createServer } from "node:http";
+import { randomBytes } from "node:crypto";
+import { readFile } from "node:fs/promises";
+import { authorize } from "../src/engine/project/disk.ts";
+import { discoverySession } from "./discovery.mjs";
+
+const secret = () => randomBytes(32).toString("hex");
+const loopback = "127.0.0.1";
+const minute = 60_000;
+
+async function body(req) {
+  if (req.headers["content-type"] !== "application/json") return;
+  const chunks = [];
+  let bytes = 0;
+  for await (const chunk of req) {
+    bytes += chunk.length;
+    if (bytes > 4096) return;
+    chunks.push(chunk);
+  }
+  try {
+    const tuple = JSON.parse(Buffer.concat(chunks).toString());
+    if (
+      Array.isArray(tuple) &&
+      tuple.length >= 1 &&
+      tuple.length <= 3 &&
+      tuple.every((x) => typeof x === "string" || x === null)
+    )
+      return tuple;
+  } catch {
+    /* Reject malformed JSON at the boundary. */
+  }
+}
+
+export async function startLocal(folder, { studio, now = Date.now } = {}) {
+  if (
+    studio !== undefined &&
+    (new URL(studio).protocol !== "https:" || new URL(studio).origin !== studio)
+  )
+    throw Error("Expected a trusted HTTPS origin without a path.");
+  const pinned = await authorize(folder);
+  const html = await readFile(new URL("../dist/index.html", import.meta.url));
+  let cursor = 0,
+    project = null;
+  const session = discoverySession({
+    pinned,
+    chooseFolder: () => pinned.path,
+    changed(id) {
+      cursor++;
+      project = id;
+    },
+  });
+  let pairing = secret(),
+    token,
+    deadline = now() + 5 * minute;
+  let closing, timer, host, origin;
+  function close() {
+    if (!closing) {
+      clearInterval(timer);
+      pairing = token = undefined;
+      closing = session.close();
+    }
+    return closing;
+  }
+  async function handle(req, res) {
+    const h = req.headers;
+    res.setHeader("Cache-Control", "no-store");
+    res.setHeader("Referrer-Policy", "no-referrer");
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    res.setHeader("X-Frame-Options", "DENY");
+    function send(status, data) {
+      res.writeHead(status, { "Content-Type": "application/json" });
+      res.end(JSON.stringify(data));
+    }
+    if (h.host !== host) return send(403);
+    if (!studio && req.method === "GET" && req.url === "/") {
+      res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+      return res.end(html);
+    }
+    if (req.url !== "/rpc" || h.origin !== origin) return send(403);
+    res.setHeader("Access-Control-Allow-Origin", origin);
+    if (req.method === "OPTIONS") {
+      res.setHeader("Access-Control-Allow-Methods", "POST");
+      res.setHeader(
+        "Access-Control-Allow-Headers",
+        "authorization, content-type, x-quil-version",
+      );
+      return send(204);
+    }
+    if (req.method !== "POST" || h["x-quil-version"] !== "0.4")
+      return send(400);
+    const args = await body(req);
+    if (!args) return send(400);
+    if (now() >= deadline) await close();
+    if (closing) return send(401);
+    if (args[0] === "pair") {
+      if (
+        args.length !== 1 ||
+        !pairing ||
+        h.authorization !== "Bearer " + pairing
+      )
+        return send(401);
+      token = secret();
+      pairing = undefined;
+      deadline = now() + 15 * minute;
+      return send(200, { token });
+    }
+    if (!token || h.authorization !== "Bearer " + token) return send(401);
+    deadline = now() + 15 * minute;
+    if (args[0] === "changes" && args.length === 1)
+      return send(200, { cursor, project });
+    if (args[0] === "select" && args[2] === null) args[2] = undefined;
+    const result = await session.handle(...args);
+    if (closing) return send(401);
+    if (result.ok && ["close", "choose"].includes(args[0])) project = null;
+    send(200, result);
+  }
+  const server = createServer(
+    { requestTimeout: 10000, headersTimeout: 5000 },
+    (req, res) => {
+      handle(req, res).catch(() => {
+        if (!res.headersSent) res.writeHead(500);
+        res.end();
+      });
+    },
+  );
+  await new Promise((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(0, loopback, resolve);
+  });
+  const { port } = server.address();
+  host = loopback + ":" + port;
+  origin = studio ?? "http://" + host;
+  timer = setInterval(() => {
+    if (now() >= deadline) void close();
+  }, 5000);
+  return {
+    url: origin + "/#quil=" + port + "." + pairing,
+    async stop() {
+      const result = close();
+      const stopped = new Promise((resolve) => server.close(resolve));
+      server.closeAllConnections();
+      await stopped;
+      return result;
+    },
+  };
+}

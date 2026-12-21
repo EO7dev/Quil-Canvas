@@ -1,6 +1,6 @@
 # Quil Canvas · Ten-module engine contract
 
-**Version 0.3 · Project discovery · 21 December 2026**
+**Version 0.4 · Browser workspace and local runtime · 21 December 2026**
 
 **Product promise.** Open a trusted local React application, select a rendered element, edit its appearance and see the real source change during the gesture. Release to save. Reopen the project outside Quil and see the same result.
 
@@ -8,12 +8,22 @@
 
 **Baseline.** [Quil-Canvas at 14e7673](https://github.com/EO7dev/Quil-Canvas/tree/14e7673a69be002b9899a3bbae1ef632c14c65d7) edits two known cards inside a bundled preview. It already demonstrates live width, radius, alignment, history and a checked file write. External projects, general source mapping and verified rebuilds are targets for this contract. The demo’s two IDs, 360px track and sizing limits belong to that example.
 
+## 0.4 · Browser transport before M02
+
+[Implementation plan](../docs/Browser-Local-Plan.md). This revision supersedes Electron-only host assumptions. It keeps M01 identities and revisions, v0.2 shared component consent, existing command semantics and the transaction journal unchanged. The transport is distinct from the future M02 application runtime.
+
+- The trusted local process pins one CLI-selected folder by canonical location and filesystem identity. The Electron adapter uses its native chooser instead. Only the host issues grants. Preserve the browser demo as session-only and the desktop demo as a separate verified writer.
+- Bind to IPv4 loopback on a system-assigned port. Accept only the exact Host and configured studio Origin. Default to the local studio. An explicit HTTPS studio is trusted with catalog metadata. Require a one-use random pairing secret in the launch fragment, exchanged for a memory-only session. Remove the fragment before requests. Expire unused links after five minutes and sessions after fifteen minutes without authenticated activity. Restart to pair again.
+- POST JSON tuples from `StudioRequest` to /rpc with protocol header X-Quil-Version 0.4 and a bearer credential. Limit bodies to 4096 bytes. Reject mismatched versions, invalid origins, credentials, arity, types, IDs or unsupported actions before performing the operation. Expose only the catalog and invalidation metadata. No source reads, writes, filesystem paths, project execution, telemetry or arbitrary method dispatch.
+- One connection owns one registry. A monotonic change cursor prevents missed invalidations between polls. On connection failure mark the view stale, report the problem and retry observation without replaying commands. Closing discovery revokes IDs and watchers. Idle expiration or shutdown disposes the registry. Never acknowledge success on a lost response.
+- M02 and subsequent modules below describe future targets. No hosted runtime, collaborative editing or sandbox work is authorized by this revision.
+
 ## 1. What the MVP guarantees
 
 | Decision | Contract |
 |---|---|
-| Platform | Local-first Electron desktop. The project runs with its own development server and dependencies. Chromium displays the result. |
-| First editable target | Trusted React/Vite projects using JS, JSX, TS or TSX, direct CSS declarations and literal JSX text. Use the desktop filesystem for durable edits. |
+| Platform | Desktop browser with a local Node host. Electron remains a compatibility adapter. The project runs with its own development server and dependencies. Chromium displays the result. |
+| First editable target | Trusted React/Vite projects using JS, JSX, TS or TSX, direct CSS declarations and literal JSX text. Use the local host filesystem for durable edits. |
 | First complete operation | Resize one element with an explicit pixel width. Verify the saved source, rendered result and unaffected sibling. Then add height, uniform radius, uniform padding, literal text and supported alignment. |
 | Placement | Start, Center and End inside the selected item’s existing independent grid cell. Only the selected item's horizontal self-alignment may change. |
 | Source authority | The project files define the committed interface. One in-memory draft represents an active gesture. A temporary DOM style alone never counts as a save. |
@@ -28,7 +38,7 @@ A **port** is the small set of operations a module exposes to its callers. The p
 
 | ID | Module | Owns | May use |
 |---|---|---|---|
-| M01 | Project | Workspace discovery, file identities, source reads and change events | Desktop read adapter |
+| M01 | Project | Workspace discovery, file identities, source reads and change events | Local host read adapter |
 | M02 | Runtime | Local server lifecycle, preview session and rebuild evidence | Project, process and preview adapters |
 | M03 | Inspection | Hit testing, measurements and mounted instance identity | Runtime bridge |
 | M04 | Mapping | Selecting the source declaration and determining its scope | Project, inspection evidence, framework adapters |
@@ -36,16 +46,16 @@ A **port** is the small set of operations a module exposes to its callers. The p
 | M06 | Commands | Operation lifecycle, drafts and module coordination | Other nine ports |
 | M07 | Transformation | Minimal source patch and preview text | Parser adapters and supplied source |
 | M08 | Validation | Preflight, patch authorization and rendered verification | Project, runtime, inspection, mapping, layout and transformation |
-| M09 | Transactions | Serialization, recovery journal and source persistence | Project and private desktop writer |
+| M09 | Transactions | Serialization, recovery journal and source persistence | Project and private host writer |
 | M10 | History | Inverse patches, undo and redo stacks | Receipts, plans and recovery records |
 
 Dependencies flow through typed inputs. Lower modules never call Commands to initiate another edit. Shared types carry no runtime implementation. Commands coordinates history and transaction recovery, so neither module needs to call the other.
 
 ### Public boundary
 
-The UI receives only `QuilEngine`. Project selection, runtime lifecycle and inspection have limited public methods. All source mutations go through `commands`. The renderer cannot send a filesystem path, a shell command, arbitrary JavaScript or a prebuilt patch as an edit.
+The target application surface is `QuilEngine`. The v0.4 browser receives only the narrower `StudioProjects` facade. Project selection, runtime lifecycle and inspection have limited public methods. All source mutations go through `commands`. The renderer cannot send a filesystem path, a shell command, arbitrary JavaScript or a prebuilt patch as an edit.
 
-Electron’s trusted desktop layer issues folder, launch and shared-scope grants after user action. Treat all IPC payloads as untrusted even when TypeScript accepts them. Validate the sender, main frame, session, origin, exact fields, message size, value types and grant lifetime. Keep Node access out of the preview. Never interpolate project strings into shell commands. A trusted project script still runs with local privileges.
+The trusted local host issues folder, launch and shared-scope grants after user action. Treat HTTP and IPC payloads as untrusted even when TypeScript accepts them. Validate the sender, main frame, session, origin, exact fields, message size, value types and grant lifetime. Keep Node access out of the preview. Never interpolate project strings into shell commands. A trusted project script still runs with local privileges.
 
 ### Identity and revision rules
 
@@ -235,7 +245,7 @@ Changes to a public operation, error meaning, supported edit scope or persisted 
 
 This section supersedes the shared write rules in 0.1. The legacy shared approval is inspection-only and cannot be migrated into edit consent. Existing unshared CSS and JSX inspection stays compatible.
 
-A shared edit begins in the trusted desktop host. Selection is passive. On the first edit intent, present **Where should this change apply?** once per command. Show all three choices, disabled reasons, source, component and slot, affected uses, excluded overrides, unknown consumers, template and active interval. No initial scope is selected. Escape, Cancel, dismissal and loss of capture before persistence discard the gesture. A blocked user can continue inspecting.
+A shared edit begins in the trusted local host. Selection is passive. On the first edit intent, present **Where should this change apply?** once per command. Show all three choices, disabled reasons, source, component and slot, affected uses, excluded overrides, unknown consumers, template and active interval. No initial scope is selected. Escape, Cancel, dismissal and loss of capture before persistence discard the gesture. A blocked user can continue inspecting.
 
 | Choice | Source boundary | Required evidence |
 | --- | --- | --- |
@@ -251,7 +261,7 @@ Reject unknown choices or legacy consent with SCOPE_REQUIRED and reopen review. 
 
 [Delivery and verification plan](../docs/M01-Project-Plan.md). This revision retains 0.2 shared consent, the single-file journal format and one active mutation per project.
 
-A desktop folder grant belongs to a trusted studio session. Discover candidates without running project code. A workspace key identifies the canonical location across opens. A project ID is an expiring session handle. A file ID belongs to exactly one such handle. Paths in legacy adapter evidence are local labels only. Never authorize a read or write by basename. The renderer may select returned candidates and inspect catalog metadata. File resolution, source reads, subscriptions and route ingestion stay internal.
+A local folder grant belongs to a trusted studio session. Discover candidates without running project code. A workspace key identifies the canonical location across opens. A project ID is an expiring session handle. A file ID belongs to exactly one such handle. Paths in legacy adapter evidence are local labels only. Never authorize a read or write by basename. The renderer may select returned candidates and inspect catalog metadata. File resolution, source reads, subscriptions and route ingestion stay internal.
 
 Require a choice when managers conflict. An unknown manager, unsupported framework or absent dependency is visible and cannot imply launch approval. Distinguish detection from verified rendering, inspection, tracing and editing. M02 must validate the selected script, manager, manifest revision and grant again. No automatic installation or navigation.
 
