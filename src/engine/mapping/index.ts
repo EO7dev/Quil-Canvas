@@ -1,4 +1,6 @@
 import { randomUUID } from "node:crypto";
+import type { WebContents } from "electron";
+import { chromiumProbe } from "../inspection/chromium.ts";
 import type { Page } from "playwright-core";
 import type {
   Binding,
@@ -55,9 +57,35 @@ export function createMapper(root: string, files: readonly string[]) {
     const { plugin, sites, nonce, invocationCandidates, clear } =
       developmentPlugin(project);
     let connection = 0;
-    function attach(page: Page, origin: string) {
+    let release: (() => void | Promise<void>) | undefined;
+    async function browserProbe(
+      page: Page,
+      config: Parameters<typeof openProbe>[0],
+    ) {
+      const handle = await bridgeReply(page.evaluateHandle(openProbe, config));
+      if (!(await bridgeReply(handle.evaluate((fn) => !!fn)))) {
+        await handle.dispose();
+        refuse(
+          "BRIDGE_UNAVAILABLE",
+          "The document did not identify this Vite session.",
+          "Reload with the matching development plugin.",
+          "runtime",
+        );
+      }
+      return {
+        capture: (arg: { point: Point } | { instance: string }) =>
+          bridgeReply(handle.evaluate((fn, input) => fn!(input), arg)),
+        dispose: () => handle.dispose(),
+      };
+    }
+    function connect(
+      target: { page: Page } | { wc: WebContents },
+      origin: string,
+    ) {
       return attempt("runtime", async () => {
         project.check();
+        if ("wc" in target && target.wc.isDestroyed())
+          refuse("BRIDGE_UNAVAILABLE", "The preview is closed.");
         let url: URL;
         try {
           url = new URL(origin);
@@ -68,7 +96,8 @@ export function createMapper(root: string, files: readonly string[]) {
           origin !== url.origin ||
           url.protocol !== "http:" ||
           !["127.0.0.1", "localhost", "[::1]"].includes(url.hostname) ||
-          new URL(page.url()).origin !== origin
+          new URL("page" in target ? target.page.url() : target.wc.getURL())
+            .origin !== origin
         )
           refuse(
             "TRUST_REQUIRED",
@@ -79,20 +108,23 @@ export function createMapper(root: string, files: readonly string[]) {
         const styles = Array.from(project.byPath)
           .filter(([, s]) => s.file.endsWith(".css"))
           .map(([viteId, s]) => ({ viteId, file: s.file, text: s.text }));
-        const handle = await bridgeReply(
-          page.evaluateHandle(openProbe, { origin, nonce, styles }),
-        );
-        if (!(await bridgeReply(handle.evaluate((fn) => !!fn)))) {
-          await handle.dispose();
-          refuse(
-            "BRIDGE_UNAVAILABLE",
-            "The document did not identify this Vite session.",
-            "Reload with the matching development plugin.",
-            "runtime",
-          );
-        }
-        project.check();
+        const config = { origin, nonce, styles };
         const token = ++connection;
+        const previous = release;
+        release = undefined;
+        await previous?.();
+        if (token !== connection) return stale();
+        const probe =
+          "page" in target
+            ? await browserProbe(target.page, config)
+            : await chromiumProbe(target.wc, config);
+        try {
+          project.check();
+          if (token !== connection) return stale();
+          release = probe.dispose;
+        } finally {
+          if (release !== probe.dispose) await probe.dispose();
+        }
         const session = randomUUID() as SessionId,
           document = randomUUID() as Frame["document"];
         let generation = 0;
@@ -112,9 +144,7 @@ export function createMapper(root: string, files: readonly string[]) {
           project.check();
           let data: Evidence | null;
           try {
-            data = await bridgeReply(
-              handle.evaluate((fn, arg) => fn!(arg), input),
-            );
+            data = await probe.capture(input);
           } catch (error) {
             if (epoch === generation) reset();
             throw error;
@@ -167,7 +197,21 @@ export function createMapper(root: string, files: readonly string[]) {
                     opening: { ...site.opening },
                   }
                 : null;
-            return { observation, jsx };
+            return {
+              observation,
+              jsx,
+              chromium: data.chromium ? freeze(data.chromium) : undefined,
+              scopeEvidence: freeze({
+                mountedAtSite: data.repeated.length,
+                instance: site
+                  ? "A mounted site does not prove caller isolation."
+                  : "Original JSX site unavailable.",
+                page: "Page ownership and hidden routes have not been verified.",
+                global:
+                  "Project-wide consumers and overrides have not been verified.",
+                readOnly: true,
+              }),
+            };
           });
         }
         async function refresh(observation: Observation) {
@@ -256,20 +300,28 @@ export function createMapper(root: string, files: readonly string[]) {
           confirmShared,
           async detach() {
             reset();
-            if (token === connection) connection++;
-            await handle.dispose();
+            if (token === connection) {
+              connection++;
+              release = undefined;
+              await probe.dispose();
+            }
           },
         };
       });
     }
     return {
       plugin,
-      attach,
+      attach: (page: Page, origin: string) => connect({ page }, origin),
+      attachElectron: (wc: WebContents, origin: string) =>
+        connect({ wc }, origin),
       project: project.project,
       close() {
         connection++;
+        const dispose = release;
+        release = undefined;
         clear();
         project.close();
+        return dispose?.();
       },
     };
   });

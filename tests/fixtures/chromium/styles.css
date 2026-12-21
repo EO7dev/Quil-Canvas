@@ -1,0 +1,22 @@
+@layer base, utilities;
+@layer base {
+  #card { width: 256px; }
+  #important { width: 180px !important; }
+}
+@layer utilities {
+  @media (min-width: 768px) {
+    .md\:wide { width: 320px; }
+  }
+  #important { width: 220px !important; }
+}
+#important { width: 240px !important; }
+#card { height: 40px; }
+#equal { width: 302px; }
+@media (min-width: 768px) {
+  #equal { width: 302px; }
+}
+#box { width: 225px; padding: 1px; }
+#width { width: 225px; inline-size: 200px; }
+main { width: 400px; }
+button { width: inherit; }
+section { width: 200px; }

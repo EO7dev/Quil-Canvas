@@ -422,7 +422,7 @@ test("independent scope and owner controls", { timeout: 120000 }, async (t) => {
       },
     );
     await t.test(
-      "known refusals #13 and #15: unrelated sheet, module and inherited alias",
+      "unrelated sheets leave the exact width available, alias still requires #15",
       async () => {
         for (const flags of ["", "?module", "?generated"]) {
           await visit("/billing/42" + flags);
@@ -445,7 +445,7 @@ test("independent scope and owner controls", { timeout: 120000 }, async (t) => {
               "padding",
               "instance",
             ),
-            flags ? "UNSUPPORTED" : "DYNAMIC_SOURCE",
+            "DYNAMIC_SOURCE",
           );
           if (flags === "?module") {
             const mod = await pick(page, session, "#module");
@@ -472,8 +472,7 @@ test("independent scope and owner controls", { timeout: 120000 }, async (t) => {
             "width",
             "instance",
           );
-          if (flags) refused(result, "UNSUPPORTED");
-          else checkOwner(ok(result), "wide");
+          checkOwner(ok(result), "wide");
           await session.detach();
         }
       },
