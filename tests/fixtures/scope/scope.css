@@ -1,0 +1,13 @@
+/* 📐 All offsets are UTF-16. */
+:root { --space: 12px; --pad: var(--space); }
+main { --space: 28px; }
+#billing { --page-width: initial; }
+#b1 { --local-width: initial; }
+#b2 { --local-width: initial; }
+.product { width: var(--local-width, var(--page-width, 320px)); }
+.other { width: 320px; }
+#probe { width: 302px; }
+@media (min-width: 768px) {
+  #probe { width: 302px; }
+}
+#alias { padding: var(--pad, 42px); }

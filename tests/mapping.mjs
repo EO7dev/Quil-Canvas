@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { writeFileSync } from "node:fs";
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { chromium } from "playwright-core";
+import { openPreview } from "./preview.mjs";
 import { createServer, build } from "vite";
 import { transform } from "esbuild";
 import { resolve, join } from "node:path";
@@ -75,13 +75,10 @@ test("real Vite development and production", async (t) => {
     },
   };
 
-  const browser = await chromium.launch({
-    executablePath: process.env.CHROMIUM || "/usr/bin/chromium",
-  });
+  const page = await openPreview(t);
   let server;
   t.after(async () => {
     mapper.close();
-    await browser.close();
     await server?.close();
     await rm(dir, { recursive: true, force: true });
   });
@@ -91,7 +88,6 @@ test("real Vite development and production", async (t) => {
   });
   await server.listen();
   const origin = new URL(server.resolvedUrls.local[0]).origin;
-  const page = await browser.newPage();
   const errors = [];
   page.on("pageerror", (e) => {
     console.error(e.message);

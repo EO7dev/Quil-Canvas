@@ -1,0 +1,2 @@
+.base { padding: 6px; }
+.card { composes: base; border-radius: 8px; }
