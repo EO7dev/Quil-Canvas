@@ -22,14 +22,23 @@ const outside = () =>
   );
 
 // Only the trusted host supplies paths. Browser evidence can never add a file.
-export function openSources(root: string, approved: readonly string[]) {
+export function openSources(
+  root: string,
+  approved: readonly string[],
+  buildInputs: readonly string[] = [],
+) {
   if (
     typeof root !== "string" ||
     !root ||
     !Array.isArray(approved) ||
+    !Array.isArray(buildInputs) ||
+    buildInputs.some(
+      (name) => typeof name !== "string" || name.includes("\0"),
+    ) ||
     approved.some((name) => typeof name !== "string" || name.includes("\0")) ||
     !approved.length ||
-    new Set(approved).size !== approved.length
+    new Set([...approved, ...buildInputs]).size !==
+      approved.length + buildInputs.length
   )
     refuse(
       "INVALID_INPUT",
@@ -50,7 +59,7 @@ export function openSources(root: string, approved: readonly string[]) {
     );
   }
   const project = randomUUID() as ProjectId;
-  function load(name: string): Source {
+  function load(name: string, build = false): Source {
     if (
       !name ||
       isAbsolute(name) ||
@@ -59,7 +68,9 @@ export function openSources(root: string, approved: readonly string[]) {
     )
       return outside();
     if (
-      !/\.(?:jsx?|tsx?|css)$/.test(name) ||
+      !(
+        build ? /\.(?:[cm]?[jt]s|json|css|ya?ml|lock)$/ : /\.(?:jsx?|tsx?|css)$/
+      ).test(name) ||
       /\.(?:module|generated|min|d)\./i.test(name)
     )
       refuse(
@@ -100,7 +111,9 @@ export function openSources(root: string, approved: readonly string[]) {
     };
   }
 
-  const sources = approved.map(load);
+  const sources = approved.map((name) => load(name));
+  const inputs = buildInputs.map((name) => load(name, true));
+  const checks = new Set<() => boolean>();
   const byPath = new Map(
     sources.map((s) => [resolve(directory, s.file).split(sep).join("/"), s]),
   );
@@ -115,7 +128,12 @@ export function openSources(root: string, approved: readonly string[]) {
         "project",
       );
     try {
-      if (!stale && sources.every((s) => load(s.file).revision === s.revision))
+      if (
+        !stale &&
+        [...checks].every((fn) => fn()) &&
+        inputs.every((s) => load(s.file, true).revision === s.revision) &&
+        sources.every((s) => load(s.file).revision === s.revision)
+      )
         return;
     } catch (error) {
       stale = true;
@@ -134,11 +152,23 @@ export function openSources(root: string, approved: readonly string[]) {
     project,
     sources,
     byPath,
+    inputs,
+    invalidateBuild() {
+      stale = true;
+    },
+    validateEnvironment(fn: () => boolean) {
+      checks.add(fn);
+    },
     check,
     invalidate(id: ProjectId, file: FileId) {
-      if (project === id && sources.some((s) => s.file === file)) stale = true;
+      if (
+        project === id &&
+        [...sources, ...inputs].some((s) => s.file === file)
+      )
+        stale = true;
     },
     close() {
+      checks.clear();
       closed = true;
     },
   };
