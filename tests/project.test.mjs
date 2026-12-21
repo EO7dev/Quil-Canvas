@@ -572,3 +572,19 @@ test("M01.10 new build metadata invalidates mapping even with no watcher", async
   await f.put("yarn.lock", "");
   assert.equal(fresh.inputsCurrent(), false);
 });
+
+test("M01.7 named workspace imports remain uncertain without reading the sibling", async (t) => {
+  const f = await prepare(t, {
+    ...mono,
+    "packages/common/package.json": JSON.stringify({ name: "@suite/ui" }),
+    "packages/common/Button.tsx": "export const Secret=()=>null",
+    "apps/dashboard/src/Page.tsx":
+      'import {Button} from "@suite/ui/button";export const Page=()=> <Button/>',
+  });
+  const project = ok(await f.discover()).find(
+    (p) => p.framework === "react-vite",
+  );
+  const c = ok(await f.p.selectWorkspace(project.id));
+  assert.ok(c.unresolved.some((s) => s.includes("Shared workspace")));
+  assert.ok(!c.components.some((item) => item.name === "Secret"));
+});

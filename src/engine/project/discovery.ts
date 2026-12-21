@@ -146,6 +146,7 @@ export type Candidate = {
   folder: Root;
   key: string;
   relative: string;
+  workspacePackages: Set<string>;
   metadata: { root: Root; inputs: Record<string, string> }[];
 };
 export async function discover(folder: Root, cancel: () => void) {
@@ -174,6 +175,7 @@ export async function discover(folder: Root, cancel: () => void) {
       true,
     );
   const result: Candidate[] = [];
+  const workspacePackages = new Set(all.map((item) => item.name));
   for (const item of all) {
     cancel();
     const managers = [...new Set([...top.choices, ...item.choices])];
@@ -234,6 +236,7 @@ export async function discover(folder: Root, cancel: () => void) {
       root: item.root,
       folder,
       relative: item.label,
+      workspacePackages,
       metadata: [...new Set([top, item])].map(({ root, inputs }) => ({
         root,
         inputs,

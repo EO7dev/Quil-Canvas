@@ -82,13 +82,15 @@ export async function index(
           spec.startsWith("#")
         )
           unknown.add(name + " · Unresolved alias");
-        else if (/^(@[\w.-]+\/)?[\w.-]+(\/|$)/.test(spec))
-          technologies.add(
-            spec
-              .split("/")
-              .slice(0, spec.startsWith("@") ? 2 : 1)
-              .join("/"),
-          );
+        else if (/^(@[\w.-]+\/)?[\w.-]+(\/|$)/.test(spec)) {
+          const dep = spec
+            .split("/")
+            .slice(0, spec.startsWith("@") ? 2 : 1)
+            .join("/");
+          technologies.add(dep);
+          if (candidate.workspacePackages.has(dep))
+            unknown.add(name + " · Shared workspace import " + dep);
+        }
         continue;
       }
       const matches = resolveImport(name, spec, files);

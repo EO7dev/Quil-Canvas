@@ -64,6 +64,7 @@ These counts describe partial source snapshots. They give no assurance about ful
 - A changed config and a newly created Vite config could leave mapping evidence usable after lost notifications. Recheck existing hashes and the set of build inputs.
 - Hash routes declared through a named array were missing. Follow supported static array references and keep computed paths unresolved.
 - Sibling package metadata could enter mapping as a build input. Bind approved inputs to the selected index.
+- A named import from a sibling workspace looked like a regular installed dependency. Flag the unresolved package boundary without indexing its sources.
 - Same-named components could inherit each other's callers. Match local imports to the defining module and symbol.
 - A lockfile above a selected workspace did not trigger a refresh. Watch workspace metadata in the containing folder too.
 - Incomplete page membership could reach a shared profile. Require the mounted consumers to match the declared page set and check the source again.
