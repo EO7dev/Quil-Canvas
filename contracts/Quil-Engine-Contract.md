@@ -1,6 +1,6 @@
 # Quil Canvas · Ten-module engine contract
 
-**Version 0.4 · Browser workspace and local runtime · 21 December 2026**
+**Version 0.5 · Live application runtime · 21 December 2026**
 
 **Product promise.** Open a trusted local React application, select a rendered element, edit its appearance and see the real source change during the gesture. Release to save. Reopen the project outside Quil and see the same result.
 
@@ -8,7 +8,13 @@
 
 **Baseline.** [Quil-Canvas at 14e7673](https://github.com/EO7dev/Quil-Canvas/tree/14e7673a69be002b9899a3bbae1ef632c14c65d7) edits two known cards inside a bundled preview. It already demonstrates live width, radius, alignment, history and a checked file write. External projects, general source mapping and verified rebuilds are targets for this contract. The demo’s two IDs, 360px track and sizing limits belong to that example.
 
-## 0.4 · Browser transport before M02
+## 0.5 · Local application sessions
+
+[Delivery plan](../docs/M02-Runtime-Plan.md). This extends the historical v0.4 catalog transport below. Use X-Quil-Version 0.5 for all requests. Pairing grants discovery only. The browser adapter adds review, launch, attach, status and stop. It cannot submit executable text, filesystem paths, arbitrary patches or shell commands. No application launch in Electron. No collaboration or remote execution.
+
+The host prepares a one-use, expiring consent bound to a selected registry lease, precise script, manager and manifest. Review the action before explicit approval. A supported plain Vite script uses the project's Vite Node API in a dedicated child, without package lifecycle hooks. A changed lease requires a new review. Attachment is explicitly requested and always interaction-only. A separate preview origin never receives the studio bearer. Keep one runtime and invalidate its frame on document replacement, navigation, resize, crash or lost handshake. Distinguish a running server from confirmed content and from a receipt proof. Do not use a preview message to authorize writes.
+
+## 0.4 · Browser transport before M02 (historical)
 
 [Implementation plan](../docs/Browser-Local-Plan.md). This revision supersedes Electron-only host assumptions. It keeps M01 identities and revisions, v0.2 shared component consent, existing command semantics and the transaction journal unchanged. The transport is distinct from the future M02 application runtime.
 

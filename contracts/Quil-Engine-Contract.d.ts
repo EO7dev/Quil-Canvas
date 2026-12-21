@@ -1,4 +1,4 @@
-/** Quil Canvas • MVP engine contract 0.4 • Browser and local runtime.
+/** Quil Canvas • MVP engine contract 0.5 • Live application runtime.
  * Public application surface: QuilEngine. Everything else is a data type or
  * an internal port. Use runtime validation at every process boundary.
  */
@@ -464,9 +464,33 @@ export interface StudioProjects {
   listen(changed: (id: ProjectId) => void, offline: (message: string) => void): Unsubscribe;
 }
 export type StudioRequest =
+  | ["review", ProjectId, string] | ["launch", ProjectId, Id<"launch-grant">]
+  | ["attach", ProjectId, string] | ["status", SessionId] | ["stop", SessionId]
   | ["pair"] | ["changes"] | ["choose"] | ["close"]
   | ["select", ProjectId, Manager | null] | ["rescan", ProjectId];
 export interface StudioChange {
   readonly cursor: number;
   readonly project: ProjectId | null;
+}
+
+export interface LaunchReview {
+  grant: Id<"launch-grant">;
+  script: string;
+  manager: Manager;
+  manifest: Revision;
+  label: string;
+}
+export interface LiveServer {
+  project: ProjectId;
+  session: SessionId;
+  owned: boolean;
+  origin: string;
+  phase: "running" | "failed";
+}
+export interface StudioRuntime {
+  review(id: ProjectId, script: string): Task<LaunchReview>;
+  launch(id: ProjectId, grant: LaunchReview["grant"]): Task<LiveServer>;
+  attach(id: ProjectId, origin: string): Task<LiveServer>;
+  status(session: SessionId): Task<LiveServer>;
+  stop(session: SessionId): Task<void>;
 }
