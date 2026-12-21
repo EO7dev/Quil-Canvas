@@ -385,12 +385,36 @@ export function createMapper(
               if (!Number.isSafeInteger(next) || next <= 0 || next > 100000)
                 return invalid();
               const data = await refresh(observation);
-              const result = traceWidth(
-                data,
-                sites.get(data.site ?? ""),
-                output,
-                next,
-              );
+              let site = sites.get(data.site ?? "");
+              const caller =
+                site && !site.classes && callers
+                  ? callerTrace(data, site, callers, "className")
+                  : undefined;
+              if (caller && site) {
+                if (caller.kind !== "literal")
+                  return refuse(
+                    "DYNAMIC_SOURCE",
+                    "The class is not a direct caller literal.",
+                  );
+                const source = project.sources.find(
+                  (s) =>
+                    s.file === caller.value.file &&
+                    s.revision === caller.value.revision,
+                );
+                if (!source) return stale();
+                site = {
+                  ...site,
+                  source,
+                  classes: { start: caller.value.start, end: caller.value.end },
+                };
+              }
+              const result = {
+                ...traceWidth(data, site, output, next),
+                selected: data.contexts?.[data.instance]?.domId,
+                route: data.route,
+                viewport: JSON.parse(data.viewport)[0],
+                caller,
+              };
               await refresh(observation);
               return freeze(result);
             });
