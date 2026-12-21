@@ -186,11 +186,14 @@ for (const [i, files] of projects.entries())
       if (response.status() >= 400)
         errors.push(response.status() + " " + response.url());
     });
-    await page.route("**/*", (route) => {
+    const market = Promise.withResolvers();
+    await page.route("**/*", async (route) => {
       const url = new URL(route.request().url());
       if (url.origin === origin) return route.continue();
-      if (!i && url.hostname === "api.coingecko.com")
+      if (!i && url.hostname === "api.coingecko.com") {
+        await market.promise;
         return route.fulfill({ json: [] });
+      }
       errors.push(url.hostname);
       return route.abort();
     });
@@ -201,6 +204,19 @@ for (const [i, files] of projects.entries())
       i ? "React + Typescript TODOs" : "CryptoLens",
     );
     const session = ok(await mapper.attach(page, origin));
+    // Verify both sides of the asynchronous loading transition. A selection
+    // captured while skeletons were mounted must expire when they disappear.
+    if (!i) {
+      await page.getByRole("button", { name: /Loading/ }).waitFor();
+      const box = await heading.boundingBox();
+      const loading = ok(await session.select({ x: box.x + 2, y: box.y + 2 }));
+      market.resolve();
+      await page.getByRole("button", { name: "Refresh" }).waitFor();
+      assert.equal(
+        (await session.cssInJsWidth(loading.observation)).error.code,
+        "STALE_TARGET",
+      );
+    }
     const bounds = await heading.boundingBox();
     const selected = ok(
       await session.select({ x: bounds.x + 2, y: bounds.y + 2 }),
