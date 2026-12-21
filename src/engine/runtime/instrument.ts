@@ -1,3 +1,4 @@
+import { moduleIndex } from "./modules.ts";
 import { componentName, traceIndex, type Chain } from "./trace.ts";
 import { parse } from "@babel/parser";
 import MagicString from "magic-string";
@@ -124,7 +125,8 @@ interface Invocation {
   opening: Span;
 }
 
-export function developmentPlugin(project: Sources) {
+export function developmentPlugin(project: Sources, styles = false) {
+  const modules = styles ? moduleIndex(project) : undefined;
   const calls = new Map<string, Invocation[]>();
   const traces = traceIndex(project);
   function invocationCandidates(site: Site) {
@@ -146,7 +148,10 @@ export function developmentPlugin(project: Sources) {
     name: "quil-read-only",
     enforce: "pre",
     apply: "serve",
-    configResolved: traces.configure,
+    configResolved(config) {
+      traces.configure(config);
+      modules?.configure(config);
+    },
     handleHotUpdate({ file }) {
       if (
         project.byPath.has(file) ||
@@ -188,6 +193,7 @@ export function developmentPlugin(project: Sources) {
   };
   return {
     plugin,
+    modules,
     sites,
     nonce,
     invocationCandidates,

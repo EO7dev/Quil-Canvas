@@ -26,6 +26,7 @@ export function openSources(
   root: string,
   approved: readonly string[],
   buildInputs: readonly string[] = [],
+  allowModules = false,
 ) {
   if (
     typeof root !== "string" ||
@@ -71,7 +72,9 @@ export function openSources(
       !(
         build ? /\.(?:[cm]?[jt]s|json|css|ya?ml|lock)$/ : /\.(?:jsx?|tsx?|css)$/
       ).test(name) ||
-      /\.(?:module|generated|min|d)\./i.test(name)
+      /\.(?:generated|min|d)\./i.test(name) ||
+      (/\.module\./i.test(name) &&
+        !(allowModules && !build && /\.module\.css$/.test(name)))
     )
       refuse(
         "UNSUPPORTED",
