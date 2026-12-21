@@ -45,6 +45,9 @@ export interface Evidence {
     }
   >;
   registered?: string[];
+  containers?: number[][];
+  route?: string;
+  sheetCount?: number;
   chromium?: import("./chromium.ts").ChromiumEvidence;
 }
 
@@ -135,6 +138,14 @@ export function openProbe({
       layers: [],
       opaque: {},
     };
+    if (traceStyles) {
+      data.sheetCount =
+        document.styleSheets.length + document.adoptedStyleSheets.length;
+      data.route = location.href;
+      data.containers = [];
+      for (let parent = el.parentElement; parent; parent = parent.parentElement)
+        data.containers.push([parent.clientWidth, parent.clientHeight]);
+    }
     for (const node of document.querySelectorAll("*")) {
       const id = identify(node);
       if (traceStyles) {

@@ -1,3 +1,4 @@
+import { utilityIndex } from "./tailwind.ts";
 import { moduleIndex } from "./modules.ts";
 import { componentName, traceIndex, type Chain } from "./trace.ts";
 import { parse } from "@babel/parser";
@@ -17,6 +18,7 @@ export interface Site {
   opening: Span;
   component: string | null;
   literal?: Span;
+  classes?: Span;
   trace: { build: Chain; ranges: Span[] };
 }
 
@@ -92,7 +94,20 @@ function instrument(
     const ranges = chain.resolve
       ? chain.resolve(element, component)
       : [element];
+    const attrs = opening.attributes.filter(
+      (a) => a.type === "JSXSpreadAttribute" || a.name.name === "className",
+    );
+    const attr =
+      attrs.length === 1 && attrs[0].type === "JSXAttribute"
+        ? attrs[0].value
+        : null;
+    const classes =
+      attr?.type === "StringLiteral" &&
+      text.slice(attr.start! + 1, attr.end! - 1) === attr.value
+        ? { start: attr.start! + 1, end: attr.end! - 1 }
+        : undefined;
     collected.push({
+      classes,
       trace: { build: chain.record, ranges },
       id,
       source,
@@ -125,7 +140,12 @@ interface Invocation {
   opening: Span;
 }
 
-export function developmentPlugin(project: Sources, styles = false) {
+export function developmentPlugin(
+  project: Sources,
+  styles = false,
+  entry?: string,
+) {
+  const utilities = entry ? utilityIndex(project, entry) : undefined;
   const modules = styles ? moduleIndex(project) : undefined;
   const calls = new Map<string, Invocation[]>();
   const traces = traceIndex(project);
@@ -151,6 +171,7 @@ export function developmentPlugin(project: Sources, styles = false) {
     configResolved(config) {
       traces.configure(config);
       modules?.configure(config);
+      utilities?.configure(config);
     },
     handleHotUpdate({ file }) {
       if (
@@ -173,6 +194,7 @@ export function developmentPlugin(project: Sources, styles = false) {
       ];
     },
     transform(code, id) {
+      if (this?.environment?.name === "client") utilities?.capture(id, code);
       const source = project.byPath.get(id);
       if (!source || source.file.endsWith(".css")) return;
       project.check();
@@ -194,6 +216,7 @@ export function developmentPlugin(project: Sources, styles = false) {
   return {
     plugin,
     modules,
+    utilities,
     sites,
     nonce,
     invocationCandidates,
