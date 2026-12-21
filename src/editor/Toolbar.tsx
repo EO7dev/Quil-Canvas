@@ -1,3 +1,4 @@
+import { ProjectPicker } from "./ProjectPicker";
 import { Undo2, Redo2, MousePointer2, Play } from "lucide-react";
 import type { Session } from "./useEditor";
 export function Toolbar({ session }: { session: Session }) {
@@ -8,6 +9,7 @@ export function Toolbar({ session }: { session: Session }) {
         <i />
         Quil
       </div>
+      <ProjectPicker />
       <div className="modes">
         {["Edit", "Interact"].map((label, i) => (
           <button

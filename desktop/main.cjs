@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain } = require("electron");
+const { app, BrowserWindow, ipcMain, dialog } = require("electron");
 const path = require("node:path");
 const { pathToFileURL } = require("node:url");
 app
@@ -47,6 +47,18 @@ app
         return file[action](...args);
       });
     }
+    const { projectController } = await import("./project.mjs");
+    const projects = projectController({ win, url, dialog });
+    ipcMain.handle("project:request", projects.handle);
+    wc.once("destroyed", () => {
+      ipcMain.removeHandler("project:request");
+      projects
+        .close()
+        .then((result) => {
+          if (!result.ok) console.error(result.error.message);
+        })
+        .catch(console.error);
+    });
     await win.loadURL(url);
   })
   .catch((e) => {

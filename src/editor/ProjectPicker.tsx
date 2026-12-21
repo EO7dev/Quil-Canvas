@@ -1,0 +1,204 @@
+import { useEffect, useRef, useState } from "react";
+import { FolderOpen } from "lucide-react";
+import type {
+  Catalog,
+  Project,
+  Task,
+  Manager,
+} from "../../contracts/Quil-Engine-Contract";
+declare global {
+  interface Window {
+    quilProjects?: {
+      choose(): Task<Project[]>;
+      select(id: string, manager?: Manager): Task<Catalog>;
+      rescan(id: string): Task<Catalog>;
+      close(): Task<void>;
+      listen(fn: (id: string) => void): () => void;
+    };
+  }
+}
+
+export function ProjectPicker() {
+  const api = window.quilProjects;
+  const modal = useRef<HTMLDialogElement>(null);
+  const [projects, setProjects] = useState<Project[]>([]);
+  const [current, setCurrent] = useState<Catalog>();
+  const [stale, setStale] = useState(false);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const changed = useRef(new Set<string>());
+  useEffect(
+    () =>
+      api?.listen((id) => {
+        changed.current.add(id);
+        if (current?.id === id) setStale(true);
+      }),
+    [api, current],
+  );
+  if (!api) return null;
+  async function run<T>(request: () => Task<T>, success: (data: T) => void) {
+    setBusy(true);
+    setError("");
+    try {
+      const result = await request();
+      if (result.ok) success(result.value);
+      else if (result.error.code !== "CANCELLED")
+        setError(result.error.message + " " + result.error.nextAction);
+    } catch {
+      setError("Desktop connection lost. Reopen Quil.");
+    } finally {
+      setBusy(false);
+    }
+  }
+  function display(c: Catalog) {
+    setCurrent(c);
+    setStale(changed.current.has(c.id));
+  }
+  function choose() {
+    modal.current?.showModal();
+    void run(
+      () => api!.choose(),
+      (items) => {
+        setProjects(items);
+        setCurrent(undefined);
+        changed.current.clear();
+      },
+    );
+  }
+  function close() {
+    if (!busy)
+      void run(
+        () => api!.close(),
+        () => {
+          setProjects([]);
+          setCurrent(undefined);
+          modal.current?.close();
+        },
+      );
+  }
+  return (
+    <>
+      <button onClick={choose} disabled={busy}>
+        <FolderOpen />
+        Open project
+      </button>
+      <dialog
+        className="projects"
+        ref={modal}
+        aria-label="Project discovery"
+        onCancel={(e) => {
+          e.preventDefault();
+          close();
+        }}
+      >
+        <header>
+          <strong>{current?.label ?? "Choose an application"}</strong>
+          <button disabled={busy} onClick={close}>
+            Close
+          </button>
+        </header>
+        <p>Read-only discovery. The canvas still shows the demo.</p>
+        {error && <p role="alert">{error}</p>}
+        {busy && <p role="status">Checking workspace…</p>}
+        {!current &&
+          projects.map((p) => (
+            <section key={p.id}>
+              <strong>{p.label}</strong>
+              <p>
+                {p.framework} · {p.scripts.join(", ") || "No scripts"}
+              </p>
+              {p.warnings.map((w) => (
+                <p key={w}>{w}</p>
+              ))}
+              {(p.managers.length ? p.managers : [undefined]).map((m) => (
+                <button
+                  key={m ?? "inspect"}
+                  disabled={busy}
+                  onClick={() => {
+                    changed.current.delete(p.id);
+                    void run(() => api.select(p.id, m), display);
+                  }}
+                >
+                  Inspect {m ?? "workspace"}
+                </button>
+              ))}
+            </section>
+          ))}
+        {current && (
+          <>
+            <div>
+              <button disabled={busy} onClick={() => setCurrent(undefined)}>
+                Applications
+              </button>
+              <button
+                disabled={busy}
+                onClick={() => {
+                  changed.current.delete(current.id);
+                  void run(() => api.rescan(current.id), display);
+                }}
+              >
+                Rescan
+              </button>
+            </div>
+            {stale && (
+              <p role="status">
+                Files changed. Rescan to refresh this snapshot.
+              </p>
+            )}
+            <p>
+              {current.files} file{current.files === 1 ? "" : "s"} ·{" "}
+              {current.components.length} component candidate
+              {current.components.length === 1 ? "" : "s"} ·{" "}
+              {current.states.length} state hint
+              {current.states.length === 1 ? "" : "s"} ·{" "}
+              {current.animations.length} motion hint
+              {current.animations.length === 1 ? "" : "s"}
+            </p>
+            {current.warnings.map((w) => (
+              <p key={w}>{w}</p>
+            ))}
+            {!!current.missing.length && (
+              <p>
+                Missing or unverified dependencies —{" "}
+                {current.missing.join(", ")}
+              </p>
+            )}
+            <details>
+              <summary>Technologies</summary>
+              {current.technologies.join(", ")}
+            </details>
+            <h3>Potential pages</h3>
+            {current.pages.length === 0 && (
+              <p>No supported route declarations found.</p>
+            )}
+            {current.pages.map((p) => (
+              <p key={p.id}>
+                {p.pattern ?? "Computed route"}
+                {p.unresolved ? " · unresolved" : ""}
+              </p>
+            ))}
+            <details>
+              <summary>Components</summary>
+              {current.components.map((c) => (
+                <p key={c.id}>
+                  {c.name} · {c.coverage}
+                </p>
+              ))}
+            </details>
+            <details>
+              <summary>
+                Unresolved evidence ({current.unresolved.length})
+              </summary>
+              {current.unresolved.map((u) => (
+                <p key={u}>{u}</p>
+              ))}
+            </details>
+          </>
+        )}
+        <button disabled={busy} onClick={choose}>
+          Choose another folder
+        </button>
+      </dialog>
+    </>
+  );
+}

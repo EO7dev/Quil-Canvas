@@ -27,6 +27,7 @@ export function openSources(
   approved: readonly string[],
   buildInputs: readonly string[] = [],
   allowModules = false,
+  lease?: ReturnType<import("./registry.ts").Registry["lease"]>,
 ) {
   if (
     typeof root !== "string" ||
@@ -59,7 +60,8 @@ export function openSources(
       "project",
     );
   }
-  const project = randomUUID() as ProjectId;
+  if (lease && (!lease.valid() || lease.root !== directory)) return outside();
+  const project = lease?.catalog.id ?? (randomUUID() as ProjectId);
   function load(name: string, build = false): Source {
     if (
       !name ||
@@ -89,7 +91,11 @@ export function openSources(
       return outside();
     let bytes: Buffer;
     try {
-      if (realpathSync(path) !== path || !lstatSync(path).isFile())
+      if (
+        realpathSync(path) !== path ||
+        !lstatSync(path).isFile() ||
+        lstatSync(path).nlink !== 1
+      )
         return outside();
       bytes = readFileSync(path);
     } catch (error) {
@@ -116,12 +122,37 @@ export function openSources(
     };
   }
 
+  if (lease) {
+    if (buildInputs.some((name) => !lease.allowsInput(name))) return outside();
+    for (const name of approved) lease.resolve(name);
+  }
   const sources = approved.map((name) => load(name));
   const inputs = buildInputs.map((name) => load(name, true));
   const checks = new Set<() => boolean>();
   const byPath = new Map(
     sources.map((s) => [resolve(directory, s.file).split(sep).join("/"), s]),
   );
+  if (lease) {
+    const mapped = sources.map((s) => ({
+      name: s.file,
+      revision: lease.resolve(s.file).revision,
+    }));
+    if (mapped.some((item, i) => item.revision !== sources[i].revision))
+      refuse(
+        "STALE_REVISION",
+        "Index and mapper revisions disagree.",
+        "Rescan before mapping.",
+        "project",
+      );
+    if (!lease.inputsCurrent())
+      refuse(
+        "STALE_REVISION",
+        "Build inputs changed.",
+        "Rescan the workspace.",
+        "project",
+      );
+    checks.add(lease.inputsCurrent);
+  }
   let closed = false,
     stale = false;
   function check() {

@@ -80,6 +80,19 @@ export function componentResolver({ file, profile, inspect, render }) {
       identity.slot !== policy.slot
     )
       throw fault("STALE_TARGET");
+    if (policy.context) {
+      for (const key of [
+        "project",
+        "generation",
+        "theme",
+        "conditions",
+        "repeated",
+      ])
+        if (
+          JSON.stringify(policy.context[key]) !== JSON.stringify(identity[key])
+        )
+          throw fault("STALE_TARGET");
+    }
     const range = policy.range;
     if (binding && binding !== JSON.stringify(identity))
       throw fault("STALE_TARGET");

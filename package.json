@@ -22,7 +22,9 @@
     "check:edit": "node tests/card-edit.mjs",
     "check:shared": "node --test tests/shared.mjs",
     "check:component": "node --test tests/component.mjs",
-    "check:injected": "node --test tests/css-in-js.mjs"
+    "check:injected": "node --test tests/css-in-js.mjs",
+    "check:project": "tsc --ignoreConfig --types node --noEmit --strict --skipLibCheck --target es2022 --module esnext --moduleResolution bundler --allowImportingTsExtensions tests/project-contract.ts && node --test tests/project.test.mjs tests/project-desktop.mjs",
+    "check:project-samples": "node --test tests/project-samples.mjs"
   },
   "dependencies": {
     "@fontsource/inter": "5.3.2",
