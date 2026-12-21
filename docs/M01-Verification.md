@@ -1,8 +1,10 @@
 # M01 project discovery and verification
 
-[Plan](M01-Project-Plan.md) · [Contract v0.3](../contracts/Quil-Engine-Contract.md) · [Parent issue](https://github.com/EO7dev/Quil-Canvas/issues/1)
+[Plan](M01-Project-Plan.md) · [Contract v0.4](../contracts/Quil-Engine-Contract.md) · [Parent issue](https://github.com/EO7dev/Quil-Canvas/issues/1)
 
 ## Try it
+
+In the browser, run `npm start -- /absolute/path/to/project` in the Quil checkout. Open the printed link and choose **Open project**. Run the [local integration suite](../tests/local.mjs) with `CHROMIUM=/path/to/chromium npm run check:local` after building. It exercises the default loopback studio and a separately served HTTPS studio using intercepted HTML and real browser-to-host requests.
 
 In Electron, use **Open project** and choose a folder with a package.json. Pick one of the listed workspaces. If package managers conflict, choose the one you intend to inspect. Check the dependency warnings, possible pages, components and counts of state and motion hints. Use **Rescan** after editing files outside Quil. If a manifest or lockfile changed, reopen the folder to review the choices. Close the dialog to release the workspace.
 

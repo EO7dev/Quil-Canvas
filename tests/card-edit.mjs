@@ -4,7 +4,14 @@ import { readFile, writeFile, cp, mkdtemp, rm } from "node:fs/promises";
 import { join } from "node:path";
 import assert from "node:assert/strict";
 const dir = await mkdtemp(join(process.cwd(), ".test-"));
-for (const name of ["package.json", "src", "desktop", "dist", "example"])
+for (const name of [
+  "package.json",
+  "src",
+  "desktop",
+  "runtime",
+  "dist",
+  "example",
+])
   await cp(name, join(dir, name), { recursive: true });
 const file = join(dir, "example/cards.css");
 const original = (await readFile(file, "utf8")).replace(

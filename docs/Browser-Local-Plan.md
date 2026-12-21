@@ -22,3 +22,11 @@ Use a disposable workspace whose dev script would create a marker. Inspect, chan
 - Evaluate agent setup and MCP only after the human workflow is reliable. Agents must use the same project permissions and revision checks. Billing and optional analytics are separate product decisions.
 
 There is no collaboration or cloud sandbox implementation, provider abstraction or dependency in this plan.
+
+## Connection and recovery
+
+Use `npm start -- /absolute/path/to/project` for the local studio. A separately served copy can use `npm start -- /absolute/path/to/project https://studio.example` with the actual trusted HTTPS origin replacing the example. Serve only the built index at the origin root. Do not publish the Node registry bundle. The site must permit connections to HTTP loopback. Its scripts can see all returned catalog data, including route templates and component names. Only choose an origin you control and trust.
+
+Grant local network access to the trusted studio when prompted. If denied, allow access and reopen the unconsumed launch link before it expires. A successful exchange removes the need for a reusable credential on disk. Reloading clears the session from the tab. Restart the process to pair again. Do not send the launch link to other people or include it in logs.
+
+The studio checks for changes every 1.5 seconds. A connected tab therefore keeps its session active. A lost network connection leaves the last catalog marked stale. After recovery, rescan or reopen the folder if the previous command's outcome is unclear. Dismissing an offline dialog cannot guarantee release. Shut down the CLI for immediate revocation. Otherwise a session expires after 15 minutes without requests.

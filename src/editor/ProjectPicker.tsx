@@ -4,35 +4,36 @@ import type {
   Catalog,
   Project,
   Task,
-  Manager,
+  StudioProjects,
 } from "../../contracts/Quil-Engine-Contract";
 declare global {
   interface Window {
-    quilProjects?: {
-      choose(): Task<Project[]>;
-      select(id: string, manager?: Manager): Task<Catalog>;
-      rescan(id: string): Task<Catalog>;
-      close(): Task<void>;
-      listen(fn: (id: string) => void): () => void;
-    };
+    quilProjects?: StudioProjects;
   }
 }
 
 export function ProjectPicker() {
   const api = window.quilProjects;
   const modal = useRef<HTMLDialogElement>(null);
-  const [projects, setProjects] = useState<Project[]>([]);
+  const [projects, setProjects] = useState<readonly Project[]>([]);
   const [current, setCurrent] = useState<Catalog>();
   const [stale, setStale] = useState(false);
   const [error, setError] = useState("");
+  const [connection, setConnection] = useState("");
   const [busy, setBusy] = useState(false);
   const changed = useRef(new Set<string>());
   useEffect(
     () =>
-      api?.listen((id) => {
-        changed.current.add(id);
-        if (current?.id === id) setStale(true);
-      }),
+      api?.listen(
+        (id) => {
+          changed.current.add(id);
+          if (current?.id === id) setStale(true);
+        },
+        (message) => {
+          setConnection(message);
+          if (message && current) setStale(true);
+        },
+      ),
     [api, current],
   );
   if (!api) return null;
@@ -42,10 +43,12 @@ export function ProjectPicker() {
     try {
       const result = await request();
       if (result.ok) success(result.value);
-      else if (result.error.code !== "CANCELLED")
+      else if (result.error.code !== "CANCELLED") {
+        if (current) setStale(true);
         setError(result.error.message + " " + result.error.nextAction);
+      }
     } catch {
-      setError("Desktop connection lost. Reopen Quil.");
+      setError("Local connection lost. Reopen Quil.");
     } finally {
       setBusy(false);
     }
@@ -55,7 +58,7 @@ export function ProjectPicker() {
     setStale(changed.current.has(c.id));
   }
   function choose() {
-    modal.current?.showModal();
+    if (!modal.current?.open) modal.current?.showModal();
     void run(
       () => api!.choose(),
       (items) => {
@@ -66,6 +69,10 @@ export function ProjectPicker() {
     );
   }
   function close() {
+    if (connection && !busy) {
+      modal.current?.close();
+      return;
+    }
     if (!busy)
       void run(
         () => api!.close(),
@@ -80,7 +87,7 @@ export function ProjectPicker() {
     <>
       <button onClick={choose} disabled={busy}>
         <FolderOpen />
-        Open project
+        {connection ? "Connection lost" : "Open project"}
       </button>
       <dialog
         className="projects"
@@ -94,10 +101,16 @@ export function ProjectPicker() {
         <header>
           <strong>{current?.label ?? "Choose an application"}</strong>
           <button disabled={busy} onClick={close}>
-            Close
+            {connection ? "Dismiss" : "Close"}
           </button>
         </header>
         <p>Read-only discovery. The canvas still shows the demo.</p>
+        {connection && (
+          <p role="alert">
+            {connection} Dismissing this window cannot confirm release. Stop the
+            runtime to revoke access.
+          </p>
+        )}
         {error && <p role="alert">{error}</p>}
         {busy && <p role="status">Checking workspace…</p>}
         {!current &&
@@ -196,7 +209,7 @@ export function ProjectPicker() {
           </>
         )}
         <button disabled={busy} onClick={choose}>
-          Choose another folder
+          {window.quil ? "Choose another folder" : "Check folder again"}
         </button>
       </dialog>
     </>

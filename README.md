@@ -1,29 +1,26 @@
 # Quil Canvas
 
-Quil lets you edit a running React interface visually. Try resizing a card. Its CSS updates as you drag, and Electron saves the change to the sample project when you release the handle.
+Open Quil in a desktop browser and inspect a local project through a Node process on the same machine. The project stays read-only. The canvas still edits the **two bundled React cards**. Imported app launch and live editing are later milestones.
 
-This first version edits **two cards in a bundled example**. It supports width, corner radius and alignment within each card’s own grid cell. The card body stays in place. Moving cards between cells, reordering them and editing imported repositories are outside this version.
+## Run the browser workspace
 
-In Electron, **Open project** inspects a local folder without launching it. Choose an application and package manager, review potential pages, components and warnings, then use **Rescan** after a change. Close the dialog to release access. The editable demo stays on the canvas. See the [project engine plan](docs/M01-Project-Plan.md) and [verification guide](docs/M01-Verification.md).
-
-## Start here
-
-1. Read the [architecture walkthrough](docs/ARCHITECTURE.md) for a guided tour of a resize.
-2. Open [Editor.tsx](src/editor/Editor.tsx) to see how the three parts of the interface fit together.
-3. Look at [cards.css](example/cards.css) to see exactly what Quil changes.
-
-## Run on your computer
-
-Install Node.js 24 with npm. Open a terminal in the folder containing this README and run
+Use Node.js 24 and npm in the Quil checkout. Substitute the folder you want to inspect.
 
 ```sh
 npm ci
-npm start
+npm start -- /absolute/path/to/project
 ```
 
-The first run downloads dependencies and the Electron binary. In **Edit**, drag the handle or adjust the width slider. Use **Interact** to click the eye on the card. Undo, redo and reset work within the current session. Reset restores both cards to their state when you opened Quil.
+1. Open the private link printed by the terminal in a new tab within five minutes. Keep the process running. The link is single use. Restart the command for a new link after refreshing, closing the tab or changing folders.
+2. Click **Open project**. Choose an application and package manager. Review potential pages, components, state and motion hints and dependency warnings. Quil never installs dependencies or runs scripts in the selected folder.
+3. Edit a source file outside Quil. Use **Rescan** when the snapshot goes stale. After a manifest change, use **Check folder again**. **Close** releases the current workspace handles. Stop the terminal process to revoke the connection.
+4. Try changing width, corner radius or alignment inside each card’s grid cell. **Interact** lets you use the eye button. Browser edits, undo and redo are session-only.
 
-The desktop app writes to [example/cards.css](example/cards.css). Run `npm run example` to see both cards in a browser without Quil. For a session-only copy, run `npm run build` and open `dist/index.html`. Refreshing the browser drops unsaved edits.
+Quil serves the studio on loopback by default. There is no deployed service requirement. See the [browser plan](docs/Browser-Local-Plan.md), [contract](contracts/Quil-Engine-Contract.md) and [verification guide](docs/M01-Verification.md).
+
+## Compatibility paths
+
+Run `npm run start:desktop` for the Electron picker and verified sample writes to [example/cards.css](example/cards.css). Run `npm run example` to view the sample separately. Opening the built `dist/index.html` directly provides only the standalone demo.
 
 ## Where do I make a change?
 
@@ -33,6 +30,7 @@ The desktop app writes to [example/cards.css](example/cards.css). Run `npm run e
 | Edit mode, Interact mode or history buttons | [Toolbar](src/editor/Toolbar.tsx) |
 | Width, radius or alignment controls | [Inspector](src/editor/Inspector.tsx) |
 | Preview zoom or the resize handle | [Canvas](src/canvas/Canvas.tsx) |
+| Browser connection | [Browser adapter](src/storage/local.ts), [local host](runtime/local.mjs) and [shared session](runtime/discovery.mjs) |
 | Folder selection and project access | [Picker](src/editor/ProjectPicker.tsx), [desktop controller](desktop/project.mjs) and [registry](src/engine/project/registry.ts) |
 | Workspaces, routes and component hints | [Discovery](src/engine/project/discovery.ts), [source analysis](src/engine/project/analysis.ts) and [index](src/engine/project/indexing.ts) |
 | How a rendered property maps back to source | [Read-only mapping walkthrough](docs/SOURCE-MAPPING.md) |
@@ -45,4 +43,4 @@ The desktop app writes to [example/cards.css](example/cards.css). Run `npm run e
 
 ## Check your work
 
-Run `npm test` for engine and file tests. Run `npm run build` for the TypeScript check and portable build. The [testing guide](docs/ARCHITECTURE.md#testing) covers browser and Electron checks.
+Run `npm run check:local` after building for the browser connection tests. Set `CHROMIUM` to the path of a recent Chromium binary. Run `npm test` for engine and file tests. Run `npm run build` for the TypeScript check and portable build. The [testing guide](docs/ARCHITECTURE.md#testing) covers browser and Electron checks.

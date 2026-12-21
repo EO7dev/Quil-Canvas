@@ -168,7 +168,7 @@ function start(s: Session, watch: typeof observe) {
   }
 }
 
-// One registry per trusted studio. Only the desktop can mint a folder grant.
+// One registry per trusted studio. Only a local host can mint a folder grant.
 export function createRegistry(watch = observe) {
   const grants = new Map<Id<"folder-grant">, Root>(),
     sessions = new Map<ProjectId, Session>();
@@ -371,10 +371,17 @@ export function createRegistry(watch = observe) {
   };
   return {
     port,
-    grant: (path: string) =>
+    grant: (path: string, pinned?: Root) =>
       task(async () => {
         const root = await authorize(path),
           grant = id<"folder-grant">();
+        if (
+          pinned &&
+          (root.path !== pinned.path ||
+            root.dev !== pinned.dev ||
+            root.ino !== pinned.ino)
+        )
+          outside();
         grants.set(grant, root);
         return grant;
       }),
