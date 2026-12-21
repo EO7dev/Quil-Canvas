@@ -10,5 +10,5 @@
     "skipLibCheck": true,
     "noUncheckedSideEffectImports": false
   },
-  "include": ["src", "example"]
+  "include": ["src", "example", "runtime/sites.ts"]
 }

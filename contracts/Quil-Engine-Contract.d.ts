@@ -455,8 +455,9 @@ export type ScopeFailure = {
   readonly nextAction: "review" | "reselect" | "inspect" | "reconcile";
 };
 
-// v0.4 • Browser discovery is a strict subset of the engine. Never expose ProjectPort.
+// v0.5 • Browser discovery and optional local runtime. Never expose ProjectPort.
 export interface StudioProjects {
+  readonly runtime?: StudioRuntime;
   choose(): Task<readonly Project[]>;
   select(id: ProjectId, manager?: Manager): Task<Catalog>;
   rescan(id: ProjectId): Task<Catalog>;
@@ -465,7 +466,7 @@ export interface StudioProjects {
 }
 export type StudioRequest =
   | ["review", ProjectId, string] | ["launch", ProjectId, Id<"launch-grant">]
-  | ["attach", ProjectId, string] | ["status", SessionId] | ["stop", SessionId]
+  | ["attach", ProjectId, string] | ["recover", ProjectId] | ["status", SessionId] | ["stop", SessionId]
   | ["pair"] | ["changes"] | ["choose"] | ["close"]
   | ["select", ProjectId, Manager | null] | ["rescan", ProjectId];
 export interface StudioChange {
@@ -491,6 +492,7 @@ export interface StudioRuntime {
   review(id: ProjectId, script: string): Task<LaunchReview>;
   launch(id: ProjectId, grant: LaunchReview["grant"]): Task<LiveServer>;
   attach(id: ProjectId, origin: string): Task<LiveServer>;
+  recover(id: ProjectId): Task<LiveServer>;
   status(session: SessionId): Task<LiveServer>;
   stop(session: SessionId): Task<void>;
 }

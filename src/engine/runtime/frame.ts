@@ -1,0 +1,347 @@
+import type {
+  LiveServer,
+  Frame,
+  Draft,
+  Receipt,
+  RenderProof,
+  Code,
+  Task,
+  Result,
+  CommandId,
+  RuntimePort,
+} from "../../../contracts/Quil-Engine-Contract";
+
+export function localRoute(input: unknown): input is string {
+  return (
+    typeof input === "string" &&
+    input.length <= 1024 &&
+    /^\/(?!\/)/.test(input) &&
+    !/[\\\s\x00-\x1f]/.test(input) &&
+    !input.includes("..") &&
+    !/%(?:2e|5c|2f)/i.test(input)
+  );
+}
+export interface View {
+  state: "loading" | "live" | "failed" | "rebuilding";
+  route: string;
+  moving: boolean;
+  scenarios: string[];
+}
+const error = (code: Code, message: string): Result<never> => ({
+  ok: false,
+  error: {
+    module: "runtime",
+    code,
+    message,
+    retryable: true,
+    nextAction: "Refresh the preview and inspect the current revision.",
+  },
+});
+const stale = () => error("STALE_TARGET", "The rendered target changed.");
+const uid = () => crypto.randomUUID();
+const sameFrame = (a: Frame, b: Frame) =>
+  a.project === b.project &&
+  a.session === b.session &&
+  a.document === b.document &&
+  a.generation === b.generation &&
+  a.viewport === b.viewport;
+
+// The parent transfers a fresh private port directly to the intended WindowProxy
+// with an exact targetOrigin. No ambient window message can acknowledge a draft.
+export function connectFrame(
+  server: LiveServer,
+  target: Window,
+  notify: (view: View) => void,
+) {
+  const { port1: port, port2 } = new MessageChannel(),
+    challenge = uid();
+  let frame: Frame | undefined,
+    view: View | undefined,
+    disposed = false;
+  let last = Date.now(),
+    draft: Draft | undefined;
+  const retired = new Set<string>();
+  const pending = new Map<
+    string,
+    {
+      kind: string;
+      command: string;
+      sequence: number;
+      finish: (result: Result<void>) => void;
+    }
+  >();
+  function update(
+    payload: { kind: string; command: string; sequence: number },
+    expected: string,
+  ): Task<void> {
+    const request = uid();
+    return new Promise((resolve) => {
+      const timeout = setTimeout(
+        () =>
+          finish(
+            error("TIMEOUT", "The preview did not acknowledge the change."),
+          ),
+        1200,
+      );
+      function finish(result: Result<void>) {
+        clearTimeout(timeout);
+        pending.delete(request);
+        resolve(result);
+      }
+      pending.set(request, {
+        kind: expected,
+        command: payload.command,
+        sequence: payload.sequence,
+        finish,
+      });
+      port.postMessage({ ...payload, request });
+    });
+  }
+  let proof:
+    | {
+        command: string;
+        cancel: () => void;
+        accept: (msg: MessageEvent["data"]) => void;
+      }
+    | undefined;
+  function clear(ack = false) {
+    if (!draft) return;
+    const message = {
+      kind: "clear",
+      doc: frame?.document,
+      route: view?.route,
+      command: draft.command,
+      sequence: draft.sequence,
+    };
+    retired.add(draft.command);
+    draft = undefined;
+    if (ack) return update(message, "cleared");
+    port.postMessage(message);
+  }
+  function invalidate() {
+    clear();
+    proof?.cancel();
+    for (const item of pending.values()) item.finish(stale());
+    if (frame)
+      frame = {
+        ...frame,
+        generation: frame.generation + 1,
+        viewport: uid() as Frame["viewport"],
+      };
+  }
+  port.onmessage = ({ data: m }) => {
+    if (
+      disposed ||
+      !m ||
+      typeof m.doc !== "string" ||
+      !m.doc ||
+      m.doc.length > 64
+    )
+      return;
+    if (!frame) {
+      if (
+        m.kind !== "hello" ||
+        m.challenge !== challenge ||
+        m.project !== server.project ||
+        m.session !== server.session
+      )
+        return;
+      frame = {
+        project: server.project,
+        session: server.session,
+        document: m.doc as Frame["document"],
+        generation: 1,
+        viewport: uid() as Frame["viewport"],
+      };
+      return;
+    }
+    if (m.doc !== frame.document) return;
+    const item = pending.get(m.request);
+    if (
+      item &&
+      item.kind === m.kind &&
+      item.command === m.command &&
+      item.sequence === m.sequence
+    ) {
+      item.finish({ ok: true, value: undefined });
+      return;
+    }
+    if (m.kind === "proof") {
+      proof?.accept(m);
+      return;
+    }
+    if (
+      m.kind !== "state" ||
+      !localRoute(m.route) ||
+      !["loading", "live", "failed", "rebuilding"].includes(m.state) ||
+      typeof m.moving !== "boolean" ||
+      !Array.isArray(m.scenarios) ||
+      m.scenarios.length > 24 ||
+      !m.scenarios.every(localRoute)
+    )
+      return;
+    if (
+      view &&
+      (view.route !== m.route ||
+        view.state !== m.state ||
+        Date.now() - last > 2600)
+    )
+      invalidate();
+    last = Date.now();
+    view = {
+      route: m.route,
+      state: m.state,
+      moving: m.moving,
+      scenarios: m.scenarios,
+    };
+    notify(view);
+  };
+  target.postMessage(
+    {
+      kind: "quil-connect",
+      project: server.project,
+      session: server.session,
+      challenge,
+    },
+    server.origin,
+    [port2],
+  );
+  const ready = () =>
+    !disposed && view?.state === "live" && Date.now() - last < 2600;
+  const operations: Pick<
+    RuntimePort,
+    "current" | "preview" | "clearPreview" | "awaitRender"
+  > = {
+    async current(session) {
+      return frame && frame.session === session && ready()
+        ? { ok: true, value: { ...frame } }
+        : stale();
+    },
+    async preview(next) {
+      if (
+        !ready() ||
+        !frame ||
+        !next?.target?.frame ||
+        !sameFrame(next.target.frame, frame) ||
+        proof ||
+        !next.command ||
+        retired.has(next.command) ||
+        !Number.isSafeInteger(next.sequence) ||
+        next.sequence < 1
+      )
+        return stale();
+      if (
+        draft &&
+        (draft.command !== next.command ||
+          draft.sequence >= next.sequence ||
+          draft.target.instance !== next.target.instance ||
+          draft.change.property !== next.change.property)
+      )
+        return stale();
+      const c = next.change;
+      if (
+        !c ||
+        !("px" in c) ||
+        !Number.isSafeInteger(c.px) ||
+        c.px < 0 ||
+        c.px > 10000 ||
+        !["width", "height", "padding", "border-radius"].includes(c.property)
+      )
+        return error("UNSUPPORTED", "Unsupported draft.");
+      draft = structuredClone(next);
+      const message = {
+        kind: "draft",
+        doc: frame.document,
+        route: view?.route,
+        instance: next.target.instance,
+        command: next.command,
+        sequence: next.sequence,
+        property: c.property,
+        value: c.px,
+      };
+      return update(message, "applied");
+    },
+    async clearPreview(command: CommandId) {
+      if (draft?.command !== command) return stale();
+      return clear(true)!;
+    },
+    async awaitRender(session, receipt: Receipt, timeout): Task<RenderProof> {
+      if (
+        !frame ||
+        !ready() ||
+        frame.session !== session ||
+        receipt.project !== frame.project ||
+        !receipt.transaction ||
+        receipt.before.file !== receipt.after.file ||
+        receipt.before.revision === receipt.after.revision ||
+        !Number.isSafeInteger(timeout) ||
+        timeout < 1 ||
+        timeout > 30000 ||
+        proof ||
+        (draft && draft.command !== receipt.command)
+      )
+        return stale();
+      clear();
+      const expected = { ...frame },
+        request = uid(),
+        applied = { ...receipt.after },
+        transaction = receipt.transaction;
+      return new Promise((resolve) => {
+        const finish = (result: Result<RenderProof>) => {
+          clearTimeout(timer);
+          clearInterval(interval);
+          proof = undefined;
+          resolve(result);
+        };
+        const check = () =>
+          port.postMessage({
+            kind: "prove",
+            doc: expected.document,
+            route: view?.route,
+            command: receipt.command,
+            file: applied.file,
+            transaction,
+            request,
+          });
+        const interval = setInterval(check, 120),
+          timer = setTimeout(
+            () =>
+              finish(
+                error("TIMEOUT", "Saved revision has not been confirmed."),
+              ),
+            timeout,
+          );
+        proof = {
+          command: receipt.command,
+          cancel: () => finish(stale()),
+          accept: (m) => {
+            if (
+              m.request === request &&
+              m.transaction === transaction &&
+              m.file === applied.file &&
+              m.revision === applied.revision &&
+              frame &&
+              sameFrame(expected, frame) &&
+              ready()
+            )
+              finish({
+                ok: true,
+                value: { frame: expected, applied, transaction },
+              });
+          },
+        };
+        check();
+      });
+    },
+  };
+  return {
+    ...operations,
+    invalidate,
+    expired: () => Date.now() - last > 2600,
+    dispose() {
+      disposed = true;
+      invalidate();
+      port.close();
+    },
+  };
+}

@@ -24,5 +24,10 @@ void studio.select(project, "npm");
 void studio.choose("/tmp/other");
 // @ts-expect-error No source access from the studio
 void studio.read(project, file);
-// @ts-expect-error M02 is not an operation of the discovery transport
+// @ts-expect-error The wire protocol never accepts a generic open command
 const launch: StudioRequest = ["open", project];
+
+// @ts-expect-error A raw script string cannot authorize execution
+const forged: StudioRequest = ["launch",project,"vite"];
+// @ts-expect-error Cannot stop an application by project ID
+void studio.runtime?.stop(project);

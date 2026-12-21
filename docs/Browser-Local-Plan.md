@@ -1,5 +1,7 @@
 # Browser workspace and local runtime
 
+This document records the v0.4 milestone. See [M02](M02-Verification.md) for the current launch and attachment workflow.
+
 [Contract v0.4](../contracts/Quil-Engine-Contract.md) · [Typed ports](../contracts/Quil-Engine-Contract.d.ts) · [M01 discovery](M01-Project-Plan.md)
 
 A user opens Quil in a desktop browser. One local Node process owns access to a folder chosen on the command line. The browser can inspect the applications in that folder while the sample canvas stays usable. No Electron installation is needed for this path. No account, hosted execution or repository upload is involved.
@@ -29,4 +31,4 @@ Use `npm start -- /absolute/path/to/project` for the local studio. A separately 
 
 Grant local network access to the trusted studio when prompted. If denied, allow access and reopen the unconsumed launch link before it expires. A successful exchange removes the need for a reusable credential on disk. Reloading clears the session from the tab. Restart the process to pair again. Do not send the launch link to other people or include it in logs.
 
-The studio checks for changes every 1.5 seconds. A connected tab therefore keeps its session active. A lost network connection leaves the last catalog marked stale. After recovery, rescan or reopen the folder if the previous command's outcome is unclear. Dismissing an offline dialog cannot guarantee release. Shut down the CLI for immediate revocation. Otherwise a session expires after 15 minutes without requests.
+The studio checks for changes every 320 milliseconds. A connected tab therefore keeps its session active. A lost network connection leaves the last catalog marked stale. After recovery, rescan or reopen the folder if the previous command's outcome is unclear. Dismissing an offline dialog cannot guarantee release. Shut down the CLI for immediate revocation. Otherwise a session expires after 15 minutes without requests.

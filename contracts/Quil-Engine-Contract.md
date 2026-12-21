@@ -10,9 +10,9 @@
 
 ## 0.5 · Local application sessions
 
-[Delivery plan](../docs/M02-Runtime-Plan.md). This extends the historical v0.4 catalog transport below. Use X-Quil-Version 0.5 for all requests. Pairing grants discovery only. The browser adapter adds review, launch, attach, status and stop. It cannot submit executable text, filesystem paths, arbitrary patches or shell commands. No application launch in Electron. No collaboration or remote execution.
+[Delivery plan](../docs/M02-Runtime-Plan.md). This extends the historical v0.4 catalog transport below. Use X-Quil-Version 0.5 for all requests. Pairing grants discovery only. The browser adapter adds review, launch, attach, recover, status and stop. It cannot submit executable text, filesystem paths, arbitrary patches or shell commands. No application launch in Electron. No collaboration or remote execution.
 
-The host prepares a one-use, expiring consent bound to a selected registry lease, precise script, manager and manifest. Review the action before explicit approval. A supported plain Vite script uses the project's Vite Node API in a dedicated child, without package lifecycle hooks. A changed lease requires a new review. Attachment is explicitly requested and always interaction-only. A separate preview origin never receives the studio bearer. Keep one runtime and invalidate its frame on document replacement, navigation, resize, crash or lost handshake. Distinguish a running server from confirmed content and from a receipt proof. Do not use a preview message to authorize writes.
+The [local implementation](../docs/M02-Verification.md) splits RuntimePort across the host and frame. The host prepares a one-use, expiring consent bound to a selected registry lease, precise script, manager and manifest. Review the action before explicit approval. A supported plain Vite script uses the project's Vite Node API in a dedicated child, without package lifecycle hooks. A changed lease requires a new review. Attachment is explicitly requested and always interaction-only. A separate preview origin never receives the studio bearer. Keep one runtime and invalidate its frame on document replacement, navigation, resize, crash or lost handshake. Distinguish a running server from confirmed content and from a receipt proof. Do not use a preview message to authorize writes.
 
 ## 0.4 · Browser transport before M02 (historical)
 
@@ -59,7 +59,7 @@ Dependencies flow through typed inputs. Lower modules never call Commands to ini
 
 ### Public boundary
 
-The target application surface is `QuilEngine`. The v0.4 browser receives only the narrower `StudioProjects` facade. Project selection, runtime lifecycle and inspection have limited public methods. All source mutations go through `commands`. The renderer cannot send a filesystem path, a shell command, arbitrary JavaScript or a prebuilt patch as an edit.
+The target application surface is `QuilEngine`. The browser receives only the narrower `StudioProjects` facade and its optional `StudioRuntime` operations. Project selection, runtime lifecycle and inspection have limited public methods. All source mutations go through `commands`. The renderer cannot send a filesystem path, a shell command, arbitrary JavaScript or a prebuilt patch as an edit.
 
 The trusted local host issues folder, launch and shared-scope grants after user action. Treat HTTP and IPC payloads as untrusted even when TypeScript accepts them. Validate the sender, main frame, session, origin, exact fields, message size, value types and grant lifetime. Keep Node access out of the preview. Never interpolate project strings into shell commands. A trusted project script still runs with local privileges.
 
