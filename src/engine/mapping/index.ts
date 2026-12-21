@@ -1,3 +1,4 @@
+import { explain } from "./styles.ts";
 import { randomUUID } from "node:crypto";
 import type { WebContents } from "electron";
 import { chromiumProbe } from "../inspection/chromium.ts";
@@ -55,18 +56,25 @@ export function createMapper(
   root: string,
   files: readonly string[],
   buildInputs: readonly string[] = [],
+  options: { styles?: boolean } = {},
 ) {
   return attempt("project", () => {
-    const project = openSources(root, files, buildInputs);
+    const project = openSources(
+      root,
+      files,
+      buildInputs,
+      options.styles === true,
+    );
     const {
       plugin,
+      modules,
       sites,
       nonce,
       invocationCandidates,
       clear,
       trackTransform,
       traceFor,
-    } = developmentPlugin(project);
+    } = developmentPlugin(project, options.styles === true);
     let connection = 0;
     let release: (() => void | Promise<void>) | undefined;
     async function browserProbe(
@@ -116,10 +124,15 @@ export function createMapper(
             "Connect to the trusted project server.",
             "runtime",
           );
+        const sheets = modules?.snapshot();
         const styles = Array.from(project.byPath)
           .filter(([, s]) => s.file.endsWith(".css"))
-          .map(([viteId, s]) => ({ viteId, file: s.file, text: s.text }));
-        const config = { origin, nonce, styles };
+          .map(([viteId, s]) => ({
+            viteId,
+            file: s.file,
+            text: sheets?.get(s.file)?.text ?? s.text,
+          }));
+        const config = { origin, nonce, styles, traceStyles: !!modules };
         const token = ++connection;
         const previous = release;
         release = undefined;
@@ -307,6 +320,30 @@ export function createMapper(
         };
         return {
           select,
+          explainStyle(
+            observation: Observation,
+            property: Property,
+            inventory?: import("./styles.ts").Inventory,
+          ) {
+            return attempt("mapping", async () => {
+              checkScope(property, "instance");
+              if (!modules || !sheets || property === "text")
+                return refuse(
+                  "UNSUPPORTED",
+                  "Enable style inspection for CSS properties.",
+                );
+              const data = await refresh(observation);
+              const result = explain(
+                data,
+                property,
+                project.sources,
+                sheets,
+                inventory,
+              );
+              await refresh(observation);
+              return freeze(result);
+            });
+          },
           mapping,
           reviewShared,
           confirmShared,

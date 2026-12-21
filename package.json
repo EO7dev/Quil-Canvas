@@ -15,7 +15,8 @@
     "inspect:example": "node scripts/inspect-example.mjs",
     "check:scope": "node --test tests/scope.mjs",
     "check:chromium": "electron --ozone-platform=headless --disable-gpu tests/chromium.mjs",
-    "check:transforms": "node --test tests/transforms.mjs"
+    "check:transforms": "node --test tests/transforms.mjs",
+    "check:styles": "node --test tests/styles.mjs"
   },
   "dependencies": {
     "@fontsource/inter": "5.3.2",

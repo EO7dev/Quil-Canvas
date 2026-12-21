@@ -34,6 +34,17 @@ export interface Evidence {
   animated: Record<string, string[]>;
   layers: string[];
   opaque: Record<string, string[]>;
+  contexts?: Record<
+    string,
+    {
+      root: boolean;
+      domId: string;
+      classes: string;
+      theme: string | null;
+      tokens: Record<string, string>;
+    }
+  >;
+  registered?: string[];
   chromium?: import("./chromium.ts").ChromiumEvidence;
 }
 
@@ -43,10 +54,12 @@ export function openProbe({
   origin,
   nonce,
   styles,
+  traceStyles,
 }: {
   origin: string;
   nonce: string;
   styles: SheetInput[];
+  traceStyles?: boolean;
 }) {
   if (
     location.origin !== origin ||
@@ -60,6 +73,13 @@ export function openProbe({
     if (!ids.has(el)) ids.set(el, crypto.randomUUID());
     return ids.get(el)!;
   }
+  const tokens = traceStyles
+    ? [
+        ...new Set(
+          styles.flatMap((s) => s.text.match(/--[a-zA-Z_][\w-]*/g) ?? []),
+        ),
+      ]
+    : [];
   const marker = "data-quil-site";
   const expected = new Map(
     styles.map((s) => {
@@ -117,6 +137,21 @@ export function openProbe({
     };
     for (const node of document.querySelectorAll("*")) {
       const id = identify(node);
+      if (traceStyles) {
+        const computed = getComputedStyle(node);
+        (data.contexts ??= {})[id] = {
+          root: node === document.documentElement,
+          domId: node.id,
+          classes: node.getAttribute("class") ?? "",
+          theme: node.getAttribute("data-theme"),
+          tokens: Object.fromEntries(
+            tokens.map((name) => [
+              name,
+              computed.getPropertyValue(name).trim(),
+            ]),
+          ),
+        };
+      }
       if (node.parentElement) data.parents[id] = identify(node.parentElement);
       if (node.hasAttribute("style") && "style" in node)
         data.overrides[id] = Array.from((node as HTMLElement).style);
@@ -176,7 +211,9 @@ export function openProbe({
           active: boolean,
           layer: string | null = null,
         ) {
-          if (rule instanceof CSSMediaRule) {
+          if (traceStyles && rule instanceof CSSPropertyRule) {
+            (data.registered ??= []).push(rule.name);
+          } else if (rule instanceof CSSMediaRule) {
             const enabled = active && matchMedia(rule.conditionText).matches;
             for (const child of rule.cssRules) visit(child, enabled, layer);
           } else if (rule instanceof CSSLayerStatementRule && layer === null) {
@@ -205,6 +242,7 @@ export function openProbe({
                 }))
               : [];
             const accepted = [
+              ...tokens,
               "width",
               "height",
               "border-radius",
