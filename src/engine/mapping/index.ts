@@ -1,3 +1,4 @@
+import { callerTrace } from "./callers.ts";
 import { traceWidth } from "./tailwind.ts";
 import { explain } from "./styles.ts";
 import { randomUUID } from "node:crypto";
@@ -57,7 +58,7 @@ export function createMapper(
   root: string,
   files: readonly string[],
   buildInputs: readonly string[] = [],
-  options: { styles?: boolean; tailwind?: string } = {},
+  options: { styles?: boolean; tailwind?: string; react?: boolean } = {},
 ) {
   return attempt("project", () => {
     const project = openSources(
@@ -70,13 +71,19 @@ export function createMapper(
       plugin,
       modules,
       utilities,
+      callers,
       sites,
       nonce,
       invocationCandidates,
       clear,
       trackTransform,
       traceFor,
-    } = developmentPlugin(project, options.styles === true, options.tailwind);
+    } = developmentPlugin(
+      project,
+      options.styles === true,
+      options.tailwind,
+      options.react === true,
+    );
     let connection = 0;
     let release: (() => void | Promise<void>) | undefined;
     async function browserProbe(
@@ -331,6 +338,48 @@ export function createMapper(
         };
         return {
           select,
+          displaySample(observation: Observation, sample: string | null) {
+            return attempt("mapping", async () => {
+              if (
+                sample !== null &&
+                (typeof sample !== "string" || sample.length > 4096)
+              )
+                return invalid();
+              const data = await refresh(observation);
+              const site = sites.get(data.site ?? "");
+              if (!site || site.tag !== data.tag)
+                return refuse(
+                  "UNMAPPED",
+                  "No verified JSX for this display sample.",
+                );
+              return freeze({
+                previewOnly: true,
+                text: sample ?? data.text,
+                closest: {
+                  ...version(site.source),
+                  opening: { ...site.opening },
+                },
+              });
+            });
+          },
+          reactCaller(
+            observation: Observation,
+            property: "text" | "className",
+          ) {
+            return attempt("mapping", async () => {
+              if (property !== "text" && property !== "className")
+                return invalid();
+              const data = await refresh(observation);
+              const result = callerTrace(
+                data,
+                sites.get(data.site ?? ""),
+                callers,
+                property,
+              );
+              await refresh(observation);
+              return freeze(result);
+            });
+          },
           tailwindWidth(observation: Observation, next: number) {
             return attempt("mapping", async () => {
               if (!Number.isSafeInteger(next) || next <= 0 || next > 100000)
