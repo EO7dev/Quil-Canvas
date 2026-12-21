@@ -1,4 +1,4 @@
-/** Quil Canvas • MVP engine contract 0.2 • Shared editing extension.
+/** Quil Canvas • MVP engine contract 0.3 • Project discovery.
  * Public application surface: QuilEngine. Everything else is a data type or
  * an internal port. Use runtime validation at every process boundary.
  */
@@ -66,33 +66,64 @@ export type Result<T> =
 export type Task<T> = Promise<Result<T>>;
 export type Unsubscribe = () => void;
 
-// M01 • Project
+// M01 • Project. A durable workspace key is never an access grant.
+export type WorkspaceId = Id<"workspace">;
+export type PageId = Id<"page">;
+export type ComponentId = Id<"component">;
+export type Manager = "npm" | "pnpm" | "yarn";
 export interface Project {
-  readonly id: ProjectId;
-  readonly label: string;
-  readonly workspace: Id<"workspace">;
-  readonly packageManager: "npm" | "pnpm" | "yarn" | "unknown";
-  readonly framework: "react-vite" | "other" | "unknown";
-  readonly scripts: readonly string[];
-  readonly warnings: readonly string[];
+ readonly id: ProjectId;
+ readonly label: string;
+ readonly workspace: WorkspaceId;
+ readonly packageManager: Manager|"unknown";
+ readonly managers: readonly Manager[];
+ readonly framework: "react-vite"|"other"|"unknown";
+ readonly scripts: readonly string[];
+ readonly warnings: readonly string[];
+ readonly missing: readonly string[];
+ readonly manifest: Revision;
+ readonly technologies: readonly string[];
 }
-export interface Version {
-  readonly file: FileId;
-  readonly revision: Revision;
+export interface Version { readonly file:FileId; readonly revision:Revision }
+export interface Source extends Version { readonly text:string }
+export interface ProjectSource extends Source { readonly encoding:"utf8"|"utf8-bom"; readonly newline:"lf"|"crlf"|"mixed"|"none" }
+export interface PageDefinition {
+ readonly id:PageId; readonly pattern:string|null; readonly discovery:"static"|"manual"|"observed";
+ readonly file?:FileId; readonly parameters:readonly string[]; readonly unresolved:boolean;
 }
-export interface Source extends Version {
-  readonly text: string;
+export interface ComponentDefinition {
+ readonly id:ComponentId; readonly file:FileId; readonly name:string;
+ readonly consumers:readonly FileId[]; readonly pages:readonly PageId[];
+ readonly coverage:"partial"|"unknown";
 }
+export interface Hint {readonly file:FileId; readonly offset:number; readonly kind:string; readonly status:"detected"}
+export interface Catalog extends Project {
+ readonly generation:number; readonly pages:readonly PageDefinition[]; readonly components:readonly ComponentDefinition[];
+ readonly states:readonly Hint[]; readonly animations:readonly Hint[]; readonly files:number;
+ readonly unresolved:readonly string[];
+}
+export interface Detection { readonly level:"detected"; readonly technologies:readonly string[]; readonly blockers:readonly string[] }
 export interface ProjectPort {
-  discover(folder: Id<"folder-grant">): Task<readonly Project[]>;
-  read(project: ProjectId, file: FileId): Task<Source>;
-  watch(
-    project: ProjectId,
-    notify: (change: Version | "rescan") => void,
-  ): Task<Unsubscribe>;
-  close(project: ProjectId): Task<void>;
+ discover(folder:Id<"folder-grant">):Task<readonly Project[]>;
+ selectWorkspace(project:ProjectId,manager?:Manager):Task<Catalog>;
+ describe(project:ProjectId):Task<Catalog>;
+ capabilities(project:ProjectId):Task<Detection>;
+ resolveFile(project:ProjectId,relative:string):Task<FileId>;
+ read(project:ProjectId,file:FileId):Task<ProjectSource>;
+ listPages(project:ProjectId):Task<readonly PageDefinition[]>;
+ listComponents(project:ProjectId):Task<readonly ComponentDefinition[]>;
+ registerRoute(project:ProjectId,location:string,kind:"manual"|"observed"):Task<PageDefinition>;
+ watch(project:ProjectId,notify:(change:Version|"rescan")=>void):Task<Unsubscribe>;
+ rescan(project:ProjectId):Task<Catalog>;
+ close(project:ProjectId):Task<void>;
 }
-
+// Bind later runtime edit decisions to these conditions when applicable.
+export interface EditingContext {
+ readonly generation:number; readonly page:PageId; readonly routeInstance:Id<"route-instance">;
+ readonly scenario?:Id<"scenario">; readonly states:readonly Id<"state">[];
+ readonly animation?:{readonly id:Id<"animation">;readonly timeMs:number};
+ readonly viewport:Id<"viewport">;
+}
 // M02 • Runtime
 export type Open =
   | {
@@ -370,7 +401,7 @@ export type EngineEvent =
     }
   | { readonly type: "settled"; readonly outcome: Outcome };
 export interface QuilEngine {
-  readonly projects: Pick<ProjectPort, "discover" | "close">;
+  readonly projects: Pick<ProjectPort, "discover" | "selectWorkspace" | "describe" | "capabilities" | "listPages" | "listComponents" | "rescan" | "close">;
   readonly runtime: Pick<RuntimePort, "open" | "current" | "close">;
   readonly inspection: InspectionPort;
   readonly commands: CommandPort;

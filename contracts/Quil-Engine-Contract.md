@@ -1,6 +1,6 @@
 # Quil Canvas · Ten-module engine contract
 
-**Version 0.2 · Shared editing extension · 21 December 2026**
+**Version 0.3 · Project discovery · 21 December 2026**
 
 **Product promise.** Open a trusted local React application, select a rendered element, edit its appearance and see the real source change during the gesture. Release to save. Reopen the project outside Quil and see the same result.
 
@@ -60,7 +60,7 @@ Electron’s trusted desktop layer issues folder, launch and shared-scope grants
 
 ### M01 · Project
 
-**Operations** — `discover`, `read`, `watch`, `close`.
+**Operations** — `discover`, `selectWorkspace`, `describe`, `capabilities`, `resolveFile`, `read`, `listPages`, `listComponents`, `registerRoute`, `watch`, `rescan`, `close`.
 
 Inspect the selected folder without running scripts, installing dependencies or altering configuration. Detect manifests, lockfiles, candidate workspaces, available scripts and missing prerequisites. For multiple applications, return the candidates for user selection. Multiple conflicting lockfiles require resolution before launch.
 
@@ -246,3 +246,15 @@ A shared edit begins in the trusted desktop host. Selection is passive. On the f
 The host retains the original review, trusted identity, dependency revisions and command. A decision is valid only for that review. Verify the identity again before and after isolated candidate compilation. Recompute the effective interval independently of scope. A single-use validation ticket binds the final one-file patch. The project preview cannot issue, modify or reuse it. Scope changes require cancellation and a fresh review.
 
 Reject unknown choices or legacy consent with SCOPE_REQUIRED and reopen review. A changed caller, project, document, route, theme, viewport, conditions, source or impact requires STALE_TARGET and reselection. Extra changes or failed protected checks require INVALID_PATCH and inspection. RECOVERY_REQUIRED blocks new work until reconciliation. After a confirmed save, verification failure retains one receipt and one history entry. Verification retries never write. Undo and redo recheck revisions and the original impact boundary.
+
+## 0.3 project discovery extension
+
+[Delivery and verification plan](../docs/M01-Project-Plan.md). This revision retains 0.2 shared consent, the single-file journal format and one active mutation per project.
+
+A desktop folder grant belongs to a trusted studio session. Discover candidates without running project code. A workspace key identifies the canonical location across opens. A project ID is an expiring session handle. A file ID belongs to exactly one such handle. Paths in legacy adapter evidence are local labels only. Never authorize a read or write by basename. The renderer may select returned candidates and inspect catalog metadata. File resolution, source reads, subscriptions and route ingestion stay internal.
+
+Require a choice when managers conflict. An unknown manager, unsupported framework or absent dependency is visible and cannot imply launch approval. Distinguish detection from verified rendering, inspection, tracing and editing. M02 must validate the selected script, manager, manifest revision and grant again. No automatic installation or navigation.
+
+Publish a complete catalog generation atomically. Invalidate old mapping evidence on relevant changes or uncertain watcher state. An authoritative read uses current bytes even if notifications were dropped. Failed rescans cannot publish partial results. Revoke on close after pending writes settle. Reject revoked or foreign access with OUTSIDE_ROOT, unreadable or stale inputs with STALE_REVISION, invalid manifests with PROJECT_INVALID and unrecognized operations with INVALID_INPUT. Surface locations relative to the grant and include recovery actions.
+
+Route templates are independent of visited instances. Manual and observed locations survive a rescan. A detected state or animation is a hint only. Playback, recording and runtime state activation belong to M02. Live evidence belongs to M03. Later editing commands must bind the applicable EditingContext and revalidate changes in page, scenario, state, viewport or animation. Static reachability may veto an edit but cannot prove complete consumer coverage. Legacy demo and profiled controls remain limited to their previously verified conditions.
