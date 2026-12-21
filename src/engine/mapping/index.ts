@@ -64,6 +64,7 @@ export function createMapper(
     tailwind?: string;
     react?: boolean;
     cssInJs?: boolean;
+    lease?: ReturnType<import("../project/registry.ts").Registry["lease"]>;
   } = {},
 ) {
   return attempt("project", () => {
@@ -72,6 +73,7 @@ export function createMapper(
       files,
       buildInputs,
       options.styles === true,
+      options.lease,
     );
     const {
       plugin,
@@ -494,8 +496,18 @@ export function createMapper(
         };
       });
     }
+    const dispose = async () => {
+      connection++;
+      const stop = release;
+      release = undefined;
+      clear();
+      project.close();
+      await stop?.();
+    };
+    const detach = options.lease?.onClose(dispose);
     return {
       plugin,
+      sourceIdentity: options.lease?.resolve,
       trackTransform,
       traceFor,
       attach: (page: Page, origin: string) => connect({ page }, origin),
@@ -503,12 +515,8 @@ export function createMapper(
         connect({ wc }, origin),
       project: project.project,
       close() {
-        connection++;
-        const dispose = release;
-        release = undefined;
-        clear();
-        project.close();
-        return dispose?.();
+        detach?.();
+        return dispose();
       },
     };
   });

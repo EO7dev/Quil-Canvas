@@ -1,0 +1,189 @@
+import type {
+  Catalog,
+  ComponentId,
+  FileId,
+  PageDefinition,
+  Revision,
+  Hint,
+} from "../../../contracts/Quil-Engine-Contract";
+import { type Candidate } from "./discovery.ts";
+import { analyze, page, resolveImport, type FileFacts } from "./analysis.ts";
+import { authored, hash, id, limit, source, walk } from "./disk.ts";
+export const buildFile =
+  /^(?:index\.html|(?:tsconfig|jsconfig)(?:\.[\w-]+)?\.json|(?:vite|postcss|tailwind)\.config\.[cm]?[jt]s)$/;
+export type Entry = { id: FileId; revision: Revision; facts: FileFacts };
+export type Snapshot = {
+  catalog: Catalog;
+  entries: Map<string, Entry>;
+  reverse: Map<string, Set<string>>;
+  changed: Set<string>;
+  parsed: number;
+  inputs: Record<string, string>;
+};
+export async function index(
+  candidate: Candidate,
+  previous: Snapshot | undefined,
+  extra: PageDefinition[],
+  check: () => void,
+): Promise<Snapshot> {
+  const { project, root } = candidate;
+  const entries = new Map<string, Entry>(),
+    reverse = new Map<string, Set<string>>(),
+    changed = new Set<string>();
+  const inputs: Record<string, string> = {};
+  let parsed = 0,
+    size = 0;
+  await walk(
+    root,
+    async (name) => {
+      if (buildFile.test(name)) {
+        inputs[name] = (await source(root, name)).revision;
+        return;
+      }
+      if (!authored.test(name) || /\.(generated|min|d)\./i.test(name)) return;
+      if (entries.size >= 10000) limit("source files");
+      const input = await source(root, name);
+      check();
+      size += input.text.length;
+      if (size > 32 * 1024 * 1024) limit("source text");
+      const old = previous?.entries.get(name);
+      if (old?.revision === input.revision) {
+        entries.set(name, old);
+        return;
+      }
+      parsed++;
+      changed.add(name);
+      const file = old?.id ?? id<"file">();
+      entries.set(name, {
+        id: file,
+        revision: input.revision,
+        facts: analyze(name, file, input.text),
+      });
+    },
+    check,
+  );
+  for (const name of previous?.entries.keys() ?? [])
+    if (!entries.has(name)) changed.add(name);
+  const files = new Set(entries.keys()),
+    technologies = new Set(project.technologies),
+    unknown = new Set<string>();
+  const pages: PageDefinition[] = [],
+    states: Hint[] = [],
+    animations: Hint[] = [];
+  const pageFiles = new Map<string, PageDefinition[]>();
+  const uses = new Map<string, FileId[]>();
+  for (const [name, { facts, id: file }] of entries) {
+    for (const item of facts.unknown) unknown.add(name + " · " + item);
+    for (const spec of facts.imports) {
+      if (!spec.startsWith(".")) {
+        if (
+          spec.startsWith("/") ||
+          spec.startsWith("@/") ||
+          spec.startsWith("#")
+        )
+          unknown.add(name + " · Unresolved alias");
+        else if (/^(@[\w.-]+\/)?[\w.-]+(\/|$)/.test(spec)) {
+          const dep = spec
+            .split("/")
+            .slice(0, spec.startsWith("@") ? 2 : 1)
+            .join("/");
+          technologies.add(dep);
+          if (candidate.workspacePackages.has(dep))
+            unknown.add(name + " · Shared workspace import " + dep);
+        }
+        continue;
+      }
+      const matches = resolveImport(name, spec, files);
+      if (matches.length !== 1) {
+        unknown.add(name + " · Unresolved local dependency");
+        continue;
+      }
+      const users = reverse.get(matches[0]) ?? new Set<string>();
+      users.add(name);
+      reverse.set(matches[0], users);
+    }
+    for (const tag of facts.tags) {
+      if (tag.from && !tag.from.startsWith(".")) continue;
+      const targets = tag.from ? resolveImport(name, tag.from, files) : [name];
+      if (targets.length !== 1) continue;
+      const key = targets[0] + "#" + tag.name;
+      if (tag.from && !entries.get(targets[0])?.facts.names.includes(tag.name))
+        unknown.add(name + " · Indirect component import");
+      const list = uses.get(key) ?? [];
+      list.push(file);
+      uses.set(key, list);
+    }
+    for (const r of facts.routes) {
+      const row = page(
+        project.id,
+        r.pattern,
+        "static",
+        file,
+        r.offset,
+        r.unresolved,
+      );
+      pages.push(row);
+      const list = pageFiles.get(name) ?? [];
+      list.push(row);
+      pageFiles.set(name, list);
+    }
+    for (const hint of facts.states) states.push(hint);
+    for (const hint of facts.animations) animations.push(hint);
+    if (states.length + animations.length + pages.length > 50000)
+      limit("catalog records");
+  }
+  const seen = new Map<string, PageDefinition>();
+  for (const p of [...pages, ...extra]) {
+    if (p.pattern === null || p.unresolved) unknown.add("Unresolved route");
+    else if (seen.has(p.pattern)) unknown.add("Duplicate route " + p.pattern);
+    else seen.set(p.pattern, p);
+  }
+  // Traverse backwards without recursion. A route may reach any component in
+  // an imported module. This intentionally overestimates potential impact.
+  let steps = 0;
+  function parents(start: string) {
+    const found = new Set([start]);
+    for (const name of found) {
+      if (++steps > 1000000) limit("dependency reachability");
+      for (const user of reverse.get(name) ?? []) found.add(user);
+    }
+    return found;
+  }
+  for (const name of changed) {
+    for (const user of previous?.reverse.get(name) ?? []) changed.add(user);
+    for (const user of reverse.get(name) ?? []) changed.add(user);
+  }
+  const components: Catalog["components"][number][] = [];
+  for (const [name, entry] of entries) {
+    if (!entry.facts.names.length) continue;
+    const reachable = parents(name);
+    const possible = [...reachable]
+      .flatMap((k) => pageFiles.get(k) ?? [])
+      .map((p) => p.id);
+    for (const [i, label] of entry.facts.names.entries()) {
+      const consumers = uses.get(name + "#" + label) ?? [];
+      if ((steps += consumers.length + possible.length) > 1000000)
+        limit("component facts");
+      components.push({
+        name: label,
+        file: entry.id,
+        id: hash(entry.id + "#" + label + "#" + i) as ComponentId,
+        consumers,
+        pages: possible,
+        coverage: unknown.size ? "unknown" : "partial",
+      });
+    }
+  }
+  const catalog: Catalog = {
+    ...project,
+    technologies: [...technologies].sort(),
+    generation: (previous?.catalog.generation ?? 0) + 1,
+    files: entries.size,
+    pages: [...pages, ...extra],
+    states,
+    animations,
+    components,
+    unresolved: [...unknown],
+  };
+  return { catalog, entries, reverse, changed, parsed, inputs };
+}

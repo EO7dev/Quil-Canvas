@@ -29,3 +29,12 @@ writeFileSync(
   "dist/index.html",
   `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; font-src data:; frame-src 'self' about:"><title>Quil · Card studio</title><style>${studio(".css")}</style><div id="app"></div>${script(studio(".js"))}</html>`,
 );
+// Only Electron's main process loads the project registry.
+await build({
+  entryPoints: ["src/engine/project/registry.ts"],
+  platform: "node",
+  format: "cjs",
+  target: "node24",
+  bundle: true,
+  outfile: "dist/project.cjs",
+});

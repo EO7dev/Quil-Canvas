@@ -344,3 +344,21 @@ pre strong {
     width: 42px;
   }
 }
+
+.projects {
+  border: 1px solid #dde2ec;
+  border-radius: 16px;
+  width: min(540px, 92vw);
+  max-height: 80vh;
+  padding: 24px;
+  color: inherit;
+  overflow-wrap: anywhere;
+}
+.projects::backdrop { background: #18243b55; }
+.projects header, .projects > div { display:flex; justify-content:space-between; align-items:center; }
+.projects header strong { font-size:18px; }
+.projects section, .projects details { border-top: 1px solid #e3e5ec; padding:12px 0; }
+.projects summary { cursor:pointer; padding-bottom:6px; }
+.projects p { color:#505865; line-height:1.5; }
+.projects p[role="alert"] { color:#a12c21; }
+.projects button { display:inline-flex; padding:0 12px; color:var(--blue); background:#eff4ff; margin-right:6px; }
