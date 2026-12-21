@@ -1,0 +1,199 @@
+// Served only inside the imported Vite document. No studio credential or Node API.
+import { createHotContext } from "/@vite/client";
+const hot = createHotContext(import.meta.url);
+const doc = crypto.randomUUID();
+let channel,
+  phase = "loading",
+  timer,
+  fault = false,
+  draft;
+const finished = new Set();
+const route = () =>
+  location.pathname +
+  (location.hash.startsWith("#/") ? location.hash.split("?")[0] : "");
+let previousRoute = route();
+function report() {
+  if (previousRoute !== route()) {
+    clear();
+    previousRoute = route();
+  }
+  const root = document.querySelector("#root,#app") ?? document.body;
+  const rendered =
+    root &&
+    [...root.children].some(
+      (el) =>
+        !el.matches("script,style,link,vite-error-overlay") &&
+        el.getClientRects().length,
+    );
+  const state =
+    fault || document.querySelector("vite-error-overlay")
+      ? "failed"
+      : phase === "rebuilding"
+        ? phase
+        : rendered
+          ? "live"
+          : "loading";
+  channel?.postMessage({
+    kind: "state",
+    doc,
+    route: route(),
+    state,
+    moving: document.getAnimations().some((a) => a.playState === "running"),
+    scenarios: [...document.querySelectorAll("meta[name=quil-scenario]")]
+      .slice(0, 24)
+      .map((m) => m.content),
+  });
+}
+function failed() {
+  fault = true;
+  report();
+}
+window.addEventListener("error", failed);
+window.addEventListener("unhandledrejection", failed);
+hot.on("vite:error", failed);
+hot.on("vite:beforeUpdate", () => {
+  clear();
+  phase = "rebuilding";
+  report();
+});
+hot.on("vite:afterUpdate", () => {
+  fault = false;
+  phase = "live";
+  report();
+});
+hot.on("vite:ws:disconnect", failed);
+function clear() {
+  if (!draft) return;
+  const { node, property, value, priority, command } = draft;
+  node.style.setProperty(property, value, priority);
+  finished.add(command);
+  draft = undefined;
+}
+async function receive(data, port) {
+  if (port !== channel || data?.doc !== doc || data.route !== route()) return;
+  const { kind, command, sequence, instance, property, value } = data;
+  if (kind === "draft") {
+    if (
+      typeof command !== "string" ||
+      !Number.isSafeInteger(sequence) ||
+      sequence < 1 ||
+      finished.has(command) ||
+      typeof instance !== "string" ||
+      !["width", "height", "padding", "border-radius"].includes(property) ||
+      !Number.isSafeInteger(value) ||
+      value < 0 ||
+      value > 10000
+    )
+      return;
+    const nodes = document.querySelectorAll(
+      '[data-quil-site="' + CSS.escape(instance) + '"]',
+    );
+    if (nodes.length !== 1) return;
+    const node = nodes[0];
+    if (
+      draft &&
+      (draft.command !== command ||
+        draft.sequence >= sequence ||
+        draft.property !== property ||
+        draft.node !== node)
+    )
+      return;
+    draft ??= {
+      node,
+      command,
+      property,
+      value: node.style.getPropertyValue(property),
+      priority: node.style.getPropertyPriority(property),
+    };
+    draft.sequence = sequence;
+    node.style.setProperty(property, value + "px", "important");
+    port.postMessage({
+      kind: "applied",
+      doc,
+      command,
+      sequence,
+      request: data.request,
+    });
+  } else if (
+    kind === "clear" &&
+    draft?.command === command &&
+    draft?.sequence === sequence
+  ) {
+    clear();
+    port.postMessage({
+      kind: "cleared",
+      doc,
+      command,
+      sequence,
+      request: data.request,
+    });
+  } else if (kind === "prove") {
+    if (draft && draft.command !== command) return;
+    clear();
+    const styles = [
+      ...document.querySelectorAll("style[data-vite-dev-id]"),
+    ].filter(
+      (el) =>
+        settings.styles[el.getAttribute("data-vite-dev-id")] === data.file,
+    );
+    if (styles.length !== 1) return;
+    const style = styles[0],
+      text = style.textContent;
+    const revision = Array.from(
+      new Uint8Array(
+        await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text)),
+      ),
+      (v) => v.toString(16).padStart(2, "0"),
+    ).join("");
+    await new Promise((resolve) =>
+      requestAnimationFrame(() => requestAnimationFrame(resolve)),
+    );
+    if (
+      draft ||
+      fault ||
+      phase === "rebuilding" ||
+      !style.isConnected ||
+      !style.sheet ||
+      style.sheet.disabled ||
+      style.textContent !== text ||
+      data.route !== route() ||
+      document.querySelector("vite-error-overlay")
+    )
+      return;
+    port.postMessage({
+      kind: "proof",
+      doc,
+      transaction: data.transaction,
+      file: data.file,
+      revision,
+      request: data.request,
+    });
+  }
+}
+addEventListener("message", (event) => {
+  const m = event.data;
+  if (
+    event.source !== parent ||
+    event.origin !== settings.studio ||
+    m?.kind !== "quil-connect" ||
+    m.project !== settings.project ||
+    m.session !== settings.session ||
+    typeof m.challenge !== "string" ||
+    !event.ports[0]
+  )
+    return;
+  clear();
+  channel?.close();
+  clearInterval(timer);
+  const port = (channel = event.ports[0]);
+  port.onmessage = (e) => receive(e.data, port).catch(failed);
+  port.postMessage({
+    kind: "hello",
+    challenge: m.challenge,
+    session: settings.session,
+    project: settings.project,
+    doc,
+  });
+  report();
+  timer = setInterval(report, 400);
+});

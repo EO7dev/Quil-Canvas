@@ -2,6 +2,8 @@ import { createServer } from "node:http";
 import { randomBytes } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { authorize } from "../src/engine/project/disk.ts";
+import { createRegistry } from "../dist/project.cjs";
+import { supervisor } from "./supervisor.mjs";
 import { discoverySession } from "./discovery.mjs";
 
 const secret = () => randomBytes(32).toString("hex");
@@ -31,7 +33,10 @@ async function body(req) {
   }
 }
 
-export async function startLocal(folder, { studio, now = Date.now } = {}) {
+export async function startLocal(
+  folder,
+  { studio, now = Date.now, registry = createRegistry() } = {},
+) {
   if (
     studio !== undefined &&
     (new URL(studio).protocol !== "https:" || new URL(studio).origin !== studio)
@@ -41,7 +46,9 @@ export async function startLocal(folder, { studio, now = Date.now } = {}) {
   const html = await readFile(new URL("../dist/index.html", import.meta.url));
   let cursor = 0,
     project = null;
+
   const session = discoverySession({
+    registry,
     pinned,
     chooseFolder: () => pinned.path,
     changed(id) {
@@ -53,11 +60,13 @@ export async function startLocal(folder, { studio, now = Date.now } = {}) {
     token,
     deadline = now() + 5 * minute;
   let closing, timer, host, origin;
+  let app,
+    pending = false;
   function close() {
     if (!closing) {
       clearInterval(timer);
       pairing = token = undefined;
-      closing = session.close();
+      closing = app.close().then(() => session.close());
     }
     return closing;
   }
@@ -86,7 +95,7 @@ export async function startLocal(folder, { studio, now = Date.now } = {}) {
       );
       return send(204);
     }
-    if (req.method !== "POST" || h["x-quil-version"] !== "0.4")
+    if (req.method !== "POST" || h["x-quil-version"] !== "0.5")
       return send(400);
     const args = await body(req);
     if (!args) return send(400);
@@ -109,9 +118,57 @@ export async function startLocal(folder, { studio, now = Date.now } = {}) {
     if (args[0] === "changes" && args.length === 1)
       return send(200, { cursor, project });
     if (args[0] === "select" && args[2] === null) args[2] = undefined;
-    const result = await session.handle(...args);
+    if (pending)
+      return send(200, {
+        ok: false,
+        error: {
+          module: "runtime",
+          code: "BUSY",
+          message: "An operation is in progress.",
+          nextAction: "Try again after it finishes.",
+          retryable: true,
+        },
+      });
+    const before = cursor;
+    let result;
+    pending = true;
+    try {
+      if (
+        ["review", "launch", "attach", "recover", "status", "stop"].includes(
+          args[0],
+        )
+      )
+        result = { ok: true, value: await app.handle(...args) };
+      else if (app.running && ["choose", "select", "close"].includes(args[0]))
+        result = {
+          ok: false,
+          error: {
+            module: "runtime",
+            code: "BUSY",
+            message: "An application is running.",
+            nextAction: "Stop or disconnect it first.",
+            retryable: true,
+          },
+        };
+      else result = await session.handle(...args);
+    } catch (e) {
+      result = {
+        ok: false,
+        error: e?.fault ?? {
+          module: "runtime",
+          code: "INTERNAL",
+          message: "Runtime request failed.",
+          nextAction: "Rescan or restart Quil.",
+          retryable: true,
+        },
+      };
+    } finally {
+      pending = false;
+    }
+
     if (closing) return send(401);
     if (result.ok && ["close", "choose"].includes(args[0])) project = null;
+    if (result.ok && args[0] === "rescan" && cursor === before) project = null;
     send(200, result);
   }
   const server = createServer(
@@ -130,6 +187,7 @@ export async function startLocal(folder, { studio, now = Date.now } = {}) {
   const { port } = server.address();
   host = loopback + ":" + port;
   origin = studio ?? "http://" + host;
+  app = supervisor(registry, session.selected, origin, { now });
   timer = setInterval(() => {
     if (now() >= deadline) void close();
   }, 5000);

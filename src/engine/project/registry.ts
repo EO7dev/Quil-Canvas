@@ -480,6 +480,8 @@ export function createRegistry(watch = observe) {
       }
       return {
         root: s.candidate.root.path,
+        workspaceRoot: s.candidate.folder.path,
+        authored: [...current.entries.keys()],
         catalog: structuredClone(current.catalog),
         valid,
         inputsCurrent,

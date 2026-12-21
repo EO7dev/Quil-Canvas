@@ -27,7 +27,7 @@ const studio = await bundle("src/main.tsx", {
 mkdirSync("dist", { recursive: true });
 writeFileSync(
   "dist/index.html",
-  `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; font-src data:; connect-src http://127.0.0.1:*; frame-src 'self' about:"><title>Quil · Card studio</title><style>${studio(".css")}</style><div id="app"></div>${script(studio(".js"))}</html>`,
+  `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; font-src data:; connect-src http://127.0.0.1:*; frame-src 'self' about: http://127.0.0.1:*"><title>Quil · Card studio</title><style>${studio(".css")}</style><div id="app"></div>${script(studio(".js"))}</html>`,
 );
 // Node hosts only. Never bundle filesystem access in the studio.
 await build({
@@ -37,4 +37,15 @@ await build({
   target: "node24",
   bundle: true,
   outfile: "dist/project.cjs",
+});
+
+// Process-local, development-only JSX instrumentation.
+await build({
+  entryPoints: ["runtime/sites.ts"],
+  platform: "node",
+  format: "esm",
+  packages: "external",
+  target: "node24",
+  bundle: true,
+  outfile: "dist/sites.mjs",
 });

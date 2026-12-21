@@ -3,9 +3,12 @@ const fault = (code, message, nextAction) => ({
   ok: false,
   error: { module: "project", code, message, nextAction, retryable: true },
 });
-export function discoverySession({ chooseFolder, changed, pinned }) {
-  const registry = createRegistry();
-
+export function discoverySession({
+  chooseFolder,
+  changed,
+  pinned,
+  registry = createRegistry(),
+}) {
   let busy = false,
     closed = false,
     unsubscribe,
@@ -94,6 +97,7 @@ export function discoverySession({ chooseFolder, changed, pinned }) {
   }
   return {
     handle,
+    selected: () => selected,
     async close() {
       closed = true;
       unsubscribe?.();

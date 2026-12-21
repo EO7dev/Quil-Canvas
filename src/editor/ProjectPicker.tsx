@@ -1,10 +1,13 @@
 import { useEffect, useRef, useState } from "react";
+import { LivePreview } from "./LivePreview";
 import { FolderOpen } from "lucide-react";
 import type {
   Catalog,
   Project,
   Task,
   StudioProjects,
+  LiveServer,
+  LaunchReview,
 } from "../../contracts/Quil-Engine-Contract";
 declare global {
   interface Window {
@@ -21,12 +24,18 @@ export function ProjectPicker() {
   const [error, setError] = useState("");
   const [connection, setConnection] = useState("");
   const [busy, setBusy] = useState(false);
+  const [review, setReview] = useState<LaunchReview>(),
+    [server, setServer] = useState<LiveServer>(),
+    [origin, setOrigin] = useState("");
+  const runtime = api?.runtime;
+  const [uncertain, setUncertain] = useState(false);
   const changed = useRef(new Set<string>());
   useEffect(
     () =>
       api?.listen(
         (id) => {
           changed.current.add(id);
+          setReview(undefined);
           if (current?.id === id) setStale(true);
         },
         (message) => {
@@ -44,6 +53,11 @@ export function ProjectPicker() {
       const result = await request();
       if (result.ok) success(result.value);
       else if (result.error.code !== "CANCELLED") {
+        if (
+          result.error.code === "BRIDGE_UNAVAILABLE" ||
+          result.error.code === "BUSY"
+        )
+          setUncertain(true);
         if (current) setStale(true);
         setError(result.error.message + " " + result.error.nextAction);
       }
@@ -53,11 +67,19 @@ export function ProjectPicker() {
       setBusy(false);
     }
   }
+  function open(server: LiveServer) {
+    setUncertain(false);
+    setReview(undefined);
+    modal.current?.close();
+    setServer(server);
+  }
   function display(c: Catalog) {
+    setReview(undefined);
     setCurrent(c);
     setStale(changed.current.has(c.id));
   }
   function choose() {
+    setReview(undefined);
     if (!modal.current?.open) modal.current?.showModal();
     void run(
       () => api!.choose(),
@@ -85,6 +107,28 @@ export function ProjectPicker() {
   }
   return (
     <>
+      {server && runtime && current && (
+        <LivePreview
+          api={runtime}
+          server={server}
+          catalog={current}
+          connection={connection}
+          stale={stale}
+          onStop={() => {
+            setServer(undefined);
+            setReview(undefined);
+            modal.current?.showModal();
+          }}
+          onRescan={async () => {
+            changed.current.delete(current.id);
+            const result = await api.rescan(current.id);
+            if (!result.ok)
+              return result.error.message + " " + result.error.nextAction;
+            display(result.value);
+            return "";
+          }}
+        />
+      )}
       <button onClick={choose} disabled={busy}>
         <FolderOpen />
         {connection ? "Connection lost" : "Open project"}
@@ -104,7 +148,11 @@ export function ProjectPicker() {
             {connection ? "Dismiss" : "Close"}
           </button>
         </header>
-        <p>Read-only discovery. The canvas still shows the demo.</p>
+        <p>
+          {runtime
+            ? "Choose a workspace to preview. Application source stays read-only."
+            : "Read-only discovery. The canvas still shows the demo."}
+        </p>
         {connection && (
           <p role="alert">
             {connection} Dismissing this window cannot confirm release. Stop the
@@ -153,6 +201,77 @@ export function ProjectPicker() {
                 Rescan
               </button>
             </div>
+            {runtime && (
+              <section>
+                <strong>Live preview</strong>
+                {uncertain && (
+                  <button
+                    disabled={busy || !!connection}
+                    onClick={() =>
+                      void run(() => runtime.recover(current.id), open)
+                    }
+                  >
+                    Recover preview
+                  </button>
+                )}
+                <p>
+                  Only start projects you trust. Vite runs project code and
+                  plugins with your local permissions.
+                </p>
+                {current.framework === "react-vite" &&
+                  current.scripts.map((name) => (
+                    <button
+                      key={name}
+                      disabled={busy || stale || !!connection}
+                      onClick={() => {
+                        setReview(undefined);
+                        void run(
+                          () => runtime.review(current.id, name),
+                          setReview,
+                        );
+                      }}
+                    >
+                      Review {name}
+                    </button>
+                  ))}
+                {review && (
+                  <div>
+                    <p>
+                      {review.label} · {review.manager} · {review.script} ·{" "}
+                      {review.manifest.slice(0, 10)}
+                    </p>
+                    <button
+                      disabled={busy || stale || !!connection}
+                      onClick={() => {
+                        setReview(undefined);
+                        void run(
+                          () => runtime.launch(current.id, review.grant),
+                          open,
+                        );
+                      }}
+                    >
+                      Approve and start
+                    </button>
+                  </div>
+                )}
+                <p>Or connect an existing local server for interaction only.</p>
+                <input
+                  aria-label="Server origin"
+                  placeholder="http://127.0.0.1:5173"
+                  value={origin}
+                  onChange={(e) => setOrigin(e.target.value)}
+                />
+                <button
+                  disabled={!origin || busy || stale || !!connection}
+                  onClick={() => {
+                    setReview(undefined);
+                    void run(() => runtime.attach(current.id, origin), open);
+                  }}
+                >
+                  Attach server
+                </button>
+              </section>
+            )}
             {stale && (
               <p role="status">
                 Files changed. Rescan to refresh this snapshot.

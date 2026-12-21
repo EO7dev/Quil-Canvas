@@ -26,7 +26,9 @@
     "check:project": "tsc --ignoreConfig --types node --noEmit --strict --skipLibCheck --target es2022 --module esnext --moduleResolution bundler --allowImportingTsExtensions tests/project-contract.ts && node --test tests/project.test.mjs tests/project-desktop.mjs",
     "check:project-samples": "node --test tests/project-samples.mjs",
     "start:desktop": "npm run build && electron .",
-    "check:local": "node --test tests/local.mjs"
+    "check:local": "node --test tests/local.mjs",
+    "check:runtime": "node --test tests/runtime.mjs",
+    "check:runtime-samples": "node --test tests/runtime-samples.mjs"
   },
   "dependencies": {
     "@fontsource/inter": "5.3.2",

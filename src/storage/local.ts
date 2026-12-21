@@ -79,7 +79,7 @@ export async function connectLocal(): Promise<StudioProjects | undefined> {
       headers: {
         "Content-Type": "application/json",
         Authorization: "Bearer " + credential,
-        "X-Quil-Version": "0.4",
+        "X-Quil-Version": "0.5",
       },
       body: JSON.stringify(args),
     });
@@ -91,10 +91,19 @@ export async function connectLocal(): Promise<StudioProjects | undefined> {
   if (typeof paired?.token !== "string" || !/^[a-f0-9]{64}$/.test(paired.token))
     throw Error(restart);
   credential = paired.token;
-  let cursor = 0;
+  let cursor = 0,
+    scanning = false,
+    epoch = 0;
   async function request<T>(args: StudioRequest): Promise<Result<T>> {
     try {
-      const result = await call(args);
+      const refresh = args[0] === "rescan";
+      if (refresh) {
+        scanning = true;
+        epoch++;
+      }
+      const result = await call(args).finally(() => {
+        if (refresh) scanning = false;
+      });
       if (
         result?.ok === false &&
         typeof result.error?.message === "string" &&
@@ -111,7 +120,34 @@ export async function connectLocal(): Promise<StudioProjects | undefined> {
           catalog(v, args[1])
         )
           return result;
-        if (args[0] === "close" && v === undefined) return result;
+        if (
+          args[0] === "review" &&
+          typeof v?.grant === "string" &&
+          typeof v.script === "string" &&
+          typeof v.label === "string" &&
+          typeof v.manifest === "string" &&
+          ["npm", "pnpm", "yarn"].includes(v.manager)
+        )
+          return result;
+        if (
+          ["launch", "attach", "status", "recover"].includes(args[0]) &&
+          typeof v?.session === "string" &&
+          typeof v.project === "string" &&
+          (args[0] === "status"
+            ? v.session === args[1]
+            : v.project === args[1]) &&
+          typeof v.owned === "boolean" &&
+          (args[0] === "status" ||
+            args[0] === "recover" ||
+            v.owned === (args[0] === "launch")) &&
+          ["running", "failed"].includes(v.phase) &&
+          /^http:\/\/127\.0\.0\.1:[1-9]\d{3,4}$/.test(v.origin) &&
+          v.origin !== location.origin &&
+          new URL(v.origin).origin === v.origin
+        )
+          return result;
+        if ((args[0] === "close" || args[0] === "stop") && v === undefined)
+          return result;
       }
     } catch {
       /* A failed response never implies a successful operation. */
@@ -128,6 +164,14 @@ export async function connectLocal(): Promise<StudioProjects | undefined> {
     };
   }
   return {
+    runtime: {
+      review: (id, script) => request(["review", id, script]),
+      launch: (id, grant) => request(["launch", id, grant]),
+      attach: (id, origin) => request(["attach", id, origin]),
+      recover: (id) => request(["recover", id]),
+      status: (id) => request(["status", id]),
+      stop: (id) => request(["stop", id]),
+    },
     choose: () => request(["choose"]),
     select: (id, manager) => request(["select", id, manager ?? null]),
     rescan: (id) => request(["rescan", id]),
@@ -137,6 +181,7 @@ export async function connectLocal(): Promise<StudioProjects | undefined> {
         timer: number;
       async function poll() {
         try {
+          const stamp = epoch;
           const next: StudioChange = await call(["changes"]);
           if (stopped) return;
           if (
@@ -145,13 +190,15 @@ export async function connectLocal(): Promise<StudioProjects | undefined> {
             (next.project !== null && typeof next.project !== "string")
           )
             throw Error();
-          if (next.cursor > cursor && next.project) changed(next.project);
-          cursor = next.cursor;
+          if (!scanning && epoch === stamp) {
+            if (next.cursor > cursor && next.project) changed(next.project);
+            cursor = next.cursor;
+          }
           connection("");
         } catch {
           if (!stopped) connection(expired ? restart : interrupted);
         }
-        if (!stopped && !expired) timer = window.setTimeout(poll, 1500);
+        if (!stopped && !expired) timer = window.setTimeout(poll, 320);
       }
       void poll();
       return () => {
