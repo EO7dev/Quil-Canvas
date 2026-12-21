@@ -18,7 +18,7 @@ npm test
 ## Follow a selection through the code
 
 1. [Project](../src/engine/project/sources.ts) reads a trusted host's explicit list of project-relative UTF-8 sources. Each file has a content revision. The whole approved list forms the dependency set for this first version.
-2. [Runtime](../src/engine/runtime/instrument.ts) marks intrinsic JSX elements during Vite development. The plugin runs before JSX compilation and skips already transformed input. JS and TS files containing JSX require a compatible loader in the host app. Production builds omit the plugin.
+2. [Runtime](../src/engine/runtime/instrument.ts) marks intrinsic JSX elements during Vite development. The plugin runs before JSX compilation and skips transformed input without a verified chain. JS and TS files containing JSX require a compatible loader in the host app. Production builds omit the plugin.
 3. [Inspection](../src/engine/inspection/browser.ts) hit-tests in viewport CSS pixels. Mounted elements receive separate in-memory identities. The browser reports active stylesheets, rule matches and geometry. The host checks the approved loopback origin and session marker. Use only with a trusted app. The marker correlates sessions and does not sandbox project code.
 4. [Mapping](../src/engine/mapping/index.ts) checks the selection and source revisions around browser calls. [Cascade](../src/engine/mapping/cascade.ts) compares matched rules with authored CSS. [Binding](../src/engine/mapping/binding.ts) returns the exact owner, span, dependencies and mounted impact or a typed fault with a recovery action.
 
@@ -53,3 +53,37 @@ Inspect `selection.chromium` in the trusted host to see matched and inherited ru
 The cascade handles flat named layers, reversed important order, simple selectors including escaped colons and explicit inheritance. The Electron path also requires a unique exact stylesheet text match and the correct declaration range in Chromium. Transformed sheets with missing proof, duplicate sheet contents, unknown origins, unsupported layer nesting, active property animations and conflicting overrides can prevent a binding. A disconnection never triggers a silent downgrade. The separate Playwright path uses its own CSSOM checks.
 
 Scope evidence explains why this instance, entire page and global component are still read-only. Mounted IDs only cover the current document, including hidden matches. No route inventory or mutation permission is inferred.
+
+## Tracing development JSX transforms
+
+The host can opt in supported JSX-preserving Vite pre-transforms. Supply build-only dependencies such as the current lockfile, theme and Vite config in the third argument to `createMapper(root, sources, buildInputs)`. The host must list all relevant files. They participate in stale checks and binding revisions but cannot become source owners.
+
+Register each adapter in actual execution order, followed by `mapper.plugin`. The [integration fixture](../tests/transforms.mjs) demonstrates three live adapters.
+
+```js
+const plugins = [
+  mapper.trackTransform("first", firstCompiler),
+  mapper.trackTransform("middle", secondCompiler),
+  mapper.trackTransform("last", finalCompiler),
+  mapper.plugin,
+]
+```
+
+Each compiler accepts the module text and Vite ID. Return null for untouched inputs or return code and a serialized v3 source map. The compiler still runs in production. Only the development client records evidence. Do not register the original compiler twice. The adapter is intended for trusted, simple transform callbacks. It cannot transparently wrap arbitrary third-party plugin hooks.
+
+The verifier requires an exact single-source identity, matching embedded input, continuous UTF-16 positions across the element, unchanged unique JSX and a matching parsed component boundary. It never opens map-specified paths. Ordinary sparse, external, multi-source, generated JS and unsupported rewrites stay unmapped. One narrow manifest exception handles a verified single-line comment banner when the complete output equals the banner plus the original input. A supplied conflicting map always blocks that exception.
+
+Read the selected element’s `jsx.trace` for the original range and each recorded intermediate range. The host can inspect `mapper.traceFor(file)` by approved relative filename to diagnose a gap. The record contains input, output and map digests, module environment, configuration fingerprint and generation. It cannot distinguish multiple invocations or grant a scope. Recreate the mapper after a build dependency, plugin order, alias, approved hot update or relevant compiler configuration changes.
+
+### Reproduce the boundary
+
+Run `npm test` and `npm run check:transforms` with the same Chromium configuration used for mapping. The integration fixture includes a BOM, CRLF, an escaped attribute and astral Unicode. It follows one heading through the following half-open ranges.
+
+| Step | Range | SHA-256 digest prefix |
+| --- | --- | --- |
+| Original | [65, 101) | 1b61597d3a11 |
+| First | [74, 110) | b7a741bdd5c4 |
+| Middle | [84, 120) | ac006e353a40 |
+| Last | [92, 128) | 6fab0d509e1c |
+
+The neighboring module loses its middle map. It still renders, exposes no invented owner and returns UNMAPPED. The trace identifies the missing stage. The fixture checks production assets and byte preservation as well as a delayed resolution racing an alias change. The [unit cases](../tests/transforms.test.mjs) exercise malformed data, offset bias, duplicate spans, misleading roots and stale dependencies.

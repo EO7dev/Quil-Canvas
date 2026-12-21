@@ -51,11 +51,22 @@ function checkScope(property: Property, scope: Scope) {
 }
 
 /** Host-side tool for one approved Vite app. No launch, IPC or write privileges. */
-export function createMapper(root: string, files: readonly string[]) {
+export function createMapper(
+  root: string,
+  files: readonly string[],
+  buildInputs: readonly string[] = [],
+) {
   return attempt("project", () => {
-    const project = openSources(root, files);
-    const { plugin, sites, nonce, invocationCandidates, clear } =
-      developmentPlugin(project);
+    const project = openSources(root, files, buildInputs);
+    const {
+      plugin,
+      sites,
+      nonce,
+      invocationCandidates,
+      clear,
+      trackTransform,
+      traceFor,
+    } = developmentPlugin(project);
     let connection = 0;
     let release: (() => void | Promise<void>) | undefined;
     async function browserProbe(
@@ -193,6 +204,7 @@ export function createMapper(root: string, files: readonly string[]) {
                 ? {
                     ...version(site.source),
                     component: site.component,
+                    trace: structuredClone(site.trace),
                     invocationCandidates: invocationCandidates(site),
                     opening: { ...site.opening },
                   }
@@ -245,7 +257,7 @@ export function createMapper(root: string, files: readonly string[]) {
             scope,
             data,
             sites.get(data.site ?? ""),
-            project.sources,
+            [...project.sources, ...project.inputs],
           );
           // Discard any result that went stale while computing the binding.
           await refresh(observation);
@@ -311,6 +323,8 @@ export function createMapper(root: string, files: readonly string[]) {
     }
     return {
       plugin,
+      trackTransform,
+      traceFor,
       attach: (page: Page, origin: string) => connect({ page }, origin),
       attachElectron: (wc: WebContents, origin: string) =>
         connect({ wc }, origin),

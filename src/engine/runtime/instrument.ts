@@ -1,3 +1,4 @@
+import { componentName, traceIndex, type Chain } from "./trace.ts";
 import { parse } from "@babel/parser";
 import MagicString from "magic-string";
 import { traverse } from "@babel/types";
@@ -15,6 +16,7 @@ export interface Site {
   opening: Span;
   component: string | null;
   literal?: Span;
+  trace: { build: Chain; ranges: Span[] };
 }
 
 // Walk the original AST, never emitted JS. Babel offsets count UTF-16 units.
@@ -22,13 +24,20 @@ function instrument(
   source: Source,
   sites: Map<string, Site>,
   calls: Map<string, Invocation[]>,
+  input: string,
+  chain: {
+    record: Chain;
+    resolve?: (span: Span, component: string | null) => Span[];
+  },
 ) {
   const { text, file } = source;
   const ast = parse(text, {
     sourceType: "module",
     plugins: ["jsx", ...(file.match(/\.tsx?$/) ? ["typescript" as const] : [])],
   });
-  const code = new MagicString(text);
+  const code = new MagicString(input);
+  const bom = text === input ? 0 : 1;
+  const collected: Site[] = [];
   // Collect lexical candidates only. Rendering a component never proves
   // which call site supplied its props. Never forward metadata through props.
   const imports = new Map<string, { file: string; name: string }>();
@@ -71,28 +80,19 @@ function instrument(
         "AMBIGUOUS_SOURCE",
         "The source already contains a reserved Quil marker.",
       );
-    let component: string | null = null;
-    for (const { node: ancestor } of [...parents].reverse()) {
-      if (
-        ancestor.type !== "VariableDeclarator" &&
-        ancestor.type !== "FunctionDeclaration"
-      )
-        continue;
-      if (
-        ancestor.id?.type === "Identifier" &&
-        /^[A-Z]/.test(ancestor.id.name)
-      ) {
-        component = ancestor.id.name;
-        break;
-      }
-    }
+    const component = componentName(parents);
     const id = randomUUID() as Site["id"];
     const child = node.children.length === 1 ? node.children[0] : null;
     const literal =
       child?.type === "JSXText"
         ? { start: child.start!, end: child.end! }
         : undefined;
-    sites.set(id, {
+    const element = { start: node.start!, end: node.end! };
+    const ranges = chain.resolve
+      ? chain.resolve(element, component)
+      : [element];
+    collected.push({
+      trace: { build: chain.record, ranges },
       id,
       source,
       tag: opening.name.name,
@@ -101,10 +101,15 @@ function instrument(
       opening: { start: opening.start!, end: opening.end! },
     });
     code.appendLeft(
-      opening.end! - (opening.selfClosing ? 2 : 1),
+      opening.end! +
+        (chain.resolve
+          ? ranges[ranges.length - 1].start - element.start
+          : -bom) -
+        (opening.selfClosing ? 2 : 1),
       ' data-quil-site="' + id + '"',
     );
   });
+  for (const site of collected) sites.set(site.id, site);
   calls.set(file, candidates);
   return {
     code: code.toString(),
@@ -121,6 +126,7 @@ interface Invocation {
 
 export function developmentPlugin(project: Sources) {
   const calls = new Map<string, Invocation[]>();
+  const traces = traceIndex(project);
   function invocationCandidates(site: Site) {
     return Array.from(calls.values())
       .flat()
@@ -140,6 +146,18 @@ export function developmentPlugin(project: Sources) {
     name: "quil-read-only",
     enforce: "pre",
     apply: "serve",
+    configResolved: traces.configure,
+    handleHotUpdate({ file }) {
+      if (
+        project.byPath.has(file) ||
+        project.inputs.some(
+          (s) =>
+            posix.join(project.directory.replaceAll("\\", "/"), s.file) ===
+            file,
+        )
+      )
+        traces.invalidate();
+    },
     transformIndexHtml() {
       return [
         {
@@ -153,12 +171,19 @@ export function developmentPlugin(project: Sources) {
       const source = project.byPath.get(id);
       if (!source || source.file.endsWith(".css")) return;
       project.check();
-      const original = source.text.replace(/^\uFEFF/, "");
-      // Transformed inputs lack a verified offset map. Leave this module
-      // unmarked so resolve returns UNMAPPED and the rest of the app can run.
-      if (code !== original) return;
-      // A UTF-8 BOM is retained in source offsets even when Vite omits it.
-      return instrument(source, sites, calls);
+      const environment = this?.environment?.name ?? "client";
+      if (environment !== "client") return;
+      const chain = traces.take(source, id, code, environment);
+      if (!chain) return;
+      try {
+        return instrument(source, sites, calls, code, chain);
+      } catch (error) {
+        if (!chain.resolve) throw error;
+        chain.record.error =
+          error instanceof Error ? error.message : "unverified JSX";
+        // Discard this whole module's tentative sites on any gap.
+        return;
+      }
     },
   };
   return {
@@ -166,7 +191,10 @@ export function developmentPlugin(project: Sources) {
     sites,
     nonce,
     invocationCandidates,
+    trackTransform: traces.trackTransform,
+    traceFor: traces.inspect,
     clear() {
+      traces.clear();
       sites.clear();
       calls.clear();
     },
