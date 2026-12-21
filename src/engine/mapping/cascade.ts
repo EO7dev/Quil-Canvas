@@ -15,6 +15,13 @@ function ambiguous(): never {
     "Inspect the active rules and use a direct declaration.",
   );
 }
+function opaqueRule(property: string): never {
+  return refuse(
+    "UNSUPPORTED",
+    "An unverified stylesheet may control " + property + ".",
+    "Inspect the matching rule and enable its original project source.",
+  );
+}
 function unsupported(): never {
   return refuse(
     "UNSUPPORTED",
@@ -26,6 +33,9 @@ function unsupported(): never {
 // Accept only plain type, class, ID, universal, descendant and child selectors.
 // Lists are expanded by the probe. No guessing specificity for functional selectors.
 function specificity(selector: string) {
+  selector = selector
+    .replace(/\\:/g, "_")
+    .replace(/:root(?![a-zA-Z0-9_-])/g, ".root");
   if (!/^[a-zA-Z0-9_#. *>-]+$/.test(selector)) return unsupported();
   const parts = selector.split(/[ >]+/);
   return [
@@ -34,7 +44,7 @@ function specificity(selector: string) {
     parts.filter((part) => /^[a-zA-Z_-]/.test(part)).length,
   ];
 }
-function affects(name: string, property: Property) {
+function affects(name: string, property: string) {
   if (name === property || name === "all") return true;
   switch (property) {
     case "padding":
@@ -51,6 +61,10 @@ function affects(name: string, property: Property) {
   }
 }
 interface Candidate {
+  sheet: string;
+  layer: string | null;
+  conditions: string[];
+  selector: string;
   source: Source;
   decl: Declaration;
   priority: number[];
@@ -81,6 +95,10 @@ function valueSpan(
       : !/^(?:\d+(?:\.\d+)?|\.\d+)px$/.test(value)
   )
     return unsupported();
+  return rawSpan(source, decl);
+}
+export function rawSpan(source: Source, decl: Declaration) {
+  const value = decl.value;
   const offset = decl.source?.start?.offset;
   if (offset === undefined || !decl.raws.between || decl.raws.value)
     return ambiguous();
@@ -93,24 +111,37 @@ function valueSpan(
     return ambiguous();
   return { start, end: start + value.length };
 }
-export function cascade(
+export function rank(
   data: Evidence,
-  property: Property,
+  property: string,
   sources: readonly Source[],
+  modules?: Map<string, import("../runtime/modules.ts").ModuleSheet>,
 ) {
   if (data.blocked === "UNSUPPORTED") return unsupported();
   if (data.blocked) return ambiguous();
+  const opaque = (id: string) =>
+    data.opaque[id]?.some((name) => affects(name, property));
+  const animated = (id: string) =>
+    data.animated[id]?.some((name) => affects(name, property));
   const winners = new Map<string, Candidate>();
+  const mayInherit = new Set<string>();
   const uncertain = new Set<string>();
   const matched = new Map<Declaration, Set<string>>();
-  for (const sheet of data.sheets) {
-    const source = sources.find((s) => s.file === sheet.file);
+  const cache = new Map<string, Rule[]>();
+  function rulesFor(file: string): Rule[] {
+    const existing = cache.get(file);
+    if (existing) return existing;
+    const source = sources.find((s) => s.file === file);
     if (!source) return unsupported();
     const rules: Rule[] = [];
     try {
       const root = postcss.parse(source.text, { from: undefined });
       root.walkAtRules((at) => {
-        if (at.name !== "media") unsupported();
+        if (
+          !(data.contexts && at.name === "property") &&
+          !["media", "layer"].includes(at.name)
+        )
+          unsupported();
       });
       root.walkRules((rule) => {
         rules.push(rule);
@@ -118,13 +149,35 @@ export function cascade(
     } catch {
       return unsupported();
     }
+    cache.set(file, rules);
+    return rules;
+  }
+  for (const sheet of data.sheets) {
+    const module = modules?.get(sheet.file);
+    if (sheet.file.endsWith(".module.css") && !module) return unsupported();
+    const rules = module
+      ? module.origins.map((o) => rulesFor(o.file)[o.index])
+      : rulesFor(sheet.file);
     if (rules.length !== sheet.rules.length) return ambiguous();
     rules.forEach((rule, i) => {
-      const { active, matches, accepted, important } = sheet.rules[i];
+      const source = sources.find(
+        (s) => s.file === (module?.origins[i].file ?? sheet.file),
+      );
+      if (!source || !rule) return ambiguous();
+      const conditions: string[] = [];
+      let ancestor = rule.parent;
+      while (ancestor?.type === "atrule") {
+        if (ancestor.name === "media") conditions.push(ancestor.params);
+        ancestor = ancestor.parent as typeof ancestor;
+      }
+      const { active, matches, accepted, important, layer } = sheet.rules[i];
       if (!active) return;
       if (rule.selectors.length !== matches.length) return ambiguous();
       const declarations = rule.nodes.filter(
-        (d) => d.type === "decl" && d.prop.toLowerCase() === property,
+        (d) =>
+          d.type === "decl" &&
+          (d.prop.startsWith("--") ? d.prop : d.prop.toLowerCase()) ===
+            property,
       );
       // CSSOM drops invalid declarations and collapses fallbacks. Without
       // an exact declaration position there is no safe source binding.
@@ -138,18 +191,35 @@ export function cascade(
       for (const decl of rule.nodes) {
         if (decl.type !== "decl") continue;
         if (decl.prop.includes("\\")) return unsupported();
-        const name = decl.prop.toLowerCase();
+        const name = decl.prop.startsWith("--")
+          ? decl.prop
+          : decl.prop.toLowerCase();
         if (!affects(name, property)) continue;
+        const order =
+          layer === null ? data.layers.length : data.layers.indexOf(layer);
+        if (order < 0) return unsupported();
         for (const match of matches) {
+          if (!match.ids.length) continue;
           const priority = [
             Number(decl.important === true),
+            decl.important ? -order : order,
             ...specificity(match.selector),
           ];
           const targets = matched.get(decl) ?? new Set<string>();
           matched.set(decl, targets);
-          const candidate = { source, decl, priority };
+          const candidate = {
+            source,
+            decl,
+            priority,
+            layer,
+            conditions,
+            selector: match.selector,
+            sheet: sheet.file,
+          };
           for (const id of match.ids) {
             if (dropped || name !== property) uncertain.add(id);
+            if (/inherit|var\(|env\(|revert|\\/i.test(decl.value))
+              mayInherit.add(id);
             targets.add(id);
             const previous = winners.get(id);
             if (!previous || outranks(candidate, previous))
@@ -164,17 +234,31 @@ export function cascade(
   function owner(start: string) {
     let id: string | undefined = start;
     while (id) {
+      if (opaque(id)) return opaqueRule(property);
       if (
         uncertain.has(id) ||
-        data.animated.includes(id) ||
+        animated(id) ||
         data.overrides[id]?.some((p) => affects(p, property))
       )
         return ambiguous();
       const rule = winners.get(id);
-      if (rule?.decl.value.toLowerCase() !== "inherit") return rule;
+      if (
+        property.startsWith("--") ||
+        rule?.decl.value.toLowerCase() !== "inherit"
+      )
+        return rule;
       id = data.parents[id];
     }
   }
+  return { owner, winners, matched, uncertain, opaque, animated, mayInherit };
+}
+export function cascade(
+  data: Evidence,
+  property: Property,
+  sources: readonly Source[],
+) {
+  const { owner, winners, matched, uncertain, opaque, animated, mayInherit } =
+    rank(data, property, sources);
   const winner = owner(data.instance);
   if (!winner)
     refuse(
@@ -183,8 +267,50 @@ export function cascade(
       "Select a property set in an approved stylesheet.",
     );
   const { source, decl } = winner;
+  // CSSOM supplies full mounted impact. On Electron, also require the
+  // browser's matched declaration at the exact authored position.
+  if (data.chromium) {
+    const trace = data.chromium;
+    let id = data.instance;
+    let depth = 0;
+    while (true) {
+      const rule = winners.get(id);
+      const matched = depth === 0 ? trace.matched : trace.inherited[depth - 1];
+      const loc = rule?.decl.source?.start;
+      if (!matched || !rule || !loc) return ambiguous();
+      let found = false;
+      for (const evidence of matched.rules) {
+        const entries = evidence.properties.filter((p) =>
+          affects(p.name, property),
+        );
+        if (!entries.length) continue;
+        if (
+          evidence.origin !== "regular" ||
+          evidence.scoped ||
+          !evidence.sheet ||
+          !trace.files[evidence.sheet]
+        )
+          return unsupported();
+        if (
+          trace.files[evidence.sheet] === rule.source.file &&
+          entries.some(
+            (p) =>
+              p.name === property &&
+              p.range?.startLine === loc.line - 1 &&
+              p.range.startColumn === loc.column - 1 &&
+              !!p.important === !!rule.decl.important,
+          )
+        )
+          found = true;
+      }
+      if (!found) return ambiguous();
+      if (rule === winner) break;
+      id = data.parents[id];
+      depth++;
+    }
+  }
   for (const id of matched.get(decl) ?? [])
-    if (uncertain.has(id)) return ambiguous();
+    if (uncertain.has(id) || opaque(id)) return ambiguous();
   const span = valueSpan(source, decl, property);
   const affected = Array.from(winners.keys()).filter((id) => {
     const candidate = winners.get(id)!;
@@ -202,8 +328,9 @@ export function cascade(
     if (!impact.has(parent)) continue;
     const value = winners.get(child)?.decl.value;
     if (
-      uncertain.has(child) ||
-      data.animated.includes(child) ||
+      opaque(child) ||
+      (uncertain.has(child) && mayInherit.has(child)) ||
+      animated(child) ||
       data.overrides[child]?.some((name) => affects(name, property)) ||
       (value && /var\(|env\(|revert|\\/i.test(value))
     )

@@ -1,0 +1,40 @@
+[
+  {
+    "src/App.tsx": "b064e021f083fcfcfafc04f6f94a4b382c813f0b3c5e9c249783a10d8d9df579",
+    "src/api/fetchJson.ts": "c77d769fbdbfbb552d3051e960ff921b28b1595d5954842d027e526e5a81a822",
+    "src/components/CryptoTracker.tsx": "814688d59bfa864ec4b2f6ac9ec7712aa521cd1d3645ea51b8e531c2efcffc46",
+    "src/components/ThemeContext.tsx": "b3dfa893ec37e342a6f303211270db93f6df43e8006857879026bd4341a4a810",
+    "src/components/styles/CryptoTracker.module.css": "7d3dbf63dd94aeac5d79506a7defc67c6a7c23d28f6d211255449b82f4d4671e",
+    "src/features/coinList/coinList.types.ts": "1bfc432ce8a88494ae3476da8c1401eec04eed04ad4fb7c22693f090f1760912",
+    "src/features/coinList/components/CoinListItem.tsx": "3ea4753a7399ff507c57395d33cdda4deac76bbf2e1cc70745bcf23cdd147025",
+    "src/features/coinList/components/LoadingSkeleton.tsx": "8dd5549ef5cb2d263dc336bc30eca5dbc1a74ffa879c2fa5377bf4f524a0912f",
+    "src/features/coinList/components/styles/CoinCard.module.css": "df783d74f7d16bf4faaecf63219c2fe19dc3b6bd0ba078c3b55e979bb1873f7d",
+    "src/features/coinList/components/styles/LoadingSkeleton.module.css": "6cfd7cb15319868442ab2f5d5b89122945739aaa522aebacb4a6d4587bf47cee",
+    "src/features/coinList/hooks/useFetchMarketData.ts": "0a182383376200f8afe6a6b0f1812dd325e3923610c7eee960d25273b6bc6d63",
+    "src/features/search/components/SearchBar.tsx": "57c12785bf791deca0a8506d4cba52f72fc0ef55b4dbed222ae5849b3fcf0550",
+    "src/features/search/components/SearchDropdown.tsx": "8ee6e4b169f9196dec8f200117da527fa2eb7d799fa028fa69be373c6f1283b9",
+    "src/features/search/components/styles/SearchBar.module.css": "d836fb937d1e2290b2f452f3e21ffc2dfa825c5e0a8844f7d911c9f98fa59d74",
+    "src/features/search/components/styles/SearchDropdown.module.css": "cec9ba32b9d23541d03258c0c7c657bcb2964de8fe4f1eda0d1503c60d752f17",
+    "src/features/search/context/search.context.tsx": "d772d9fee0a65c4505961eafdbf420bf303f09b64bdc5e6fa4191dc6b03c8604",
+    "src/features/search/hooks/useCoinSearch.ts": "40e4049dec92d01b00334e7d0a02bd4d0bcaadd8c06d38c8b1b8f792f3c3c8fb",
+    "src/features/search/hooks/useFetchSingleCoin.ts": "b4c54c4ad99caf27fec7319e95a7b2423d6fd4f89abf294d4d5b609286c3bef2",
+    "src/features/search/search.types.ts": "25cda493e5216715590256f008e89a13e263b94f84ffb9b3afe9e8df4a76800f",
+    "src/index.css": "d7d4cb7dd48204eac582b61fca748e1f5f0b97aed3eb62470290c559d45a47f7",
+    "src/lib/analytics.ts": "d7f9274ef565b1012533f57681046fbe31106a2b6fa316244a473d88628d11b4",
+    "src/lib/constants.ts": "a64595780a9aede9c762a606809b59d96fb02366ce518adbcd952444eded74b7",
+    "src/main.tsx": "64555bb37f46f6e574bf262c6a417cbc7afaa414ac2d4213484a0c239f784af3",
+    "src/shared/components/icons.tsx": "c5e00ed74abe39b8b16cc722d7954440fc5d653093db9dad45db7ab6a3ca4d13"
+  },
+  {
+    "src/App.css": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "src/App.tsx": "2765690900a111170b071371b0fcbb37c08ae2c9b0696f88787b65bedaa34eaf",
+    "src/components/AddTodo/AddTodo.tsx": "cfc2c3f204b77124fc340a67f5d05c86868aa4504bf49a79710014f53d5d7a73",
+    "src/components/TodoList/TodoList.tsx": "70305d7c499f2800d908becc2bbb0bba6b102c64d8e706dd379e767aaf419b93",
+    "src/components/themes/common-theme.ts": "573facac57843ccc498ee1a3c67397774631e4520eb80ff8ce03862da233e5d7",
+    "src/components/themes/lightTheme/index.ts": "a91c0ccba1e8a8e5092a496795d84b27b94c05b262e8758c6b6e02f5f2cc28d6",
+    "src/hooks/index.ts": "bb7d39fd5e8f88fedc1d0de596a12e96172eed3b72333703789155ddda0ec9f3",
+    "src/hooks/useTodos/index.ts": "542ed4bb47e0bc87477309c9c83623725eca57d255bd1169757a960365cad173",
+    "src/index.css": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "src/main.tsx": "3224e2e71e521d3ae7d4f8a851f3d84d861877df2cc99b4c35811e9fc24467a6"
+  }
+]

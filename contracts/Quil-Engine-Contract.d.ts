@@ -1,4 +1,4 @@
-/** Quil Canvas • MVP engine contract 0.1 • Design proposal, no implementation.
+/** Quil Canvas • MVP engine contract 0.2 • Shared editing extension.
  * Public application surface: QuilEngine. Everything else is a data type or
  * an internal port. Use runtime validation at every process boundary.
  */
@@ -376,3 +376,50 @@ export interface QuilEngine {
   readonly commands: CommandPort;
   subscribe(listener: (event: EngineEvent) => void): Unsubscribe;
 }
+
+// v0.2 • shared editing. The v0.1 Scope remains inspection-only for shared bindings.
+export type EditScope = "instance" | "page" | "global";
+export type EditStrategy = "caller-literal" | "page-provider" | "component-default";
+export interface SharedIdentity {
+  readonly selected: string;
+  readonly members?: Readonly<Record<string,readonly string[]>>;
+  readonly project: ProjectId;
+  readonly session: SessionId;
+  readonly document: Id<"document">;
+  readonly instance: InstanceId;
+  readonly component: string;
+  readonly caller: string;
+  readonly slot: string;
+  readonly route: string;
+  readonly pageOwner: string;
+  readonly viewport: number;
+  readonly theme: string;
+  readonly conditions: readonly string[];
+}
+export interface SharedChoice {
+  readonly scope: EditScope;
+  readonly strategy: EditStrategy;
+  readonly syntax: "tailwind" | "css-variable" | "jsx-literal" | "css-in-js";
+  readonly source: (Version & Span) | null;
+  readonly affected: readonly string[];
+  readonly overrides: readonly string[];
+  readonly unknown: readonly string[];
+  readonly reason: string | null;
+}
+export interface ScopeReview {
+  readonly version: "0.2";
+  readonly command: CommandId;
+  readonly identity: SharedIdentity;
+  readonly dependencies: readonly Version[];
+  readonly property: "width";
+  readonly range: readonly [number, number | null];
+  readonly choices: readonly SharedChoice[];
+}
+export type ScopeDecision =
+  | { readonly command: CommandId; readonly scope: "instance" }
+  | { readonly command: CommandId; readonly scope: "page" | "global"; readonly confirmed: true }
+  | { readonly command: CommandId; readonly scope: "cancel" };
+export type ScopeFailure = {
+  readonly code: "SCOPE_REQUIRED" | "STALE_TARGET" | "INVALID_PATCH" | "RECOVERY_REQUIRED";
+  readonly nextAction: "review" | "reselect" | "inspect" | "reconcile";
+};
