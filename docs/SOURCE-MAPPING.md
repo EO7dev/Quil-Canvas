@@ -35,8 +35,21 @@ A single `<Row />` call in a loop can mount 20 different elements. The selection
 
 The mapper accepts a single matching JSX text literal, direct pixel values for width, height, padding and border radius, and start, center or end for justify-self. Plain CSS supports type, class, ID, universal, descendant and child selectors, lists, source order, specificity, importance, media queries and explicit inheritance.
 
-Dynamic labels, unverified transforms, library internals, CSS variables, inline conflicts, unsupported selectors, generated sheets and ambiguous fallbacks can prevent a binding. An unknown active sheet can block CSS mapping for the document while literal text remains inspectable. Scope describes the current light DOM only. Other routes, future data, shadow trees and component prop flow remain unknown.
+Dynamic labels, unverified transforms, library internals, CSS variables, inline conflicts, unsupported selectors, generated sheets and ambiguous fallbacks can prevent a binding. Readable third-party sheets now block affected properties on matching targets. Unreadable sheets or unhandled CSS rule structures can still prevent a document-wide CSS proof. Literal text remains independently inspectable. Scope describes the current light DOM only. Other routes, future data, shadow trees and component prop flow remain unknown.
 
 The host rechecks approved files and scans the document on demand. This prioritizes correctness on small fixtures. There is no general project launcher, file watcher, Electron IPC, layout engine or write path here.
 
 See [browser scenarios](../tests/mapping.mjs) and [source and bridge tests](../tests/mapping.test.mjs) for failure cases and assertions.
+
+
+## Electron property inspection
+
+From an approved Electron main process, call `await mapper.attachElectron(webContents, origin)` after the Vite preview loads. The returned session supports the same selection and read-only mapping operations as Playwright. The bundled editor remains separate. Run `npm run check:chromium` for a real Electron fixture.
+
+The [Chromium adapter](../src/engine/inspection/chromium.ts) refuses to displace another debugger. It checks the loopback origin and session marker, installs a probe in an isolated main-frame world and resolves the selected DOM object to its backend node ID. A frame boundary or remount cannot silently redirect the selection. Call `await session.detach()` and `await mapper.close()` during teardown. Navigate or reconnect only through a newly approved document.
+
+Inspect `selection.chromium` in the trusted host to see matched and inherited rules, inline styles, property ranges, layer order evidence, media conditions and computed values. The DOM probe supplies bounds and mounted scope. Keep this diagnostic data in the host. It may include application source. No debugger interface or filesystem callback is installed in the preview.
+
+The cascade handles flat named layers, reversed important order, simple selectors including escaped colons and explicit inheritance. The Electron path also requires a unique exact stylesheet text match and the correct declaration range in Chromium. Transformed sheets with missing proof, duplicate sheet contents, unknown origins, unsupported layer nesting, active property animations and conflicting overrides can prevent a binding. A disconnection never triggers a silent downgrade. The separate Playwright path uses its own CSSOM checks.
+
+Scope evidence explains why this instance, entire page and global component are still read-only. Mounted IDs only cover the current document, including hidden matches. No route inventory or mutation permission is inferred.
