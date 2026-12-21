@@ -24,7 +24,7 @@ function dimensions(matrix) {
     items: sample.items,
   }));
 }
-function verifyImpact(before, after, affected, range, pixels, identity) {
+export function verifyImpact(before, after, affected, range, pixels, identity) {
   requireProof(same(range, [768, 1024]));
   const routes = new Set(before.map((s) => s.route));
   requireProof(routes.has(identity.route));
@@ -83,7 +83,7 @@ function verifyImpact(before, after, affected, range, pixels, identity) {
   }
   requireProof(same([...touched].sort(), [...affected].sort()));
 }
-function replace(source, token, pixels) {
+export function replace(source, token, pixels) {
   requireProof(
     Number.isSafeInteger(pixels) && pixels >= 1 && pixels <= 360,
     "UNSAFE_LAYOUT",
@@ -96,6 +96,18 @@ function replace(source, token, pixels) {
       end > start &&
       source.slice(start, end) === expected,
   );
+  if (expected === "inherit" && ["instance", "page"].includes(token.scope))
+    return (
+      source.slice(0, start) + "md:w-[" + pixels + "px]" + source.slice(end)
+    );
+  if (token.assignments) {
+    const choice = token.assignments[pixels];
+    const valid = /^md:w-\[var\(--[a-z][a-z0-9-]*\)\]$/;
+    requireProof(
+      valid.test(expected) && typeof choice === "string" && valid.test(choice),
+    );
+    return source.slice(0, start) + choice + source.slice(end);
+  }
   const match = /^((?:[a-z]+:){0,2}w-)(?:\d+|\[\d+px\])(!?)$/.exec(expected);
   requireProof(match);
   return (
@@ -165,8 +177,8 @@ export async function scopedEdits({
     const choices = scopes.map((scope, i) => {
       const o = offers[scope];
       const reason =
-        scope !== "instance"
-          ? "This adapter only proves a single caller."
+        scope !== "instance" && o?.scope !== scope
+          ? "No verified " + names[i] + " for this component."
           : o?.reason ||
             (!o
               ? "No verified " + names[i] + " in this component."
@@ -183,7 +195,7 @@ export async function scopedEdits({
             !(o.overrides ?? []).some((id) => o.affected.includes(id)),
         );
         if (scope === "instance") requireProof(o.affected.length === 1);
-        replace(src.text, o, 300);
+        replace(src.text, o, o.probe ?? 300);
       }
       return {
         scope,
@@ -313,6 +325,34 @@ export async function scopedEdits({
     pending = { entry, intent, receipt: result.receipt };
     return verify();
   }
+  async function preview(handle) {
+    const a = active;
+    requireProof(
+      !saving && a?.handle === handle && handle && a.after,
+      "STALE_TARGET",
+    );
+    const { before, range, offers, identity } = a.context;
+    const { after, pixels, sequence } = a;
+    await recheck(a);
+    const original = dimensions(await render(before, false));
+    const candidate = dimensions(await render(after, false));
+    verifyImpact(
+      original,
+      candidate,
+      offers[a.scope].affected,
+      range,
+      pixels,
+      identity,
+    );
+    await recheck(a);
+    requireProof(sequence === a.sequence, "STALE_TARGET");
+    return freeze({
+      scope: a.scope,
+      affected: offers[a.scope].affected,
+      samples: candidate,
+      sequence,
+    });
+  }
   async function commit(handle, sequence) {
     const a = active;
     requireProof(
@@ -388,6 +428,7 @@ export async function scopedEdits({
   }
   return {
     begin,
+    preview,
     update,
     commit,
     cancel,

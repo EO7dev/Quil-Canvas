@@ -19,3 +19,23 @@ The edit replaces one complete md:w-80 token with md:w-[336px]. A separate produ
 ## Negative controls and limits
 
 Run `npm test` for consent, replay, missing samples, changed files, changed target, canceled validation, shared receipt and recovery controls. The first adapter accepts the fixture's 768–1024px interval, integer widths up to the 360px cell limit and a directly supplied class literal. Page and global choices require independent strategies. No router discovery, unknown projects or automatic authorization follows from a mounted count. An unresolved interrupted shared transaction blocks opening another edit until reconciled. The default editor has no arbitrary-project import flow.
+
+## Multiple scopes for a profiled component
+
+Use the trusted host's componentResolver with a revision-bound project profile, a committed mount inspection callback and a fresh render adapter. A profile lists the component definition, page owner, known route inventory, width slot in each supported scope, overrides and unknown consumers. The profile must be supplied independently of app code. Unknown coverage prevents a grant. This path supports the profiled structure only. It does not infer complete route ownership from CSS or DOM IDs.
+
+The resolver parses the original JSX and verifies a caller attribute or named constant inside the expected function. It compiles an isolated change at each eligible slot before presenting choices. The engine then checks the actual requested width, fresh source, identity and complete protected matrix again before saving. Page and global require separate confirmation. Scoped controls keep handles in the host. The UI receives the affected IDs and displays a provisional status while the isolated preview is available. A new selection and fresh profile are needed after a source revision changes.
+
+### Fixture and commands
+
+Run `npm run check:component` with CHROMIUM pointing at an installed Chromium executable. The Linux Electron option uses HEADLESS=1 and QUIL_TEST_ELECTRON=1. Each input and scope pair starts at the same unmodified source in a separate directory. The test harness mounts the trusted controls in one document, the project in another and each isolated candidate in a clean preview. It uses actual clsx, a local cn wrapper, tailwind-merge and a CVA recipe. No helper or recipe source is rewritten.
+
+| Choice | Original half-open span | Source strategy | Required changed IDs |
+| --- | --- | --- | --- |
+| This instance only | [698,705) | Existing width prop on the unique first caller | b1 |
+| Entire page | [645,652) | Existing Billing constant | b1, b2, b3 |
+| Global component | [392,399) | Existing Card default | b1, b2, b3, r1, r2 |
+
+Compare six widths on Billing, Reports and a reversed Billing list. Reload Reports with a new r3 to check future inheritance. A separate run protects an explicit b3 override and disables incomplete page coverage. Both the unrelated module's Card and a spacing-token consumer stay protected. A missing scan root is a regression case because removing the last scanned md:w-80 shrinks the unrelated Card. Reject omitted classes and unrelated padding changes even if the selected width looks correct.
+
+Tests also exercise a conditional caller slot and explicit reassignment between two approved token references. That check uses a controlled render adapter. It does not establish support for arbitrary CSS variables, recipes or runtime expressions. Shared layouts, omitted route evidence and repeated records require specific proof. Other projects, nested routers and templates with unverified reach stay disabled.

@@ -17,10 +17,12 @@ export async function materialize(root, jsx) {
   for (const [name, text] of Object.entries(files))
     await writeFile(join(root, name), text);
 }
-export async function matrix(page, jsx, routes = ["/billing"]) {
+export async function matrix(page, jsx, routes = ["/billing"], extra = {}) {
   const root = await mkdtemp(resolve(".test-scope-build-"));
   try {
     await materialize(root, jsx);
+    for (const [name, text] of Object.entries(extra))
+      await writeFile(join(root, name), text);
     const bundle = await build({
       root,
       configFile: false,
@@ -52,18 +54,19 @@ export async function matrix(page, jsx, routes = ["/billing"]) {
       await page.locator("article").first().waitFor({ timeout: 5000 });
       for (const width of sizes) {
         await page.setViewportSize({ width, height: 900 });
-        const items = await page
-          .locator("article")
-          .evaluateAll((nodes) =>
-            nodes.map((el) => ({
-              id: el.id,
-              width: el.offsetWidth,
-              height: el.offsetHeight,
-              x: el.offsetLeft,
-              y: el.offsetTop,
-              text: el.textContent,
-            })),
-          );
+        const items = await page.locator("article").evaluateAll((nodes) =>
+          nodes.map((el) => ({
+            id: el.id,
+            width: el.offsetWidth,
+            height: el.offsetHeight,
+            x: el.offsetLeft,
+            y: el.offsetTop,
+            text: el.textContent,
+            color: getComputedStyle(el).color,
+            padding: getComputedStyle(el).padding,
+            borderRadius: getComputedStyle(el).borderRadius,
+          })),
+        );
         rows.push({ route, width, items });
       }
     }
