@@ -36,15 +36,21 @@ export function Inspector({ session }: { session: Session }) {
         <SlidersHorizontal />
         Properties{" "}
         <span className="status">
-          {!dirty && persistent && <Check />}
+          {!dirty && persistent && !error && !disabled && <Check />}
           {status}
         </span>
       </div>
       {error && (
         <div role="alert">
           {error}
-          <button onClick={() => save(draft, retry!)}>Retry</button>
-          <button onClick={restore}>Discard draft</button>
+          {session.unverified ? (
+            <button onClick={session.recheck}>Verify again</button>
+          ) : session.uncertain ? null : (
+            <>
+              <button onClick={() => save(draft, retry!)}>Retry</button>
+              <button onClick={restore}>Discard draft</button>
+            </>
+          )}
         </div>
       )}
       <fieldset disabled={disabled || live}>
@@ -87,6 +93,7 @@ export function Inspector({ session }: { session: Session }) {
               onChange={(e) => patch(String(p), e.currentTarget.value + "px")}
               onPointerUp={() => save()}
               onPointerCancel={restore}
+              onLostPointerCapture={restore}
               onKeyUp={() => save()}
               onBlur={() => save()}
             />

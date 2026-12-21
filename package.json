@@ -18,7 +18,8 @@
     "check:transforms": "node --test tests/transforms.mjs",
     "check:styles": "node --test tests/styles.mjs",
     "check:tailwind": "node --test tests/tailwind.mjs",
-    "check:callers": "node --test tests/callers.mjs"
+    "check:callers": "node --test tests/callers.mjs",
+    "check:edit": "node tests/card-edit.mjs"
   },
   "dependencies": {
     "@fontsource/inter": "5.3.2",
