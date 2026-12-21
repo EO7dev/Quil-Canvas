@@ -70,7 +70,9 @@ export function openSources(
       return outside();
     if (
       !(
-        build ? /\.(?:[cm]?[jt]s|json|css|ya?ml|lock)$/ : /\.(?:jsx?|tsx?|css)$/
+        build
+          ? /\.(?:[cm]?[jt]s|json|css|html|ya?ml|lock)$/
+          : /\.(?:jsx?|tsx?|css)$/
       ).test(name) ||
       /\.(?:generated|min|d)\./i.test(name) ||
       (/\.module\./i.test(name) &&

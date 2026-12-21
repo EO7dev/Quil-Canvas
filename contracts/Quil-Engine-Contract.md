@@ -1,6 +1,6 @@
 # Quil Canvas · Ten-module engine contract
 
-**Version 0.1 · Proposed for review · 20 December 2026**
+**Version 0.2 · Shared editing extension · 21 December 2026**
 
 **Product promise.** Open a trusted local React application, select a rendered element, edit its appearance and see the real source change during the gesture. Release to save. Reopen the project outside Quil and see the same result.
 
@@ -230,3 +230,19 @@ Retain the tested source revision, OS, architecture, runtime versions and observ
 ## 7. Change control
 
 Changes to a public operation, error meaning, supported edit scope or persisted journal format require a contract revision and a matching failure test. Keep internal refactors behind the same observable behaviour. Version 0.1 assumes one active mutation per project and one source file per transaction. Revisit those limits explicitly before supporting coordinated multi-file changes.
+
+## 0.2 shared editing extension
+
+This section supersedes the shared write rules in 0.1. The legacy shared approval is inspection-only and cannot be migrated into edit consent. Existing unshared CSS and JSX inspection stays compatible.
+
+A shared edit begins in the trusted desktop host. Selection is passive. On the first edit intent, present **Where should this change apply?** once per command. Show all three choices, disabled reasons, source, component and slot, affected uses, excluded overrides, unknown consumers, template and active interval. No initial scope is selected. Escape, Cancel, dismissal and loss of capture before persistence discard the gesture. A blocked user can continue inspecting.
+
+| Choice | Source boundary | Required evidence |
+| --- | --- | --- |
+| This instance only | One caller literal or isolated override | An exact invocation and no other reachable consumer |
+| Entire page | Existing page-owned provider | Complete page coverage and no other route. State template reach and require separate confirmation |
+| Global component | Existing shared component default | Preserve overrides and other components. Require separate confirmation. A project token or recipe needs its own review |
+
+The host retains the original review, trusted identity, dependency revisions and command. A decision is valid only for that review. Verify the identity again before and after isolated candidate compilation. Recompute the effective interval independently of scope. A single-use validation ticket binds the final one-file patch. The project preview cannot issue, modify or reuse it. Scope changes require cancellation and a fresh review.
+
+Reject unknown choices or legacy consent with SCOPE_REQUIRED and reopen review. A changed caller, project, document, route, theme, viewport, conditions, source or impact requires STALE_TARGET and reselection. Extra changes or failed protected checks require INVALID_PATCH and inspection. RECOVERY_REQUIRED blocks new work until reconciliation. After a confirmed save, verification failure retains one receipt and one history entry. Verification retries never write. Undo and redo recheck revisions and the original impact boundary.
