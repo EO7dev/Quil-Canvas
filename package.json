@@ -12,7 +12,8 @@
     "check:browser": "node tests/browser.mjs",
     "check:desktop": "node tests/desktop.mjs",
     "check:mapping": "node --test tests/mapping.mjs",
-    "inspect:example": "node scripts/inspect-example.mjs"
+    "inspect:example": "node scripts/inspect-example.mjs",
+    "check:scope": "node --test tests/scope.mjs"
   },
   "dependencies": {
     "@fontsource/inter": "5.3.2",
