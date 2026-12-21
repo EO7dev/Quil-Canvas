@@ -46,6 +46,19 @@ export interface Evidence {
     }
   >;
   registered?: string[];
+  generated?: {
+    library: string;
+    version: string | null;
+    cache: string | null;
+    sheet: string;
+    order: number;
+    min: number;
+    active: boolean;
+    selector: string;
+    value: string;
+    important: boolean;
+    consumers: { id: string; site: string | null }[];
+  }[];
   calls?: Record<string, string>;
   containers?: number[][];
   route?: string;
@@ -60,11 +73,13 @@ export function openProbe({
   nonce,
   styles,
   traceStyles,
+  cssInJs,
 }: {
   origin: string;
   nonce: string;
   styles: SheetInput[];
   traceStyles?: boolean;
+  cssInJs?: boolean;
 }) {
   if (
     location.origin !== origin ||
@@ -85,6 +100,7 @@ export function openProbe({
         ),
       ]
     : [];
+  if (cssInJs) tokens.push("--local", "--page");
   const marker = "data-quil-site";
   const expected = new Map(
     styles.map((s) => {
@@ -197,6 +213,7 @@ export function openProbe({
       if (!/^[a-zA-Z_][a-zA-Z0-9_-]*$/.test(name)) data.blocked = "UNSUPPORTED";
       if (!data.layers.includes(name)) data.layers.push(name);
     }
+    let order = 0;
     try {
       for (const sheet of [
         ...document.styleSheets,
@@ -208,6 +225,7 @@ export function openProbe({
         )
           continue;
         const owner = sheet.ownerNode;
+        order++;
         const source = styles.find((s) =>
           owner instanceof HTMLStyleElement
             ? owner.getAttribute("data-vite-dev-id") === s.viteId
@@ -227,18 +245,67 @@ export function openProbe({
           rule: CSSRule,
           active: boolean,
           layer: string | null = null,
+          min = 0,
         ) {
           if (traceStyles && rule instanceof CSSPropertyRule) {
             (data.registered ??= []).push(rule.name);
           } else if (rule instanceof CSSMediaRule) {
             const enabled = active && matchMedia(rule.conditionText).matches;
-            for (const child of rule.cssRules) visit(child, enabled, layer);
+            const threshold = /^\(min-width: (\d+)px\)$/.exec(
+              rule.conditionText,
+            );
+            for (const child of rule.cssRules)
+              visit(
+                child,
+                enabled,
+                layer,
+                threshold && !min ? Number(threshold[1]) : -1,
+              );
           } else if (rule instanceof CSSLayerStatementRule && layer === null) {
             if (active) for (const name of rule.nameList) registerLayer(name);
           } else if (rule instanceof CSSLayerBlockRule && layer === null) {
             if (active) registerLayer(rule.name);
             for (const child of rule.cssRules) visit(child, active, rule.name);
           } else if (rule instanceof CSSStyleRule && !rule.cssRules.length) {
+            if (
+              cssInJs &&
+              el?.matches(rule.selectorText) &&
+              Array.from(rule.style).some((p) =>
+                ["all", "inline-size", "block-size", "width"].includes(p),
+              )
+            ) {
+              const cache =
+                owner instanceof Element
+                  ? owner.getAttribute("data-emotion")
+                  : null;
+              const styled =
+                owner instanceof Element
+                  ? owner.getAttribute("data-styled")
+                  : null;
+              (data.generated ??= []).push({
+                library: cache
+                  ? "@emotion/styled"
+                  : styled === "active"
+                    ? "styled-components"
+                    : "unknown",
+                version:
+                  owner instanceof Element
+                    ? owner.getAttribute("data-styled-version")
+                    : null,
+                cache: cache ?? styled,
+                sheet: owner instanceof Element ? identify(owner) : "",
+                order,
+                min: layer || sheet.media.mediaText ? -1 : min,
+                active,
+                selector: rule.selectorText,
+                value: rule.style.getPropertyValue("width"),
+                important: !!rule.style.getPropertyPriority("width"),
+                consumers: Array.from(
+                  document.querySelectorAll(rule.selectorText),
+                  (node) => ({ id: node.id, site: node.getAttribute(marker) }),
+                ),
+              });
+            }
             if (!source) {
               if (active)
                 for (const node of document.querySelectorAll(

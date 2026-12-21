@@ -1,3 +1,4 @@
+import { styleIndex, type StyleDefinition } from "./css-in-js.ts";
 import { callerIndex, type Callers } from "./callers.ts";
 import { utilityIndex } from "./tailwind.ts";
 import { moduleIndex } from "./modules.ts";
@@ -20,6 +21,7 @@ export interface Site {
   component: string | null;
   literal?: Span;
   classes?: Span;
+  style?: StyleDefinition;
   trace: { build: Chain; ranges: Span[] };
 }
 
@@ -30,6 +32,7 @@ function instrument(
   calls: Map<string, Invocation[]>,
   input: string,
   callers: Callers | undefined,
+  adapter: ReturnType<typeof styleIndex> | undefined,
   chain: {
     record: Chain;
     resolve?: (span: Span, component: string | null) => Span[];
@@ -43,7 +46,11 @@ function instrument(
   const code = new MagicString(input);
   const bom = text === input ? 0 : 1;
   const collected: Site[] = [];
-  if (!chain.record.stages.length) callers?.collect(source, ast, code, bom);
+  const styled = chain.record.stages.length
+    ? undefined
+    : adapter?.collect(source, ast);
+  if (!chain.record.stages.length)
+    callers?.collect(source, ast, code, bom, styled);
   // Collect lexical candidates only. Rendering a component never proves
   // which call site supplied its props. Never forward metadata through props.
   const imports = new Map<string, { file: string; name: string }>();
@@ -65,7 +72,8 @@ function instrument(
     if (node.type !== "JSXElement") return;
     const opening = node.openingElement;
     if (opening.name.type !== "JSXIdentifier") return;
-    const tag = opening.name.name;
+    const style = styled?.get(opening.start!);
+    const tag = style ? "article" : opening.name.name;
     if (/^[A-Z]/.test(tag)) {
       const target = imports.get(tag) ?? { file, name: tag };
       candidates.push({
@@ -114,7 +122,8 @@ function instrument(
       trace: { build: chain.record, ranges },
       id,
       source,
-      tag: opening.name.name,
+      tag,
+      style,
       component,
       literal,
       opening: { start: opening.start!, end: opening.end! },
@@ -148,7 +157,9 @@ export function developmentPlugin(
   styles = false,
   entry?: string,
   react = false,
+  cssInJs = false,
 ) {
+  const adapter = cssInJs ? styleIndex(project) : undefined;
   const callers = react ? callerIndex(project) : undefined;
   const utilities = entry ? utilityIndex(project, entry) : undefined;
   const modules = styles ? moduleIndex(project) : undefined;
@@ -181,6 +192,7 @@ export function developmentPlugin(
     },
     configResolved(config) {
       traces.configure(config);
+      adapter?.configure(config);
       modules?.configure(config);
       utilities?.configure(config);
     },
@@ -214,7 +226,7 @@ export function developmentPlugin(
       const chain = traces.take(source, id, code, environment);
       if (!chain) return;
       try {
-        return instrument(source, sites, calls, code, callers, chain);
+        return instrument(source, sites, calls, code, callers, adapter, chain);
       } catch (error) {
         if (!chain.resolve) throw error;
         chain.record.error =

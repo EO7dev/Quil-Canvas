@@ -96,6 +96,14 @@ export function replace(source, token, pixels) {
       end > start &&
       source.slice(start, end) === expected,
   );
+  if (token.syntax === "css-in-js") {
+    requireProof(
+      token.scope === "global"
+        ? /^\d+px$/.test(expected)
+        : expected === "initial",
+    );
+    return source.slice(0, start) + pixels + "px" + source.slice(end);
+  }
   if (expected === "inherit" && ["instance", "page"].includes(token.scope))
     return (
       source.slice(0, start) + "md:w-[" + pixels + "px]" + source.slice(end)
@@ -200,7 +208,7 @@ export async function scopedEdits({
       return {
         scope,
         strategy: names[i],
-        syntax: "tailwind",
+        syntax: o?.syntax ?? "tailwind",
         source: !reason
           ? { file: o.file, revision: o.revision, start: o.start, end: o.end }
           : null,

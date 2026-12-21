@@ -156,6 +156,7 @@ export function callerIndex(project: Sources) {
     ast: t.File,
     code: MagicString,
     bom: number,
+    styled?: ReadonlyMap<number, unknown>,
   ) {
     const suffix = randomUUID().replaceAll("-", "");
     const record = "__record" + suffix,
@@ -167,7 +168,7 @@ export function callerIndex(project: Sources) {
         if (opening.name.type !== "JSXIdentifier") return;
         const name = opening.name.name;
         const parent = receiver(path, source.file);
-        if (/^[a-z]/.test(name)) {
+        if (/^[a-z]/.test(name) || styled?.has(opening.start!)) {
           if (
             !parent ||
             opening.attributes.some((a) => a.type === "JSXSpreadAttribute")

@@ -86,6 +86,33 @@ export function componentResolver({ file, profile, inspect, render }) {
     binding = JSON.stringify(identity);
     if (!verified) {
       const found = slots(current.text, policy);
+      if (policy.library) {
+        const evidence = identity.style;
+        const expected = policy.slots.global;
+        const mounted = policy.members?.[policy.route]?.filter((id) =>
+          policy.componentUses.includes(id),
+        );
+        const consumers = evidence?.consumers;
+
+        if (
+          !evidence ||
+          evidence.kind !== "definition" ||
+          evidence.library !== policy.library ||
+          !expected ||
+          evidence.owner?.revision !== current.revision ||
+          evidence.owner.start !== expected?.start ||
+          evidence.owner.end !== expected?.end ||
+          evidence.owner.expected !== expected?.expected ||
+          evidence.owner.file !== basename(file) ||
+          !mounted?.includes(identity.selected) ||
+          !Array.isArray(consumers) ||
+          new Set(consumers).size !== consumers.length ||
+          mounted.length !== consumers.length ||
+          mounted.some((id) => !consumers.includes(id))
+        )
+          throw fault("AMBIGUOUS_SOURCE");
+        found.global = true;
+      }
       const original = await render(current.text, false);
       const offers = {};
       for (const scope of ["instance", "page", "global"]) {
@@ -100,6 +127,7 @@ export function componentResolver({ file, profile, inspect, render }) {
                 );
         const o = (offers[scope] = {
           ...spec,
+          syntax: policy.library ? "css-in-js" : "tailwind",
           probe: policy.probe,
           file: basename(file),
           revision: current.revision,
