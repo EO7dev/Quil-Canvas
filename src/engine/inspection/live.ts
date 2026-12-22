@@ -1,5 +1,7 @@
 import type {
   Frame,
+  RegisteredCase,
+  ScenarioAction,
   Target,
   LiveObservation as Observation,
   InspectionMode,
@@ -67,6 +69,16 @@ function observed(v: Observation, route: string) {
     box(v.bounds) &&
     optionalBox(v.cell) &&
     optionalBox(v.parentBounds) &&
+    (v.corners === null ||
+      (Array.isArray(v.corners) &&
+        v.corners.length === 4 &&
+        v.corners.every((p) => number(p?.x) && number(p?.y)))) &&
+    ["declared", "uncertain", "mounted"].includes(v.identity) &&
+    ["exact", "derived", "approximate", "unstable"].includes(v.confidence) &&
+    (v.flex === null ||
+      (string(v.flex?.direction) &&
+        string(v.flex?.wrap) &&
+        Number.isSafeInteger(v.flex?.siblings))) &&
     string(v.tag) &&
     (v.text === null || string(v.text)) &&
     (v.parentDisplay === null || string(v.parentDisplay)) &&
@@ -163,16 +175,39 @@ export function liveInspection(
           if (m.error)
             return finish(
               failure(
-                m.error === "UNSUPPORTED"
-                  ? "UNSUPPORTED"
-                  : m.error === "INVALID_INPUT"
-                    ? "INVALID_INPUT"
-                    : "STALE_TARGET",
+                ["RESET_FAILED", "UNVERIFIED", "WRONG_ROUTE", "BUSY"].includes(
+                  m.error,
+                )
+                  ? m.error
+                  : m.error === "UNSUPPORTED"
+                    ? "UNSUPPORTED"
+                    : m.error === "INVALID_INPUT"
+                      ? "INVALID_INPUT"
+                      : "STALE_TARGET",
               ),
             );
           const v = m.value;
           const ok = (value: unknown) =>
             finish({ ok: true, value: value as T });
+          if (
+            action === "configure" &&
+            [
+              "idle",
+              "reset failed",
+              "verified",
+              "unverified",
+              "activating",
+            ].includes(v)
+          )
+            return ok(v);
+          if (action === "motion" && ["paused", "resumed"].includes(v))
+            return ok(v);
+          if (
+            (action === "activate_scenario" || action === "verify_scenario") &&
+            v === "verified"
+          )
+            return ok(v);
+          if (action === "reset_scenario" && v === "restored") return ok(v);
           if (action === "point" && target(v))
             return ok({ ...v, frame: { ...frame } });
           if (action === "context" && context(v, epoch)) return ok(v);
@@ -184,7 +219,12 @@ export function liveInspection(
                 v.target.site === fields.site))
           )
             return ok(bind(v, frame));
-          if (v === null && action !== "context" && action !== "inspect")
+          if (
+            v === null &&
+            ["mode", "point", "selected", "select", "highlight"].includes(
+              action,
+            )
+          )
             return ok(
               action === "point" || action === "selected" ? null : undefined,
             );
@@ -225,6 +265,11 @@ export function liveInspection(
   };
   return {
     ...api,
+    configure: (cases: RegisteredCase[]) =>
+      request<string>("configure", { cases }),
+    scenario: (action: ScenarioAction, scenario?: RegisteredCase) =>
+      request<string>(action, { scenario }),
+    motion: (instance: string) => request<string>("motion", { instance }),
     select: (instance: string | null) => request<void>("select", { instance }),
     highlight: (instance: string) => request<void>("highlight", { instance }),
     selected: () => request<Observation | null>("selected"),

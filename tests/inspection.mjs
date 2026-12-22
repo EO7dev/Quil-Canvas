@@ -396,7 +396,13 @@ test("live probe benchmark and stale instance after removal", async (t) => {
   }
   console.log("local agent p95 ms", agentTimes.sort((a, b) => a - b)[28]);
   // Exercise the same guest code against actual browser layout without an automation round trip per operation.
-  const code = await readFile("runtime/inspection.js", "utf8");
+  const code = (
+    await Promise.all(
+      ["identity", "geometry", "playback", "inspection"].map((n) =>
+        readFile("runtime/" + n + ".js", "utf8"),
+      ),
+    )
+  ).join("\n");
   const browser = page.context().browser();
   const bench = await browser.newPage();
   await bench.route("http://127.0.0.1:4321/", (r) =>

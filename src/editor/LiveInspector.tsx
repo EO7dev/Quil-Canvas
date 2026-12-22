@@ -120,6 +120,15 @@ export function Inspector({
               {value.parentBounds && dimensions(value.parentBounds)}
             </p>
           )}
+          <p>
+            Identity · {value.identity} · Geometry · {value.confidence}
+          </p>
+          {value.flex && (
+            <p>
+              Flex · {value.flex.direction} · {value.flex.wrap} ·{" "}
+              {value.flex.siblings} siblings
+            </p>
+          )}
           {value.cell && <p>Cell · {dimensions(value.cell)}</p>}
           {value.context.scenario && <p>Scenario · {value.context.scenario}</p>}
           {value.states.length > 0 && <p>State · {value.states.join(", ")}</p>}
@@ -172,6 +181,7 @@ export function Outlines({
   onPoint: (x: number, y: number) => void;
 }) {
   const v = value.observation;
+  const clip = value.outline;
   const css = (box: Box) => ({
     left: box.x * zoom,
     top: box.y * zoom,
@@ -217,8 +227,34 @@ export function Outlines({
         value.outline &&
         value.outline.width > 0 &&
         value.outline.height > 0 && (
-          <div className="inspect-outline" style={css(value.outline)}>
-            {v.bounds.width === value.outline.width &&
+          <div
+            className="inspect-outline"
+            style={{
+              ...css(value.outline),
+              outline: v.corners ? "none" : undefined,
+            }}
+          >
+            {v.corners && clip && (
+              <svg
+                width="100%"
+                height="100%"
+                style={{ position: "absolute", inset: 0 }}
+              >
+                <polygon
+                  fill="none"
+                  stroke="#2459ed"
+                  strokeWidth="2"
+                  points={v.corners
+                    .map((p) =>
+                      [(p.x - clip.x) * zoom, (p.y - clip.y) * zoom].join(","),
+                    )
+                    .join(" ")}
+                />
+              </svg>
+            )}
+            {v.confidence !== "approximate" &&
+              v.confidence !== "unstable" &&
+              v.bounds.width === value.outline.width &&
               v.bounds.height === value.outline.height && (
                 <>
                   <span style={{ borderWidth: space("padding") }} />

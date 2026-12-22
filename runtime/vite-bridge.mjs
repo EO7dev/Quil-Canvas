@@ -35,6 +35,12 @@ export function quilVite({ studio, project, root, files, session }) {
     "const settings=" +
     JSON.stringify(settings) +
     ";\n" +
+    ["identity", "geometry", "playback"]
+      .map((name) =>
+        readFileSync(new URL("./" + name + ".js", import.meta.url), "utf8"),
+      )
+      .join("\n") +
+    "\n" +
     readFileSync(new URL("./inspection.js", import.meta.url), "utf8") +
     "\n" +
     readFileSync(new URL("./guest.js", import.meta.url), "utf8");

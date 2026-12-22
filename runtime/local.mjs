@@ -105,7 +105,7 @@ export async function startLocal(
       );
       return send(204);
     }
-    if (req.method !== "POST" || h["x-quil-version"] !== "0.7")
+    if (req.method !== "POST" || h["x-quil-version"] !== "0.8")
       return send(400);
     const args = await body(req);
     if (!args) return send(400);
@@ -173,6 +173,20 @@ export async function startLocal(
     try {
       if (
         args.length === 3 &&
+        args[0] === "authorize_case" &&
+        typeof args[2] === "string"
+      ) {
+        const current = app.snapshot(session.selected());
+        if (
+          !current?.instrumented ||
+          current.session !== args[1] ||
+          current.phase !== "running"
+        )
+          return send(400);
+        const item = await agent.authorizeCase(args[2]);
+        result = { ok: true, value: item.version };
+      } else if (
+        args.length === 3 &&
         args[0] === "evidence" &&
         typeof args[2] === "string"
       ) {
@@ -229,7 +243,11 @@ export async function startLocal(
     if (closing) return send(401);
     if (result.ok && args[0] === "stop") agent.invalidate();
     if (result.ok && args[0] === "status")
-      result.value = { ...result.value, probe: agent.request(args[1]) };
+      result.value = {
+        ...result.value,
+        cases: result.value.instrumented ? agent.cases() : [],
+        probe: agent.request(args[1]),
+      };
     if (result.ok && ["close", "choose", "select"].includes(args[0]))
       agent.reset();
     if (result.ok && ["close", "choose"].includes(args[0])) project = null;

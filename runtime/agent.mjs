@@ -1,3 +1,4 @@
+import { scenarioTools, scenarioRegistry } from "./scenarios.mjs";
 import { inspectionChannel } from "./inspection-channel.mjs";
 import { fileURLToPath } from "node:url";
 import { coordinator, reject } from "./coordination.mjs";
@@ -12,11 +13,13 @@ export function agentSession(registry, selected, app, studio, options) {
   const saved = new Map();
   const writes = options.writes === true;
   const changes = coordinator(registry, selected, options);
+  const scenarios = scenarioRegistry(changes.lease, options.state);
   const capabilities = {
     mode: writes ? "cooperative" : "observe",
     framework: "react-vite",
     enforced: false,
-    protocol: "0.7",
+    protocol: "0.8",
+    scenarios: { provider: "offline", reversible: true, maxDefinitions: 64 },
   };
   function reset() {
     inspections.reset();
@@ -39,6 +42,19 @@ export function agentSession(registry, selected, app, studio, options) {
     }
     if (!connected || !project || project !== selected())
       reject("CONNECT_REQUIRED");
+    if (Object.hasOwn(scenarioTools, tool)) {
+      const result = await scenarios.run(tool, args);
+      if (
+        !["activate_scenario", "verify_scenario", "reset_scenario"].includes(
+          tool,
+        )
+      )
+        return result;
+      const current = app.snapshot(project);
+      if (!current?.instrumented || current.phase !== "running")
+        reject("BRIDGE_UNAVAILABLE");
+      return inspections.ask(current.session, tool, undefined, result);
+    }
     switch (tool) {
       case "get_selection":
       case "inspect_element":
@@ -146,6 +162,14 @@ export function agentSession(registry, selected, app, studio, options) {
   return {
     call,
     inspections,
+    authorizeCase: (id) => scenarios.run("activate_scenario", { id }),
+    cases() {
+      try {
+        return scenarios.list();
+      } catch {
+        return null;
+      }
+    },
     reset,
     request(session) {
       if (

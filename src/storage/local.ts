@@ -79,7 +79,7 @@ export async function connectLocal(): Promise<StudioProjects | undefined> {
       headers: {
         "Content-Type": "application/json",
         Authorization: "Bearer " + credential,
-        "X-Quil-Version": "0.7",
+        "X-Quil-Version": "0.8",
       },
       body: JSON.stringify(args),
     });
@@ -114,11 +114,20 @@ export async function connectLocal(): Promise<StudioProjects | undefined> {
       if (result?.ok === true) {
         const v = result.value;
         if (
+          args[0] === "authorize_case" &&
+          typeof v === "string" &&
+          /^[a-f0-9]{64}$/.test(v)
+        )
+          return result;
+        if (
           args[0] === "inspection" &&
           (v === null ||
             (typeof v?.request === "string" &&
               v.request.length === 36 &&
               [
+                "activate_scenario",
+                "verify_scenario",
+                "reset_scenario",
                 "get_selection",
                 "inspect_element",
                 "get_view_context",
@@ -145,6 +154,18 @@ export async function connectLocal(): Promise<StudioProjects | undefined> {
           return result;
         if (
           ["launch", "attach", "status", "recover"].includes(args[0]) &&
+          (v?.cases == null ||
+            (Array.isArray(v.cases) &&
+              v.cases.length <= 64 &&
+              v.cases.every(
+                (c: Record<string, unknown>) =>
+                  c &&
+                  typeof c.id === "string" &&
+                  typeof c.stale === "boolean" &&
+                  typeof c.version === "string" &&
+                  /^[a-f0-9]{64}$/.test(c.version) &&
+                  (!c.scope || typeof c.label === "string"),
+              ))) &&
           typeof v?.session === "string" &&
           typeof v.project === "string" &&
           (args[0] === "status"
@@ -190,6 +211,7 @@ export async function connectLocal(): Promise<StudioProjects | undefined> {
   }
   return {
     runtime: {
+      authorizeCase: (session, id) => request(["authorize_case", session, id]),
       inspection: (session, payload) =>
         request(["inspection", session, payload]),
       evidence: (session, value) => request(["evidence", session, value]),

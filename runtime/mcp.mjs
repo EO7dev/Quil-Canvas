@@ -1,3 +1,4 @@
+import { scenarioTools } from "./scenarios.mjs";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
@@ -7,7 +8,7 @@ const [folder, flag, ...rest] = process.argv.slice(2);
 if (!folder || rest.length || (flag !== undefined && flag !== "--cooperative"))
   throw Error("Expected <folder> [--cooperative]");
 const host = await startLocal(folder, { writes: flag === "--cooperative" });
-const server = new McpServer({ name: "quil", version: "0.7.0" });
+const server = new McpServer({ name: "quil", version: "0.8.0" });
 const transport = new StdioServerTransport(process.stdin, process.stdout, {
   maxBufferSize: 1048576,
 });
@@ -24,6 +25,7 @@ process.stdin.once("end", stop);
 server.server.onclose = stop;
 const empty = {};
 const tools = {
+  ...scenarioTools,
   get_selection: [
     "Read a redacted live selection or null. No form values or text.",
     empty,
