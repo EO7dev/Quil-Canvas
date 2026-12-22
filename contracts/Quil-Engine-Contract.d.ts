@@ -188,6 +188,7 @@ export interface LiveContext {
   readonly scenario: string | null;
 }
 export interface LiveObservation extends Observation {
+  readonly externalCandidate?: boolean;
   readonly corners: readonly Point[] | null;
   readonly identity: "declared" | "uncertain" | "mounted";
   readonly confidence: "exact" | "derived" | "approximate" | "unstable";
@@ -517,8 +518,19 @@ export interface MappingTrace {
   syntax?: Binding["syntax"]|"tailwind"|"css-module"|"css-in-js";
   dependencies?: Version[];
 }
-export type VisualResult = {status:"ready";ticket:string;scopes:EditScope[]}|{status:"saved";undo:string}|{status:"undone"};
-export type VisualRequest = {instance:string;property:SizeProperty;value:number;commit?:{ticket:string;scope:EditScope}};
+export interface RenderCheck {
+  site:string;
+  file:string;
+  revision:string;
+  external:boolean;
+  tag:string;
+  context:StyleContext;
+  property:SizeProperty;
+  value:number;
+}
+export type VisualResult = {status:"ready";ticket:string;scopes:EditScope[]}|{status:"saved";undo:string;check?:RenderCheck}|{status:"undone"};
+export type StyleContext = {kind:"base"|"hover"|"focus"|"focus-visible"|"active"|"disabled"} | {kind:"media";edge:"min"|"max";px:number};
+export type VisualRequest = {context?:StyleContext;instance:string;property:SizeProperty;value:number;commit?:{ticket:string;scope:EditScope}};
 export type StudioRequest =
   | ["visual", SessionId, string]
   | ["mapping", SessionId, string]

@@ -1,6 +1,7 @@
 import type {
   Frame,
   RegisteredCase,
+  RenderCheck,
   ScenarioAction,
   Target,
   LiveObservation as Observation,
@@ -196,6 +197,11 @@ export function liveInspection(
           const ok = (value: unknown) =>
             finish({ ok: true, value: value as T });
           if (
+            action === "render-check" &&
+            ["waiting", "matched", "inactive", "different"].includes(v)
+          )
+            return ok(v);
+          if (
             action === "configure" &&
             [
               "idle",
@@ -294,6 +300,8 @@ export function liveInspection(
   };
   return {
     ...api,
+    verifyRender: (check: RenderCheck) =>
+      request<string>("render-check", { check }),
     visual: (instance: string, property: string) =>
       request<unknown>("visual", { instance, property }),
     mapping: (instance: string, property: string) =>

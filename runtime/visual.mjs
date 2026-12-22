@@ -1,5 +1,6 @@
 // A plan targets one authored JSX slot. Scope narrowing requires a concrete
 // render path. Never persist a DOM position, generated CSS class or route guess.
+import { modulePatch } from "./module-edit.mjs";
 import { compiledOwner, compiledSchema } from "./compiled.mjs";
 import { parse } from "@babel/parser";
 import traverse from "@babel/traverse";
@@ -14,6 +15,12 @@ const id = z.uuid(),
 const ref = z.strictObject({ file: id, site: id, revision: digest });
 const evidence = z.strictObject({
   compiled: compiledSchema,
+  external: z.boolean(),
+  styles: z.strictObject({
+    sheet: z.strictObject({ file: id, revision: digest }).nullable(),
+    inline: z.boolean(),
+    conflict: z.boolean(),
+  }),
   instance: id,
   document: id,
   generation: z.int().positive(),
@@ -46,6 +53,25 @@ const fields = {
 };
 const request = z.strictObject({
   proof: evidence,
+  context: z
+    .union([
+      z.strictObject({
+        kind: z.enum([
+          "base",
+          "hover",
+          "focus",
+          "focus-visible",
+          "active",
+          "disabled",
+        ]),
+      }),
+      z.strictObject({
+        kind: z.literal("media"),
+        edge: z.enum(["min", "max"]),
+        px: z.int().min(1).max(9999),
+      }),
+    ])
+    .default({ kind: "base" }),
   property: z.enum(Object.keys(fields)),
   value: z.int().min(0).max(10000),
   commit: z
@@ -80,6 +106,17 @@ const safe = (node) =>
   !node.attributes.some((a) => a.type === "JSXSpreadAttribute") &&
   new Set(node.attributes.map((a) => a.name?.name)).size ===
     node.attributes.length;
+function overlaps(obj, key) {
+  return obj.properties.some((p) => {
+    const k = p.key?.name ?? p.key?.value;
+    return (
+      k === "all" ||
+      (key === "padding" && /^padding[A-Z-]/.test(k)) ||
+      (key === "borderRadius" && /^border.+(?:Radius|-radius)$/.test(k)) ||
+      (["height", "width"].includes(key) && /^(inlineSize|blockSize)$/.test(k))
+    );
+  });
+}
 function style(node, key) {
   if (!safe(node)) return;
   const a = attr(node, "style");
@@ -97,6 +134,7 @@ function style(node, key) {
     )
   )
     return;
+  if (overlaps(obj, key)) return;
   const matches = obj.properties.filter(
     (p) => (p.key.name ?? p.key.value) === key,
   );
@@ -198,6 +236,23 @@ function forwarding(path, key) {
     return;
   const param = fn.node.params[0];
   if (param.type !== "ObjectPattern") return;
+  const direct = attr(path.node, "style")?.value?.expression;
+  if (direct?.type === "Identifier" && !attr(path.node, "className")) {
+    const input = param.properties.find(
+      (p) =>
+        p.type === "ObjectProperty" && !p.computed && p.key.name === "style",
+    );
+    const binding = fn.scope.getBinding(direct.name);
+    if (
+      input?.value.type === "Identifier" &&
+      input.value.name === direct.name &&
+      binding?.constant &&
+      binding.referencePaths.length === 1 &&
+      binding.referencePaths[0].node === direct
+    )
+      return { name: fn.node.id.name, fn, styleInput: true };
+    return;
+  }
   const field = param.properties.find(
     (p) => p.type === "ObjectProperty" && !p.computed && p.key.name === key,
   );
@@ -212,6 +267,7 @@ function forwarding(path, key) {
     object.properties.some((p) => p.computed || p.type !== "ObjectProperty")
   )
     return;
+  if (overlaps(object, key)) return;
   const props = object.properties.filter(
     (p) => p.key.name === key || p.key.value === key,
   );
@@ -285,7 +341,7 @@ function localInput(path, owner, proof, key, add) {
     proof.parent.file !== proof.target.file ||
     proof.parentCount !== 1 ||
     !/\.jsx?$/.test(owner.file) ||
-    attr(path.node, "style")
+    !style(path.node, key)
   )
     return;
   const fn = path.getFunctionParent();
@@ -332,12 +388,18 @@ function localInput(path, owner, proof, key, add) {
   );
   if (list.length !== proof.siblings || !list[proof.index]) return;
   const at = owner.text.indexOf("(", fn.node.id.end) + 1;
+  const patch = style(path.node, key);
+  const existing = owner.text.slice(patch.start, patch.end);
   const base = [
-    { start: at, end: at, render: () => "{" + key + ": quilSize}" },
     {
-      start: path.node.name.end,
-      end: path.node.name.end,
-      render: () => " style={{" + key + ": quilSize}}",
+      start: at,
+      end: at,
+      render: () =>
+        "{" + key + ": quilSize" + (existing ? " = " + existing : "") + "}",
+    },
+    {
+      ...patch,
+      render: () => patch.render("quilSize"),
     },
   ];
   if (fn.scope.hasBinding("quilSize") || fn.scope.hasGlobal("quilSize")) return;
@@ -349,9 +411,57 @@ function localInput(path, owner, proof, key, add) {
   )
     add("page", owner, [...base, ...list.map((n) => prop(n, key))]);
 }
-function choices(lease, project, proof, key, value) {
+function externalCall(path, sheet) {
+  const children = path.parentPath
+    .get("children")
+    .filter((c) => !c.isJSXText() || c.node.value.trim());
+  if (children.length !== 1 || !children[0].isJSXElement()) unsupported();
+  const child = children[0].get("openingElement");
+  const name = child.node.name.name;
+  const binding = name && child.scope.getBinding(name);
+  if (
+    !binding ||
+    binding.constantViolations.length ||
+    !(
+      binding.path.isImportSpecifier() ||
+      binding.path.isImportDefaultSpecifier()
+    ) ||
+    !/^(?:@[a-z0-9_-]+\/)?[a-z0-9_-]+(?:\/[a-z0-9_-]+)*$/i.test(
+      binding.path.parentPath.node.source.value,
+    ) ||
+    (!sheet &&
+      (binding.path.parentPath.node.source.value !== "lucide-react" ||
+        !binding.path.isImportSpecifier())) ||
+    !/^[A-Z]/.test(name) ||
+    !safe(child.node) ||
+    !child.node.selfClosing
+  )
+    unsupported();
+  return child;
+}
+function choices(lease, project, proof, property, value, context) {
+  const key = fields[property];
   const [owner, parent = owner] = project.sources;
-  const path = locate(owner, proof.target.site);
+  const anchor = locate(owner, proof.target.site);
+  if (
+    proof.external &&
+    (proof.parent?.site !== proof.target.site ||
+      proof.parent.file !== proof.target.file ||
+      proof.siblings !== 1 ||
+      proof.index !== 0)
+  )
+    unsupported();
+  const path = proof.external
+    ? externalCall(anchor, proof.styles.sheet)
+    : anchor;
+  if (
+    proof.external &&
+    !proof.styles.sheet &&
+    (proof.tag !== "svg" ||
+      proof.parent?.site !== proof.target.site ||
+      !["width", "height"].includes(key))
+  )
+    unsupported();
   if (
     path.node.name.name !== proof.tag &&
     !/^[A-Z]/.test(path.node.name.name ?? "")
@@ -365,9 +475,38 @@ function choices(lease, project, proof, key, value) {
       text = text.slice(0, p.start) + p.render(value) + text.slice(p.end);
     if (text === source.text) return;
     if (!source.file.endsWith(".css")) ast({ ...source, text });
-    options.set(scope, { source, text });
+    // All supported rewrites preserve JSX opening order. Recompute the
+    // marker against the new revision before saving. No DOM index is reused.
+    let site = proof.target.site;
+    if (source === owner) {
+      const next = { ...source, text, revision: hash(text) };
+      const start = anchor.node.start;
+      const offset = patches
+        .filter((p) => p.end <= start)
+        .reduce((n, p) => n + p.render(value).length - (p.end - p.start), 0);
+      site = marker(next, start + offset);
+      locate(next, site);
+    }
+    options.set(scope, { source, text, site });
   }
-  if (key === "width" && proof.compiled) {
+  const { sheet, inline, conflict } = proof.styles;
+  if (sheet) {
+    if (inline || conflict || !safe(path.node)) unsupported();
+    const source = project.sources.find(
+      (s) =>
+        s.file.endsWith(".module.css") &&
+        lease.resolve(s.file).file === sheet.file,
+    );
+    const text = modulePatch(owner, path, source, property, context, value);
+    if (text !== source.text) options.set("global", { source, text });
+    return options;
+  }
+  if (context.kind !== "base")
+    refuse(
+      "UNSUPPORTED",
+      "Choose a direct CSS Module class to edit this state or breakpoint.",
+    );
+  if (!proof.external && key === "width" && proof.compiled) {
     const signal = proof.compiled;
     const patch = compiledOwner(
       signal,
@@ -379,6 +518,23 @@ function choices(lease, project, proof, key, value) {
     const isolated =
       patch.syntax === "tailwind" && proof.count === 1 && root(path, owner);
     add(isolated ? "instance" : "global", patch.source, [patch]);
+    return options;
+  }
+  if (conflict && !inline)
+    refuse(
+      "AMBIGUOUS_SOURCE",
+      "Adding an inline value could hide an existing stylesheet rule.",
+    );
+  if (proof.external) {
+    if (
+      attr(path.node, "className") ||
+      attr(path.node, "size") ||
+      attr(path.node, "style") ||
+      !root(anchor, owner) ||
+      proof.count !== 1
+    )
+      unsupported();
+    add("instance", owner, [prop(path.node, key)]);
     return options;
   }
   const component = forwarding(path, key);
@@ -418,7 +574,30 @@ function choices(lease, project, proof, key, value) {
   if (nodes.length !== proof.siblings || !nodes[proof.index]) return options;
   const selected = nodes[proof.index];
   if (!safe(selected)) return options;
-  const original = attr(selected, key)?.value?.expression ?? component.def;
+  if (component.styleInput) {
+    if (!root(container, parent) || proof.parentCount !== 1) return options;
+    const patch = style(selected, key);
+    if (!patch) return options;
+    add("instance", parent, [patch]);
+    // Only introduce missing values. Existing explicit values, including
+    // values equal to today's default, remain independent decisions.
+    if (
+      patch.start === patch.end &&
+      nodes.length === proof.count &&
+      (container.node.name.name === "main" ||
+        attr(container.node, "data-page")?.value?.type === "StringLiteral")
+    ) {
+      const targets = nodes.map((n) => style(n, key));
+      if (targets.every(Boolean)) {
+        const missing = targets.filter((p) => p.start === p.end);
+        if (missing.length > 1) add("page", parent, missing);
+      }
+    }
+    return options;
+  }
+  const explicit = attr(selected, key);
+  const original = explicit ? explicit.value?.expression : component.def;
+  if (explicit && !original) return options;
   if (
     original &&
     (original.type !== "NumericLiteral" ||
@@ -449,9 +628,10 @@ function choices(lease, project, proof, key, value) {
     (container.node.name.name === "main" ||
       attr(container.node, "data-page")?.value?.type === "StringLiteral") &&
     nodes.length > 1 &&
+    !explicit &&
     nodes.length === proof.count
   ) {
-    const targets = nodes.filter((n) => !attr(n, key) || n === selected);
+    const targets = nodes.filter((n) => !attr(n, key));
     if (targets.length > 1)
       add(
         "page",
@@ -485,7 +665,7 @@ export function visualSession(now) {
     const parsed = request.safeParse(input);
     if (!parsed.success)
       refuse("INVALID_INPUT", "Choose a whole number between 0 and 10,000.");
-    const { proof, property, value, commit } = parsed.data;
+    const { proof, property, value, commit, context } = parsed.data;
     const fingerprint = hash(
       JSON.stringify([
         lease.catalog.id,
@@ -493,6 +673,7 @@ export function visualSession(now) {
         session,
         proof,
         property,
+        context,
         value,
       ]),
     );
@@ -524,19 +705,20 @@ export function visualSession(now) {
         }),
       ),
     ];
-    if (proof.compiled?.file) {
-      const name = names.get(proof.compiled.file);
+    const css = proof.styles.sheet ?? proof.compiled;
+    if (css?.file) {
+      const name = names.get(css.file);
       if (
         !name ||
         !name.endsWith(".css") ||
-        lease.resolve(name).revision !== proof.compiled.revision
+        lease.resolve(name).revision !== css.revision
       )
         stale();
       files.push(name);
     }
     const project = openSources(lease.root, files, [], true, lease);
     try {
-      const options = choices(lease, project, proof, fields[property], value);
+      const options = choices(lease, project, proof, property, value, context);
       project.check();
       if (!options.size) unsupported();
       if (!commit) {
@@ -548,6 +730,7 @@ export function visualSession(now) {
       const patch = options.get(commit.scope);
       if (!patch) unsupported();
       const { source, text } = patch;
+      const file = lease.resolve(source.file).file;
       const result = await save(source.file, source.revision, text);
       undo = {
         session,
@@ -558,7 +741,20 @@ export function visualSession(now) {
         token: crypto.randomUUID(),
       };
       tickets.clear();
-      return { status: "saved", undo: undo.token };
+      const check =
+        proof.count === 1 && !proof.activation
+          ? {
+              file,
+              revision: undo.revision,
+              site: patch.site ?? proof.target.site,
+              external: proof.external,
+              tag: proof.tag,
+              context,
+              property,
+              value,
+            }
+          : undefined;
+      return { status: "saved", undo: undo.token, check };
     } finally {
       project.close();
     }

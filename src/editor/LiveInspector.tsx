@@ -2,6 +2,7 @@ import { useState } from "react";
 import type {
   MappingTrace,
   VisualRequest,
+  StyleContext,
   VisualResult,
   SizeProperty,
   EditScope,
@@ -97,6 +98,9 @@ function ChangeSize({
   saving: boolean;
 }) {
   const [property, choose] = useState<SizeProperty>("width");
+  const [kind, setKind] = useState<StyleContext["kind"]>("base");
+  const [edge, setEdge] = useState<"min" | "max">("max");
+  const [limit, setLimit] = useState("768");
   const [draft, setDraft] = useState("");
   const [busy, setBusy] = useState(false);
   const [plan, setPlan] =
@@ -106,7 +110,10 @@ function ChangeSize({
     setPlan(undefined);
     setError("");
   }
-  const valid = /^\d{1,5}$/.test(draft) && Number(draft) <= 10000;
+  const valid =
+    (kind !== "media" || /^[1-9]\d{0,3}$/.test(limit)) &&
+    /^\d{1,5}$/.test(draft) &&
+    Number(draft) <= 10000;
   async function run(scope?: EditScope) {
     if (busy || saving || !valid) return;
     setBusy(true);
@@ -115,6 +122,8 @@ function ChangeSize({
       const result = await visual({
         instance: value.target.instance,
         property,
+        context:
+          kind === "media" ? { kind, edge, px: Number(limit) } : { kind },
         value: Number(draft),
         commit: scope && plan ? { scope, ticket: plan.ticket } : undefined,
       });
@@ -158,13 +167,74 @@ function ChangeSize({
         />{" "}
         px
       </div>
+      <div>
+        <label htmlFor="style-context">Rule</label>
+        <select
+          id="style-context"
+          disabled={busy || saving}
+          value={kind}
+          onChange={(e) => {
+            setKind(e.target.value as StyleContext["kind"]);
+            clear();
+          }}
+        >
+          <option value="base">Current style</option>
+          <option value="media">Breakpoint</option>
+          <option value="hover">Hover</option>
+          <option value="focus">Focus</option>
+          <option value="focus-visible">Focus visible</option>
+          <option value="active">Active</option>
+          <option value="disabled">Disabled</option>
+        </select>
+      </div>
+      {kind === "media" && (
+        <div>
+          <select
+            aria-label="Breakpoint direction"
+            disabled={busy || saving}
+            value={edge}
+            onChange={(e) => {
+              setEdge(e.target.value as "min" | "max");
+              clear();
+            }}
+          >
+            <option value="max">At most</option>
+            <option value="min">At least</option>
+          </select>
+          <input
+            aria-label="Breakpoint in pixels"
+            disabled={busy || saving}
+            inputMode="numeric"
+            value={limit}
+            onChange={(e) => {
+              setLimit(e.target.value);
+              clear();
+            }}
+          />
+          px
+        </div>
+      )}
+      {kind !== "base" && (
+        <small>
+          CSS Modules only. Preview the matching state or viewport to see this
+          change.
+        </small>
+      )}
       {!plan ? (
         <button disabled={!valid || busy || saving} onClick={() => void run()}>
           Choose where to apply
         </button>
       ) : (
         <>
-          <span>Apply {draft}px to</span>
+          <span>
+            Apply {draft}px {property}{" "}
+            {kind === "media"
+              ? "(" + edge + "-width " + limit + "px)"
+              : kind === "base"
+                ? ""
+                : "on " + kind}{" "}
+            to
+          </span>
           {(["instance", "page", "global"] as const)
             .filter((s) => plan.scopes.includes(s))
             .map((s) => (
@@ -316,7 +386,7 @@ export function Inspector({
             ))}
             <strong>{value.tag}</strong>
           </nav>
-          {value.target.site && (
+          {(value.target.site || value.externalCandidate) && (
             <ChangeSize
               key={"size" + value.target.instance}
               value={value}

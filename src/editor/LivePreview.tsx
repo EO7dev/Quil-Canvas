@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import type {
   LiveServer,
   VisualRequest,
+  RenderCheck,
   VisualResult,
   Task,
   RegisteredCase,
@@ -79,8 +80,46 @@ export function LivePreview({
   const [lastEdit, setLastEdit] = useState<{
     message: string;
     undo?: string;
+    check?: RenderCheck;
+    route?: string;
   }>();
   const [saving, setSaving] = useState(false);
+  useEffect(() => {
+    if (!lastEdit?.check || saving) return;
+    let cancelled = false,
+      timer: number;
+    const until = Date.now() + 6000;
+    const { check, route } = lastEdit;
+    async function verify() {
+      const active = bridge.current;
+      const result = await active?.inspection.verifyRender(check!);
+      if (cancelled) return;
+      const state =
+        active === bridge.current && route === lastRoute.current && result?.ok
+          ? result.value
+          : "waiting";
+      if (state !== "matched" && Date.now() < until) {
+        timer = window.setTimeout(verify, 250);
+        return;
+      }
+      const message =
+        state === "matched"
+          ? "Saved · Live value matches"
+          : state === "inactive"
+            ? "Saved · Rule inactive in this view"
+            : state === "different"
+              ? "Saved · Live value differs"
+              : "Saved · Render unverified";
+      setLastEdit((old) =>
+        old === lastEdit ? { message, undo: old?.undo } : old,
+      );
+    }
+    void verify();
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [lastEdit, saving]);
   async function visual(
     input: VisualRequest | { undo: string },
   ): Task<VisualResult> {
@@ -113,13 +152,20 @@ export function LivePreview({
       const result = await api.visual(server.session, JSON.stringify(payload));
       if (result.ok && result.value.status === "saved")
         setLastEdit({
-          message: "Saved to source · Check the live result",
+          message: result.value.check
+            ? "Saved · Checking live value"
+            : "Saved · Render unverified",
+          check: result.value.check,
+          route: lastRoute.current,
           undo: result.value.undo,
         });
       else if (result.ok && result.value.status === "undone")
         setLastEdit({ message: "Change undone" });
       else if (!result.ok && apply)
-        setLastEdit((old) => ({ ...old, message: result.error.message }));
+        setLastEdit((old) => ({
+          undo: old?.undo,
+          message: result.error.message,
+        }));
       return result;
     } finally {
       if (apply) setSaving(false);

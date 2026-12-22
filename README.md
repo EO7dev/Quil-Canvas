@@ -2,6 +2,8 @@
 
 Open Quil in a desktop browser and inspect a local project through a Node process on the same machine. Launch a trusted React/Vite application or attach to a matching development server. Navigate one live page while another editor or coding agent changes the files. Instrumented previews support live inspection and scoped size changes.
 
+For **M04.5**, see [property introduction, CSS Module rules and live verification](docs/Scoped-Editing.md). The studio supports selected public component props and preserves explicit page overrides.
+
 For **M04**, open **Edit**, select an element, enter a size and choose where to apply it. [Scoped editing](docs/Scoped-Editing.md) covers instance, page and product changes. **Explain source** is optional. [Live mapping and limits](docs/M04-Verification.md) describes supported properties, MCP tools and checks.
 
 For **M03.5**, see the [state playback plan](docs/M03.5-Plan.md) and [development adapter guide](docs/M03.5-Verification.md). Use a reviewed offline provider to register and verify page or component states. The inspector distinguishes mounted, declared and uncertain identity and labels geometry confidence.

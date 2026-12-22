@@ -102,7 +102,8 @@ function createInspection(send, live, excluded = "#root,#app") {
   }
   function hit(x, y) {
     if (x < 0 || y < 0 || x >= innerWidth || y >= innerHeight) return null;
-    const el = document.elementFromPoint(x, y);
+    const hit = document.elementFromPoint(x, y);
+    const el = hit?.closest("svg.lucide") ?? hit;
     return el && !el.matches("html,body,script,style," + excluded) ? el : null;
   }
   function target(el) {
@@ -205,6 +206,12 @@ function createInspection(send, live, excluded = "#root,#app") {
         : null;
     return {
       target: target(el),
+      externalCandidate:
+        !site(el) &&
+        !!parent &&
+        !!site(parent) &&
+        parent.childElementCount === 1 &&
+        el.classList.length > 0,
       tag: el.localName,
       bounds,
       computed,
@@ -538,6 +545,48 @@ function createInspection(send, live, excluded = "#root,#app") {
       }
       case "context":
         return { value: context() };
+      case "render-check": {
+        const check = m.check;
+        const modules = new Map(previewDriver.modules() ?? []);
+        const changed = modules.get(check.file);
+        if (
+          changed?.revision !== check.revision ||
+          (changed.css &&
+            (!changed.style?.isConnected ||
+              changed.text !== changed.style.textContent)) ||
+          ![...modules.values()].some((mod) => mod.sites?.includes(check.site))
+        )
+          return { value: "waiting" };
+        const hits = document.querySelectorAll(
+          '[data-quil-site="' + CSS.escape(check.site) + '"]',
+        );
+        if (hits.length !== 1) return { value: "waiting" };
+        const node = check.external
+          ? hits[0].childElementCount === 1 && hits[0].firstElementChild
+          : hits[0];
+        if (
+          !node ||
+          node.localName !== check.tag ||
+          !node.getClientRects().length ||
+          identity.confidence(node) === "uncertain" ||
+          node.getAnimations().length
+        )
+          return { value: "waiting" };
+        const c = check.context;
+        if (
+          c.kind === "media"
+            ? !matchMedia("(" + c.edge + "-width: " + c.px + "px)").matches
+            : c.kind !== "base" && !node.matches(":" + c.kind)
+        )
+          return { value: "inactive" };
+        return {
+          value:
+            getComputedStyle(node).getPropertyValue(check.property) ===
+            check.value + "px"
+              ? "matched"
+              : "different",
+        };
+      }
       case "visual": {
         const node = lookup(selection);
         if (
@@ -573,17 +622,24 @@ function createInspection(send, live, excluded = "#root,#app") {
           if (hits.length !== 1) return null;
           return { site: key, file: hits[0][0], revision: hits[0][1].revision };
         };
-        const target = ref(node),
-          parent = ref(node.parentElement);
+        const parent = ref(node.parentElement);
+        // Uninstrumented children need a single application-owned call and
+        // either a verified CSS Module or a supported library adapter.
+        const external = view.externalCandidate && !!parent;
+        const target = external ? parent : ref(node);
         if (!target) return { error: "UNMAPPED" };
         const count = (s) =>
           document.querySelectorAll('[data-quil-site="' + s + '"]').length;
-        const siblings = [...node.parentElement.children].filter(
-          (n) => site(n) === target.site,
-        );
+        const siblings = external
+          ? [node]
+          : [...node.parentElement.children].filter(
+              (n) => site(n) === target.site,
+            );
         return {
           value: {
             compiled: m.property === "width" ? compiledWidth(node) : null,
+            styles: visualStyles(node, m.property, modules),
+            external,
             instance: selection,
             target,
             parent,
@@ -592,7 +648,7 @@ function createInspection(send, live, excluded = "#root,#app") {
             count: count(target.site),
             siblings: siblings.length,
             index: siblings.indexOf(node),
-            current: view.computed[m.property],
+            current: getComputedStyle(node).getPropertyValue(m.property),
             viewport: innerWidth,
             routeInstance,
             layout,

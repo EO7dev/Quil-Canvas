@@ -17,6 +17,12 @@ Rebuild the host, browser and MCP process together. RPC and the Quil capability 
 - Reserve one file through the same coordinator used by cooperative MCP writes. A saved result carries a session-local token for undo against the exact resulting revision. Disk persistence and successful rendering are independent outcomes.
 - The explanation path remains independently read-only. Its compiler-specific mappings now include limited Tailwind, CSS Module and CSS-in-JS widths. Next.js 16 gains an owned webpack preview for plain projects.
 
+### M04.5 · Rule selection and render evidence
+
+- Include the normalized rule context in the single-use scope ticket. The default uses the current source strategy. Explicit media and pseudo-class edits require a supported CSS Module. Never retry an unsupported context against the base style.
+- A component without its own application marker can use a unique parent marker only after the host resolves a single supported package call. No library files are writable.
+- A saved result can include a render check with an opaque module ID, revision, expected site, tag, property, value, condition and external-child flag. This read-only observation cannot authorize another edit. Missing evidence, an inactive rule and a measured mismatch are distinct from a match. Preserve undo regardless of the observation.
+
 ## 0.9 · Live source inspection
 
 [Live mapping](../docs/M04-Verification.md) describes the supported subset of M04.

@@ -197,6 +197,27 @@ test("a scope ticket cannot be widened, replayed or used after expiry and undo r
     (await use(first.ticket, "instance")).error.code,
     "STALE_TARGET",
   );
+  const swapped = (await send(plan)).value;
+  assert.equal(
+    (
+      await send({
+        ...plan,
+        context: { kind: "hover" },
+        commit: { ticket: swapped.ticket, scope: "instance" },
+      })
+    ).error.code,
+    "STALE_TARGET",
+  );
+  for (const context of [
+    { kind: "media", edge: "max", px: 0 },
+    { kind: "media", edge: "min", px: 10000 },
+    { kind: "hover", selector: "*" },
+  ]) {
+    assert.equal(
+      (await send({ ...plan, context })).error.code,
+      "INVALID_INPUT",
+    );
+  }
   const second = (await send(plan)).value;
   elapsed += 31000;
   assert.equal(

@@ -105,3 +105,71 @@ function compiledWidth(node) {
     return null;
   }
 }
+
+// Identify a mounted local class even when the requested property is absent.
+// Inactive breakpoints and pseudo-classes can still be shadowed by an inline edit.
+function visualStyles(node, property, modules) {
+  let sheet = null,
+    conflict = false;
+  const aliases = {
+    width: ["inline-size", "block-size"],
+    height: ["inline-size", "block-size"],
+    padding: ["padding-"],
+    "border-radius": [
+      "border-top-",
+      "border-bottom-",
+      "border-start-",
+      "border-end-",
+    ],
+  };
+  const related = (k) =>
+    k === "all" ||
+    k === property ||
+    aliases[property]?.some(
+      (a) =>
+        k.startsWith(a) &&
+        (property !== "border-radius" || k.endsWith("radius")),
+    );
+  const inline = [...node.style].some(related);
+  try {
+    if (document.adoptedStyleSheets.length) conflict = true;
+    for (const css of document.styleSheets) {
+      if (css.disabled) continue;
+      const record = modules.find(
+        ([, m]) => m.moduleCss && m.style === css.ownerNode,
+      );
+      function visit(rules, nested = false) {
+        for (const rule of rules) {
+          if (rule instanceof CSSImportRule) conflict = true;
+          if (rule instanceof CSSStyleRule) {
+            const selector = rule.selectorText;
+            const simple = [...node.classList].some(
+              (c) => "." + CSS.escape(c) === selector,
+            );
+            const matches =
+              simple ||
+              node.matches(
+                selector.replace(
+                  /:(hover|active|focus-visible|focus-within|focus|disabled|enabled|checked|invalid|valid)\b/g,
+                  "",
+                ),
+              );
+            if (!matches) continue;
+            if (record && simple && !nested && !css.media.mediaText) {
+              if (record[1].text !== css.ownerNode.textContent || sheet)
+                conflict = true;
+              sheet = { file: record[0], revision: record[1].revision };
+            }
+            if (!record && [...rule.style].some(related)) conflict = true;
+            if (rule.cssRules?.length) conflict = true;
+          } else if (rule.cssRules && !(rule instanceof CSSKeyframesRule))
+            visit(rule.cssRules, true);
+        }
+      }
+      visit(css.cssRules);
+    }
+  } catch {
+    conflict = true;
+  }
+  return { sheet, inline, conflict };
+}
