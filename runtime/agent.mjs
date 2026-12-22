@@ -41,7 +41,7 @@ export function agentSession(registry, selected, app, studio, options) {
         reset();
         return { connected: false };
       case "get_context": {
-        const l = changes.lease();
+        const l = await changes.refreshedLease();
         const paths = l.authored.slice(
           args.offset ?? 0,
           (args.offset ?? 0) + 100,
@@ -63,6 +63,7 @@ export function agentSession(registry, selected, app, studio, options) {
         return app.handle("attach", project, args.origin);
       case "get_status":
       case "verify": {
+        if (args.appearance && !args.change) reject("CHANGE_REQUIRED");
         if (!app.running)
           return { project, running: false, render: "unverified" };
         const current = await app.handle("recover", project);
@@ -154,6 +155,7 @@ export function agentSession(registry, selected, app, studio, options) {
       else reject("STALE_TARGET");
     },
     report(session, state) {
+      if (state !== "live" && probe?.result === "confirmed") probe = undefined;
       heartbeat = { session, state, time: Date.now() };
     },
     invalidate() {

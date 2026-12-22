@@ -107,7 +107,7 @@ function measure(check) {
 }
 function matchesSource(entry, node) {
   if (!entry.css) return entry.sites?.includes(node.dataset.quilSite);
-  if (!entry.style?.sheet) return false;
+  if (!entry.style?.sheet || node.style.width) return false;
   function matches(rules) {
     return [...rules].some((rule) => {
       if (

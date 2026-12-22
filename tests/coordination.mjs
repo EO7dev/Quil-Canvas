@@ -222,6 +222,25 @@ for (const write of [false, true])
         assert.equal((await tool("submit_patch", patch)).state, "saved");
         assert.equal(await tool("submit_patch", patch), "STALE_CHANGE");
         assert.equal(await read(), patch.content);
+        const next = await tool("get_context");
+        assert.equal(
+          next.files.find((f) => f.path === path).revision,
+          hash(patch.content),
+        );
+        const reservation = await tool("begin_change", {
+          path,
+          revision: hash(patch.content),
+        });
+        await tool("disconnect");
+        assert.equal((await tool("connect")).project, id);
+        assert.equal(
+          await tool("submit_patch", {
+            change: reservation.change,
+            content: "stale",
+          }),
+          "STALE_CHANGE",
+        );
+        assert.equal(await read(), patch.content);
       } else assert.equal(held, "READ_ONLY");
       assert.equal((await tool("verify")).render, "unverified");
       await tool("disconnect");

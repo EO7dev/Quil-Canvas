@@ -520,6 +520,13 @@ test("agent registers an instrumented external Vite and proves loaded revisions 
   t.after(() => server.close());
   await server.listen();
   const origin = "http://127.0.0.1:" + server.httpServer.address().port;
+  const foreign = await fixture(t);
+  await foreign.write("main.jsx", main);
+  ok(await foreign.registry.port.rescan(foreign.id));
+  await assert.rejects(
+    foreign.run("attach", foreign.id, origin),
+    fault("BRIDGE_UNAVAILABLE"),
+  );
   const a = await runtime.agent("register_runtime", { origin });
   assert.equal(a.owned, false);
   assert.equal(a.instrumented, true);
@@ -625,6 +632,16 @@ test("agent registers an instrumented external Vite and proves loaded revisions 
     .first()
     .evaluate((el) => el.style.setProperty("width", "277px", "important"));
   assert.equal((await check(0, {}, 300)).ok, false);
+  await f
+    .locator("article")
+    .first()
+    .evaluate((el) => el.style.setProperty("width", "252px", "important"));
+  assert.equal((await check(0, {}, 300)).ok, false);
+  await f
+    .locator("article")
+    .first()
+    .evaluate((el) => el.style.removeProperty("width"));
+  assert.ok((await check(0)).ok);
   await f
     .locator("article")
     .first()

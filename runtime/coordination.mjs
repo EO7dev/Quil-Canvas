@@ -67,7 +67,23 @@ function journal(root, state) {
       const stat = lstatSync(pending);
       if (!stat.isFile() || stat.nlink !== 1 || stat.size > 32768)
         reject("RECOVERY_REQUIRED");
-      const entry = JSON.parse(readFileSync(pending, "utf8"));
+      let entry;
+      try {
+        entry = JSON.parse(readFileSync(pending, "utf8"));
+      } catch {
+        reject("RECOVERY_REQUIRED");
+      }
+      if (
+        !entry ||
+        typeof entry.change !== "string" ||
+        !Number.isSafeInteger(entry.pid) ||
+        entry.pid < 1 ||
+        ![entry.before, entry.after].every(
+          (value) => typeof value === "string" && /^[a-f0-9]{64}$/.test(value),
+        ) ||
+        entry.before === entry.after
+      )
+        reject("RECOVERY_REQUIRED");
       if (!/^[0-9a-f-]{36}$/.test(entry.change) || entry.root !== hash(root))
         reject("RECOVERY_REQUIRED");
       try {
@@ -103,6 +119,19 @@ export function coordinator(
     const l = registry.lease(id);
     if (!l.inputsCurrent()) reject("STALE_REVISION");
     return l;
+  }
+  async function refreshedLease() {
+    const project = selected();
+    try {
+      return lease();
+    } catch (error) {
+      if (!project || (error.reason ?? error.fault?.code) !== "STALE_REVISION")
+        throw error;
+      const refreshed = await registry.port.rescan(project);
+      if (!refreshed.ok) reject(refreshed.error.code);
+      if (project !== selected()) reject("STALE_REVISION");
+      return lease();
+    }
   }
   function begin(path, revision) {
     const l = lease(),
@@ -152,16 +181,7 @@ export function coordinator(
       const { path, project } = item;
       // A different coordinated write may have retired the index. Never rebase
       // the target. Recheck its original identity and revision after refresh.
-      let l;
-      try {
-        l = lease();
-      } catch (error) {
-        if ((error.reason ?? error.fault?.code) !== "STALE_REVISION")
-          throw error;
-        const refreshed = await registry.port.rescan(project);
-        if (!refreshed.ok) reject(refreshed.error.code);
-        l = lease();
-      }
+      const l = await refreshedLease();
       const before = l.resolve(path);
       if (
         before.file !== item.file ||
@@ -195,6 +215,9 @@ export function coordinator(
           if (
             !l.inputsCurrent() ||
             current(l.root, path).revision !== item.revision ||
+            realpathSync(stage) !== stage ||
+            !lstatSync(stage).isFile() ||
+            lstatSync(stage).nlink !== 1 ||
             hash(readFileSync(stage)) !== after
           )
             reject("STALE_REVISION");
@@ -239,6 +262,7 @@ export function coordinator(
     submit,
     reset,
     lease,
+    refreshedLease,
     cancel: (change) => held.delete(change),
     conflicts,
     recover: () => journal(lease().root, state).recover(),

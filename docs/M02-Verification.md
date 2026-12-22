@@ -1,4 +1,6 @@
-# M02 · Live preview verification
+# M02 · Live preview verification (historical)
+
+For the current protocol, supported scripts, instrumentation, Windows cleanup and expanded sample suite, see [M02.5 verification](M02.5-Verification.md).
 
 [Plan](M02-Runtime-Plan.md) · [Engine contract](../contracts/Quil-Engine-Contract.md#m02--runtime) · [Parent issue](https://github.com/EO7dev/Quil-Canvas/issues/2)
 
