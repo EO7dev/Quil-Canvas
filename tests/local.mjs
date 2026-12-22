@@ -226,7 +226,16 @@ test("browser pairs, inspects, recovers from connection loss and rescans without
   await replay.getByText(/Could not pair/).waitFor({ timeout: 4000 });
   await button("Open project").click();
   await button("Inspect yarn").click();
+  await page.getByText(/2 files · 2 component/).waitFor();
+  await page.route("**/rpc", (route) =>
+    route.request().postDataJSON()[0] === "rescan"
+      ? route.abort()
+      : route.continue(),
+  );
+  await button("Rescan").click();
+  await page.getByText(/Local connection lost/).waitFor();
   await runtime.stop();
+  await button("Dismiss").waitFor();
   await page.getByText(/Local connection lost/).waitFor();
   await button("Dismiss").click();
   await button("Connection lost").waitFor();

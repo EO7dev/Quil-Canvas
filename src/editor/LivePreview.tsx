@@ -229,7 +229,15 @@ export function LivePreview({
   }, [stale, connection, indexError, catalog]);
   async function stop() {
     setBusy(true);
-    const result = await api.stop(server.session);
+    let result = await api.stop(server.session);
+    // BUSY means the operation was refused before dispatch. Never replay a
+    // stop whose outcome is unknown, including a lost network response.
+    for (const delay of [60, 140, 300, 600]) {
+      if (result.ok || result.error.code !== "BUSY" || !result.error.retryable)
+        break;
+      await new Promise((resolve) => setTimeout(resolve, delay));
+      result = await api.stop(server.session);
+    }
     if (result.ok) onStop();
     else {
       fail(result.error.message + " " + result.error.nextAction);

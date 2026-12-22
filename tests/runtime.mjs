@@ -133,8 +133,26 @@ test("live studio handles navigation, resizing, external edits, degraded builds,
   await write("main.jsx", jsx.replace("Hello Quil", "Restored"));
   await frame.getByText("Restored").waitFor();
   await live.getByText("Live", { exact: true }).waitFor();
+  let attempts = 0;
+  await page.route("**/rpc", (route) => {
+    if (route.request().postDataJSON()[0] === "stop" && ++attempts === 1)
+      return route.fulfill({
+        json: {
+          ok: false,
+          error: {
+            module: "runtime",
+            code: "BUSY",
+            retryable: true,
+            message: "An operation is in progress.",
+            nextAction: "Try again.",
+          },
+        },
+      });
+    return route.continue();
+  });
   await click("Stop preview");
   await page.getByRole("dialog", { name: "Project discovery" }).waitFor();
+  assert.ok(attempts >= 2 && attempts <= 5);
   assert.equal(await readFile(join(root, "package.json"), "utf8"), pkg);
   assert.deepEqual(errors, []);
 });
