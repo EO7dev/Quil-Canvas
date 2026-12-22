@@ -46,7 +46,7 @@ async function fixture(t, studio) {
         Origin: url.origin,
         Authorization: "Bearer " + key,
         "Content-Type": "application/json",
-        "X-Quil-Version": "0.8",
+        "X-Quil-Version": "0.11",
         ...headers,
       },
       body: typeof args === "string" ? args : JSON.stringify(args),

@@ -177,7 +177,7 @@ for (const write of [false, true])
         }),
       );
       await client.connect(transport);
-      assert.equal((await client.listTools()).tools.length, 22);
+      assert.equal((await client.listTools()).tools.length, 25);
       const tool = async (name, args = {}) => {
         const r = await client.callTool({
           name: "quil." + name,
@@ -195,7 +195,7 @@ for (const write of [false, true])
             method: "POST",
             headers: {
               Origin: origin,
-              "X-Quil-Version": "0.8",
+              "X-Quil-Version": "0.11",
               Authorization: "Bearer " + token,
               "Content-Type": "application/json",
             },
@@ -212,6 +212,16 @@ for (const write of [false, true])
         /invalid|unrecognized/i,
       );
       assert.equal(await tool("get_selection"), "BRIDGE_UNAVAILABLE");
+      const query = { instance: crypto.randomUUID(), property: "width" };
+      assert.equal(await tool("explain_property", query), "BRIDGE_UNAVAILABLE");
+      for (const [name, args] of [
+        ["get_impact", query],
+        ["get_edit_scopes", { ...query, trace: "stale" }],
+        ["explain_property", { ...query, property: "unknown" }],
+        ["explain_property", { ...query, review: crypto.randomUUID() }],
+        ["explain_property", { ...query, path: "../main.jsx" }],
+      ])
+        assert.match(await tool(name, args), /invalid|unrecognized/i);
       assert.equal(await tool("get_view_context"), "BRIDGE_UNAVAILABLE");
       assert.match(
         await tool("inspect_element", {

@@ -1,6 +1,7 @@
 import type {
   Frame,
   RegisteredCase,
+  RenderCheck,
   ScenarioAction,
   Target,
   LiveObservation as Observation,
@@ -175,9 +176,15 @@ export function liveInspection(
           if (m.error)
             return finish(
               failure(
-                ["RESET_FAILED", "UNVERIFIED", "WRONG_ROUTE", "BUSY"].includes(
-                  m.error,
-                )
+                [
+                  "RESET_FAILED",
+                  "UNVERIFIED",
+                  "WRONG_ROUTE",
+                  "BUSY",
+                  "UNMAPPED",
+                  "AMBIGUOUS_SOURCE",
+                  "DYNAMIC_SOURCE",
+                ].includes(m.error)
                   ? m.error
                   : m.error === "UNSUPPORTED"
                     ? "UNSUPPORTED"
@@ -190,6 +197,11 @@ export function liveInspection(
           const ok = (value: unknown) =>
             finish({ ok: true, value: value as T });
           if (
+            action === "render-check" &&
+            ["waiting", "matched", "inactive", "different"].includes(v)
+          )
+            return ok(v);
+          if (
             action === "configure" &&
             [
               "idle",
@@ -197,9 +209,32 @@ export function liveInspection(
               "verified",
               "unverified",
               "activating",
+              "restoring",
             ].includes(v)
           )
             return ok(v);
+          if (
+            action === "visual" &&
+            v?.instance === fields.instance &&
+            v.routeInstance === epoch &&
+            id(v.target?.site)
+          )
+            return ok({
+              ...v,
+              generation: frame.generation,
+              document: frame.document,
+            });
+          if (
+            action === "mapping" &&
+            v?.data?.instance === fields.instance &&
+            v?.data?.site &&
+            v.context?.routeInstance === epoch
+          )
+            return ok({
+              ...v,
+              generation: frame.generation,
+              document: frame.document,
+            });
           if (action === "motion" && ["paused", "resumed"].includes(v))
             return ok(v);
           if (
@@ -265,6 +300,12 @@ export function liveInspection(
   };
   return {
     ...api,
+    verifyRender: (check: RenderCheck) =>
+      request<string>("render-check", { check }),
+    visual: (instance: string, property: string) =>
+      request<unknown>("visual", { instance, property }),
+    mapping: (instance: string, property: string) =>
+      request<unknown>("mapping", { instance, property }),
     configure: (cases: RegisteredCase[]) =>
       request<string>("configure", { cases }),
     scenario: (action: ScenarioAction, scenario?: RegisteredCase) =>

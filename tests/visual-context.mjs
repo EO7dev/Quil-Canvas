@@ -1,0 +1,205 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
+import { fixture, studio } from "./live-support.mjs";
+
+async function setup(t, jsx, imports = "", css) {
+  const { root, write } = await fixture(t);
+  const source =
+    'import React from "react";import {createRoot} from "react-dom/client";' +
+    imports +
+    'createRoot(document.getElementById("root")).render(' +
+    jsx +
+    ")";
+  await write("main.jsx", source);
+  if (css) await write("card.module.css", css);
+  const app = await studio(t, root);
+  const { live, frame, launch, button, page } = app;
+  await launch();
+  await live.getByRole("button", { name: "Edit", exact: true }).click();
+  const read = () =>
+    readFile(join(root, css ? "card.module.css" : "main.jsx"), "utf8");
+  const plan = async (property, value, kind = "base") => {
+    await live.getByLabel("Size property").selectOption(property);
+    await live.getByLabel("New size in pixels").fill(String(value));
+    await live.getByLabel("Rule", { exact: true }).selectOption(kind);
+    await button("Choose where to apply").click();
+  };
+  const apply = async (scope) => {
+    const box = live.locator(".visual-size");
+    await box.locator('[role="alert"],span').first().waitFor();
+    assert.equal(await button(scope).count(), 1, await box.innerText());
+    await button(scope).click();
+    await button("Undo size change").waitFor();
+    const preview = await page.context().browser().newPage();
+    await preview.goto(
+      new URL(await live.locator("iframe").getAttribute("src")).origin,
+    );
+    return preview;
+  };
+  const undo = async () => {
+    await button("Undo size change").click();
+    await live.getByText("Change undone").waitFor();
+    assert.equal(await read(), css ?? source);
+  };
+  return { ...app, source, read, plan, apply, undo };
+}
+
+for (const kind of ["base", "hover", "media"])
+  test("CSS Module " + kind + " introduction and exact undo", async (t) => {
+    const css = ".card {color:red}\n.other {padding: 5px}";
+    const { frame, plan, apply, read, undo, live } = await setup(
+      t,
+      "<main><button className={s.card}>Save</button><button className={s.other}>Cancel</button></main>",
+      'import s from "./card.module.css";',
+      css,
+    );
+    await frame.getByText("Save").click();
+    await plan("padding", 24, kind);
+    const preview = await apply("Across the product");
+    if (kind === "base")
+      await live.getByText("Saved · Live value matches").waitFor();
+    const padding = (loc) =>
+      loc.evaluate((n) => getComputedStyle(n).paddingTop);
+    const save = preview.getByText("Save");
+    assert.equal((await padding(save)) === "24px", kind === "base");
+    assert.equal(await padding(preview.getByText("Cancel")), "5px");
+    if (kind === "hover") await save.hover();
+    if (kind === "media") {
+      await preview.setViewportSize({ width: 769, height: 600 });
+      assert.notEqual(await padding(save), "24px");
+      await preview.setViewportSize({ width: 768, height: 600 });
+    }
+    assert.equal(await padding(save), "24px");
+    if (kind !== "base") assert.ok((await read()).startsWith(css));
+    await preview.close();
+    await undo();
+  });
+
+test("existing local styles survive optional radius introduction", async (t) => {
+  const { frame, plan, apply, undo } = await setup(
+    t,
+    "<main><Pay/><Pay/></main>",
+    'function Pay(){return <button style={{color:"red"}}>Pay</button>}',
+  );
+  await frame.locator("button").last().click();
+  await plan("border-radius", 17);
+  const preview = await apply("This instance");
+  await preview.getByText("Pay").first().waitFor();
+  const values = await preview
+    .locator("button")
+    .evaluateAll((nodes) =>
+      nodes.map((n) => [n.style.color, n.style.borderRadius]),
+    );
+  assert.deepEqual(values, [
+    ["red", ""],
+    ["red", "17px"],
+  ]);
+  await preview.close();
+  await undo();
+});
+test("Lucide width uses only the imported component public prop", async (t) => {
+  const { frame, plan, apply, read, undo, live } = await setup(
+    t,
+    "<main><Star/></main>",
+    'import {Star} from "lucide-react";',
+  );
+  await frame.locator("svg").click({ position: { x: 1, y: 1 } });
+  await plan("width", 42);
+  const preview = await apply("This instance");
+  assert.match(await read(), /<Star width=\{42\}/);
+  assert.equal(await preview.locator("svg").getAttribute("width"), "42");
+  await preview.close();
+  await undo();
+});
+test("context never falls back to base and partial padding cannot be overwritten", async (t) => {
+  const { frame, plan, read, source, live } = await setup(
+    t,
+    "<main><button style={{paddingLeft:8}}>Pay</button></main>",
+  );
+  await frame.getByText("Pay").click();
+  for (const [prop, kind] of [
+    ["height", "hover"],
+    ["padding", "base"],
+  ]) {
+    await plan(prop, 23, kind);
+    await live.locator(".visual-size [role=alert]").waitFor();
+    assert.equal(await read(), source);
+  }
+});
+
+test("an imported style prop adds only missing page values and always preserves explicit overrides", async (t) => {
+  const { root, write } = await fixture(t);
+  const component =
+    'import React from "react";export function Pay({style}){return <button style={style}>Pay</button>}';
+  const main =
+    'import React from "react";import {createRoot} from "react-dom/client";import {Pay} from "./Pay";createRoot(document.getElementById("root")).render(<main><Pay/><Pay style={{color:"red"}}/><Pay style={{padding:7}}/></main>)';
+  await write("Pay.jsx", component);
+  await write("main.jsx", main);
+  const { frame, live, launch, button } = await studio(t, root);
+  await launch();
+  await live.getByRole("button", { name: "Edit", exact: true }).click();
+  const select = async (i) => {
+    const previous = await live.locator(".visual-size").elementHandles();
+    await frame.locator("button").nth(i).click();
+    if (previous.length) await previous[0].waitForElementState("hidden");
+    await live.getByLabel("Size property").selectOption("padding");
+    await live.getByLabel("New size in pixels").fill("18");
+    await button("Choose where to apply").click();
+    await button("This instance").waitFor();
+  };
+  await select(2);
+  assert.equal(await button("This page").count(), 0);
+  assert.equal(await button("Across the product").count(), 0);
+  await live.locator(".visual-size").getByText("Cancel").click();
+  await select(0);
+  await button("This page").click();
+  await button("Undo size change").waitFor();
+  const read = (path) => readFile(join(root, path), "utf8");
+  assert.equal(await read("Pay.jsx"), component);
+  assert.equal(
+    await read("main.jsx"),
+    main
+      .replace("<Pay/>", "<Pay style={{padding: 18}}/>")
+      .replace('color:"red"', 'padding: 18, color:"red"'),
+  );
+  await button("Undo size change").click();
+  await live.getByText("Change undone").waitFor();
+  assert.equal(await read("main.jsx"), main);
+});
+
+test("a public className can style a library component without editing package files", async (t) => {
+  const { frame, plan, apply, undo } = await setup(
+    t,
+    "<main><Star className={s.card}/></main>",
+    'import {Star} from "lucide-react";import s from "./card.module.css";',
+    ".card {color:red}",
+  );
+  await frame.locator("svg").click();
+  await plan("height", 32);
+  const preview = await apply("Across the product");
+  assert.equal(
+    await preview.locator("svg").evaluate((n) => getComputedStyle(n).height),
+    "32px",
+  );
+  await preview.close();
+  await undo();
+});
+
+test("a saved width constrained by max-width reports a mismatch and keeps undo", async (t) => {
+  const { frame, plan, apply, undo, live } = await setup(
+    t,
+    "<main><article style={{maxWidth:80}}>Card</article></main>",
+  );
+  await frame.getByText("Card").click();
+  await plan("width", 140);
+  const preview = await apply("This instance");
+  assert.equal(
+    await preview.locator("article").evaluate((node) => node.offsetWidth),
+    80,
+  );
+  await live.getByText("Saved · Live value differs").waitFor();
+  await preview.close();
+  await undo();
+});

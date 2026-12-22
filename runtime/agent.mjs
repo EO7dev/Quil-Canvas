@@ -1,8 +1,8 @@
 import { scenarioTools, scenarioRegistry } from "./scenarios.mjs";
 import { inspectionChannel } from "./inspection-channel.mjs";
-import { fileURLToPath } from "node:url";
+import { supportsNext } from "./next.mjs";
+import { runtimeFor } from "./frameworks.mjs";
 import { coordinator, reject } from "./coordination.mjs";
-import { bridgeOptions } from "./vite-bridge.mjs";
 
 export function agentSession(registry, selected, app, studio, options) {
   let project,
@@ -14,13 +14,19 @@ export function agentSession(registry, selected, app, studio, options) {
   const writes = options.writes === true;
   const changes = coordinator(registry, selected, options);
   const scenarios = scenarioRegistry(changes.lease, options.state);
-  const capabilities = {
+  const enabled = (framework) =>
+    !!runtimeFor(framework) &&
+    (framework !== "next" || supportsNext(changes.lease()));
+  const capabilities = (framework = "unknown") => ({
     mode: writes ? "cooperative" : "observe",
-    framework: "react-vite",
+    framework,
+    liveAdapter: enabled(framework),
     enforced: false,
-    protocol: "0.8",
-    scenarios: { provider: "offline", reversible: true, maxDefinitions: 64 },
-  };
+    protocol: "0.11",
+    scenarios: enabled(framework)
+      ? { provider: "offline", reversible: true, maxDefinitions: 64 }
+      : null,
+  });
   function reset() {
     inspections.reset();
     saved.clear();
@@ -30,7 +36,10 @@ export function agentSession(registry, selected, app, studio, options) {
     changes.reset();
   }
   async function call(tool, args) {
-    if (tool === "get_capabilities") return capabilities;
+    if (tool === "get_capabilities")
+      return capabilities(
+        selected() ? changes.lease().catalog.framework : "unknown",
+      );
     if (tool === "connect") {
       if (!selected()) reject("SELECT_PROJECT_IN_STUDIO");
       if (project !== selected()) reset();
@@ -38,7 +47,13 @@ export function agentSession(registry, selected, app, studio, options) {
       const lease = changes.lease();
       const recovery = writes ? changes.recover() : undefined;
       connected = true;
-      return { ...capabilities, project, root: lease.root, studio, recovery };
+      return {
+        ...capabilities(lease.catalog.framework),
+        project,
+        root: lease.root,
+        studio,
+        recovery,
+      };
     }
     if (!connected || !project || project !== selected())
       reject("CONNECT_REQUIRED");
@@ -56,6 +71,9 @@ export function agentSession(registry, selected, app, studio, options) {
       return inspections.ask(current.session, tool, undefined, result);
     }
     switch (tool) {
+      case "explain_property":
+      case "get_edit_scopes":
+      case "get_impact":
       case "get_selection":
       case "inspect_element":
       case "get_view_context":
@@ -65,7 +83,22 @@ export function agentSession(registry, selected, app, studio, options) {
         if (!current) reject("BRIDGE_UNAVAILABLE");
         if (!current.instrumented) reject("UNSUPPORTED");
         if (current.phase !== "running") reject("BRIDGE_UNAVAILABLE");
-        return inspections.ask(current.session, tool, args.instance);
+        const mapping = [
+          "explain_property",
+          "get_edit_scopes",
+          "get_impact",
+        ].includes(tool)
+          ? { property: args.property, trace: args.trace }
+          : undefined;
+        if (mapping && tool !== "explain_property" && !mapping.trace)
+          reject("INVALID_INPUT");
+        return inspections.ask(
+          current.session,
+          tool,
+          args.instance,
+          undefined,
+          mapping,
+        );
       }
       case "disconnect":
         reset();
@@ -82,11 +115,7 @@ export function agentSession(registry, selected, app, studio, options) {
           framework: l.catalog.framework,
           files: paths.map((path) => ({ path, ...l.resolve(path) })),
           total: l.authored.length,
-          plugin: fileURLToPath(new URL("./vite-bridge.mjs", import.meta.url)),
-          options: {
-            ...bridgeOptions(l, studio),
-            files: paths.map((path) => [path, l.resolve(path).file]),
-          },
+          ...runtimeFor(l.catalog.framework)?.context(l, studio, paths),
         };
       }
       case "register_runtime":
@@ -162,6 +191,7 @@ export function agentSession(registry, selected, app, studio, options) {
   return {
     call,
     inspections,
+    changes,
     authorizeCase: (id) => scenarios.run("activate_scenario", { id }),
     cases() {
       try {

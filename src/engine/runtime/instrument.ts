@@ -33,6 +33,7 @@ function instrument(
   input: string,
   callers: Callers | undefined,
   adapter: ReturnType<typeof styleIndex> | undefined,
+  marker: ((source: Source, opening: number) => Site["id"]) | undefined,
   chain: {
     record: Chain;
     resolve?: (span: Span, component: string | null) => Span[];
@@ -73,7 +74,7 @@ function instrument(
     const opening = node.openingElement;
     if (opening.name.type !== "JSXIdentifier") return;
     const style = styled?.get(opening.start!);
-    const tag = style ? "article" : opening.name.name;
+    const tag = style?.tag ?? opening.name.name;
     if (/^[A-Z]/.test(tag)) {
       const target = imports.get(tag) ?? { file, name: tag };
       candidates.push({
@@ -95,7 +96,7 @@ function instrument(
         "The source already contains a reserved Quil marker.",
       );
     const component = componentName(parents);
-    const id = randomUUID() as Site["id"];
+    const id = marker?.(source, opening.start!) ?? (randomUUID() as Site["id"]);
     const child = node.children.length === 1 ? node.children[0] : null;
     const literal =
       child?.type === "JSXText"
@@ -158,6 +159,7 @@ export function developmentPlugin(
   entry?: string,
   react = false,
   cssInJs = false,
+  marker?: (source: Source, opening: number) => Site["id"],
 ) {
   const adapter = cssInJs ? styleIndex(project) : undefined;
   const callers = react ? callerIndex(project) : undefined;
@@ -226,7 +228,16 @@ export function developmentPlugin(
       const chain = traces.take(source, id, code, environment);
       if (!chain) return;
       try {
-        return instrument(source, sites, calls, code, callers, adapter, chain);
+        return instrument(
+          source,
+          sites,
+          calls,
+          code,
+          callers,
+          adapter,
+          marker,
+          chain,
+        );
       } catch (error) {
         if (!chain.resolve) throw error;
         chain.record.error =

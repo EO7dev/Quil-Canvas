@@ -1,12 +1,18 @@
 # Quil Canvas
 
-Open Quil in a desktop browser and inspect a local project through a Node process on the same machine. Launch a trusted React/Vite application or attach to a matching development server. Navigate one live page while another editor or coding agent changes the files. Instrumented React/Vite previews also support live inspection. Source editing controls still apply only to the two sample cards.
+Open Quil in a desktop browser and inspect a local project through a Node process on the same machine. Launch a trusted React/Vite application or attach to a matching development server. Navigate one live page while another editor or coding agent changes the files. Instrumented previews support live inspection and scoped size changes.
+
+For **M04.5**, see [property introduction, CSS Module rules and live verification](docs/Scoped-Editing.md). The studio supports selected public component props and preserves explicit page overrides.
+
+For **M04**, open **Edit**, select an element, enter a size and choose where to apply it. [Scoped editing](docs/Scoped-Editing.md) covers instance, page and product changes. **Explain source** is optional. [Live mapping and limits](docs/M04-Verification.md) describes supported properties, MCP tools and checks.
 
 For **M03.5**, see the [state playback plan](docs/M03.5-Plan.md) and [development adapter guide](docs/M03.5-Verification.md). Use a reviewed offline provider to register and verify page or component states. The inspector distinguishes mounted, declared and uncertain identity and labels geometry confidence.
 
-For **M03**, see the [inspection plan](docs/M03-Plan.md), [engine v0.8](contracts/Quil-Engine-Contract.md) and [verification notes](docs/M03-Verification.md). Open a dialog or choose a tab, then switch to **Edit** to inspect the current state. Click an element, use Escape or the hierarchy to move up, then choose **Interact** to resume. The inspector is read-only.
+For **M03**, see the [inspection plan](docs/M03-Plan.md), [engine v0.10](contracts/Quil-Engine-Contract.md) and [verification notes](docs/M03-Verification.md). Open a dialog or choose a tab, then switch to **Edit** to inspect the current state. Click an element, use Escape or the hierarchy to move up, then choose **Interact** to resume.
 
 To work with an agent, [connect an MCP agent](docs/M02.5-Verification.md) to the same local browser workspace. The host defaults to observation. Cooperative mode supports single-file source changes and mounted width checks. A separate offline worker provides limited Linux confinement.
+
+See the [M04 mapping and shared editing plan](docs/M04-Plan.md). React/Vite supports owned and registered previews. A limited Next.js 16 adapter supports owned previews of conventionally configured projects.
 
 ## Run the browser workspace
 

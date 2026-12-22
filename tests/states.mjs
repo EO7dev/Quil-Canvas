@@ -236,6 +236,7 @@ for (const external of [false, true])
       await frame.getByText("empty", { exact: true }).waitFor();
       await click("Reset scenario");
       await frame.getByText("Ready").waitFor();
+      await button("Reset scenario").waitFor({ state: "detached" });
       if (external) {
         delayCheck = true;
         await Promise.race([
@@ -332,12 +333,23 @@ test("provider refusal, hidden evidence, missing render, concurrent activation, 
       return true;
     };
     list.push(await activate());
+    const resetting = play.run({ action: "reset_scenario", scenario: s });
+    list.push(await activate());
+    list.push(await resetting);
+    list.push(await activate());
     provider.restore = () => {
       el.dataset.quilEvidence = "other";
       return true;
     };
     list.push(await play.run({ action: "reset_scenario", scenario: s }));
     list.push(await activate());
+    const other = createPlayback(() => {});
+    list.push(await other.run({ action: "activate_scenario", scenario: s }));
+    window.__quilOfflineCases.set("app", { ...provider });
+    list.push(await other.run({ action: "verify_scenario", scenario: s }));
+    list.push(await other.run({ action: "reset_scenario", scenario: s }));
+    if (el.dataset.quilEvidence !== "visible")
+      throw Error("stale provider was called");
     return list.map((r) => r.error ?? r.value);
   });
   assert.deepEqual(results, [
@@ -350,8 +362,76 @@ test("provider refusal, hidden evidence, missing render, concurrent activation, 
     "UNVERIFIED",
     "UNVERIFIED",
     "verified",
+    "BUSY",
+    "restored",
+    "verified",
     "RESET_FAILED",
+    "RESET_FAILED",
+    "verified",
+    "UNVERIFIED",
     "RESET_FAILED",
   ]);
+  assert.deepEqual(errors, []);
+});
+
+test("React StrictMode, batched state restoration and unmounted provider", async (t) => {
+  const { root, write } = await fixture(t);
+  await write("development.mjs", await readFile("runtime/development.mjs"));
+  await write(
+    "main.jsx",
+    `import React,{useState,useEffect,StrictMode} from 'react';
+ import {createRoot} from 'react-dom/client';
+ import {installCases} from './development.mjs';import './app.css';
+ function Payments(){
+ const [state,set]=useState("ready");
+ useEffect(()=>installCases("payments",[{id:"payments.empty",kind:"fixture",expected:"empty",fixture:"empty"}],{
+ read:()=> "ready",render(){set("empty");return true},restore(value){set(value);return true}
+ }),[]);
+ return <article data-quil-evidence={state}>{state}</article>
+ }
+ function App(){const [show,set]=useState(true);return <main><button onClick={()=>set(false)}>Unmount</button>{show&&<Payments/>}</main>}
+ createRoot(document.querySelector("#root")).render(<StrictMode><App/></StrictMode>)`,
+  );
+  const { runtime, launch, button, frame, errors, live } = await studio(
+    t,
+    root,
+    {
+      state: await temp(t),
+    },
+  );
+  await button("Review dev").waitFor();
+  await runtime.agent("connect");
+  const { files } = await runtime.agent("get_context");
+  const { path, revision } = files.find((f) => f.path === "main.jsx");
+  await runtime.agent("register_scenarios", {
+    scenarios: [{ ...sample, dependencies: [{ path, revision }] }],
+  });
+  await launch();
+  await button(sample.label).waitFor();
+  const id = sample.id;
+  for (let i = 0; i < 3; i++) {
+    assert.equal(await runtime.agent("activate_scenario", { id }), "verified");
+    assert.equal(await frame.locator("article").innerText(), "empty");
+    await live.getByRole("button", { name: "Edit", exact: true }).click();
+    await frame.locator("article").click();
+    const { instance } = await runtime.agent("get_selection");
+    const args = { instance, property: "width" };
+    const result = await runtime.agent("explain_property", args);
+    assert.equal(result.conditional, false);
+    assert.equal(result.editable, false);
+    assert.equal(await runtime.agent("reset_scenario", { id }), "restored");
+    await assert.rejects(
+      runtime.agent("get_impact", { ...args, trace: result.trace }),
+      /STALE_TARGET/,
+    );
+    await live.getByRole("button", { name: "Interact", exact: true }).click();
+    assert.equal(await frame.locator("article").innerText(), "ready");
+  }
+  await frame.getByText("Unmount").click();
+  await frame.locator("article").waitFor({ state: "detached" });
+  await assert.rejects(
+    runtime.agent("activate_scenario", { id }),
+    /UNSUPPORTED/,
+  );
   assert.deepEqual(errors, []);
 });

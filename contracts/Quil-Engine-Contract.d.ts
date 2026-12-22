@@ -1,4 +1,4 @@
-/** Quil Canvas • MVP engine contract 0.8 • Reproducible states and layout evidence.
+/** Quil Canvas • MVP engine contract 0.11 • Browser layout assessment.
  * Public application surface: QuilEngine. Everything else is a data type or
  * an internal port. Use runtime validation at every process boundary.
  */
@@ -78,7 +78,7 @@ export interface Project {
  readonly workspace: WorkspaceId;
  readonly packageManager: Manager|"unknown";
  readonly managers: readonly Manager[];
- readonly framework: "react-vite"|"other"|"unknown";
+ readonly framework: "react-vite"|"next"|"other"|"unknown";
  readonly scripts: readonly string[];
  readonly warnings: readonly string[];
  readonly missing: readonly string[];
@@ -188,6 +188,7 @@ export interface LiveContext {
   readonly scenario: string | null;
 }
 export interface LiveObservation extends Observation {
+  readonly externalCandidate?: boolean;
   readonly corners: readonly Point[] | null;
   readonly identity: "declared" | "uncertain" | "mounted";
   readonly confidence: "exact" | "derived" | "approximate" | "unstable";
@@ -249,6 +250,13 @@ export interface MappingPort {
 }
 
 // M05 • Layout
+export type LayoutTool = "get_layout_context" | "get_layout_constraints" | "get_editable_properties" | "assess_layout_change" | "get_layout_impact" | "verify_layout" | "get_layout_issues";
+export type LayoutIssue = "overflow-x" | "overflow-y" | "siblings-moved" | "reflow" | "inactive" | "clamped" | "incomplete" | "unverified";
+export type LayoutProposal = { property: SizeProperty; value:number };
+export interface LayoutAssessment {
+  min:number; max:number; issues:LayoutIssue[];
+  coverage:"mounted-only"; moved:number; measured:number|null;
+}
 export type Constraint =
   | { readonly kind: "pixels"; readonly min: number; readonly max: number }
   | { readonly kind: "alignment"; readonly options: readonly Alignment[] }
@@ -256,7 +264,7 @@ export type Constraint =
 export interface Permit {
   readonly capability: CapabilityId;
   readonly property: Property;
-  readonly scope: Scope;
+  readonly scope: EditScope;
   readonly constraint: Constraint;
   readonly impactSummary: string;
 }
@@ -264,8 +272,8 @@ export type Availability =
   | { readonly editable: true; readonly permit: Permit }
   | { readonly editable: false; readonly reason: Fault };
 export interface LayoutPort {
-  assess(binding: Binding, observation: Observation): Result<Permit>;
-  check(permit: Permit, change: Change, observation: Observation): Result<void>;
+  assess(binding: Binding, observation: LiveObservation): Result<Availability>;
+  check(permit: Permit, change: Change, observation: LiveObservation): Result<void>;
 }
 
 // M06 • Commands. The producer supplies intent, never a patch or file path.
@@ -496,7 +504,43 @@ export interface StudioProjects {
   close(): Task<void>;
   listen(changed: (id: ProjectId) => void, offline: (message: string) => void, preview?: (project: ProjectId | null) => void): Unsubscribe;
 }
+export interface MappingTrace {
+  trace: string;
+  ownerId: string;
+  property: Property;
+  affected: number;
+  scope: "mounted" | "shared";
+  coverage: "mounted-only";
+  editable: false;
+  conditional: boolean;
+  computed: string | null;
+  conditions: string[];
+  layer: string | null;
+  review?: string;
+  owner?: Version;
+  line?: number;
+  span?: Span;
+  authored?: string;
+  jsx?: { file: string; span: Span; component: string | null; callers: Span[] };
+  syntax?: Binding["syntax"]|"tailwind"|"css-module"|"css-in-js";
+  dependencies?: Version[];
+}
+export interface RenderCheck {
+  site:string;
+  file:string;
+  revision:string;
+  external:boolean;
+  tag:string;
+  context:StyleContext;
+  property:SizeProperty;
+  value:number;
+}
+export type VisualResult = {status:"ready";ticket:string;scopes:EditScope[];assessment:LayoutAssessment}|{status:"saved";undo:string;check?:RenderCheck}|{status:"undone"};
+export type StyleContext = {kind:"base"|"hover"|"focus"|"focus-visible"|"active"|"disabled"} | {kind:"media";edge:"min"|"max";px:number};
+export type VisualRequest = {context?:StyleContext;instance:string;property:SizeProperty;value:number;commit?:{ticket:string;scope:EditScope}};
 export type StudioRequest =
+  | ["visual", SessionId, string]
+  | ["mapping", SessionId, string]
   | ["authorize_case", SessionId, string]
   | ["inspection", SessionId, string]
   | ["evidence", SessionId, string]
@@ -546,10 +590,14 @@ export interface RegisteredCase {
 export interface InspectionQuery {
   scenario?:RegisteredCase;
   request: string;
-  tool: ScenarioAction | "get_selection" | "inspect_element" | "get_view_context" | "highlight_element";
+  mapping?:{property:Property;trace?:string};
+  layout?: LayoutProposal;
+  tool: LayoutTool | "explain_property"|"get_edit_scopes"|"get_impact"|ScenarioAction | "get_selection" | "inspect_element" | "get_view_context" | "highlight_element";
   instance?: string;
 }
 export interface StudioRuntime {
+  visual?(session:SessionId,payload:string):Task<VisualResult>;
+  mapping?(session:SessionId,payload:string):Task<MappingTrace>;
   authorizeCase?(session: SessionId, id: string): Task<string>;
   inspection?(session: SessionId, payload: string): Task<InspectionQuery | null>;
   evidence?(session: SessionId, value: string): Task<void>;

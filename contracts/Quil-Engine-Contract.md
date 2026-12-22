@@ -1,6 +1,6 @@
 # Quil Canvas · Ten-module engine contract
 
-**Version 0.8 · Registered scenarios and layout evidence · 22 December 2026**
+**Version 0.11 · Browser layout assessment · 22 December 2026**
 
 **Product promise.** Open a trusted local React application, select a rendered element, edit its appearance and see the real source change during the gesture. Release to save. Reopen the project outside Quil and see the same result.
 
@@ -8,11 +8,44 @@
 
 **Baseline.** [Quil-Canvas at 14e7673](https://github.com/EO7dev/Quil-Canvas/tree/14e7673a69be002b9899a3bbae1ef632c14c65d7) edits two known cards inside a bundled preview. It already demonstrates live width, radius, alignment, history and a checked file write. External projects, general source mapping and verified rebuilds are targets for this contract. The demo’s two IDs, 360px track and sizing limits belong to that example.
 
+## 0.11 · Browser layout assessment
+
+Rebuild the local host, browser studio, preview drivers and MCP process together. See the [M05 plan](../docs/M05-Plan.md). The current protocol is 0.11.
+
+- Inspection captures bounded, mounted-only geometry in CSS pixels. Geometry capabilities and verified source editability are distinct. Assessments return restrictions and warnings without granting file access.
+- The studio binds the proposed value, layout snapshot, simulation outcome, context and source dependencies to the scope ticket. Reassess before writing. Discard stale requests. Inactive conditional rules cannot establish a rendered match.
+- MCP layout operations are read-only. Return typed measurements and issue codes only. No DOM content, selectors, source paths, approval tokens or arbitrary styles. External agent writes retain their existing coordination requirements.
+- Simulations restore the previous appearance before returning. Refuse unstable geometry, ambiguous identity, non-finite data and restoration conflicts. Report reflow, overflow and missing coverage separately.
+
+## 0.10 · Scoped studio edits
+
+Rebuild the host, browser and MCP process together. At this milestone RPC and the Quil capability version were 0.10. See [Scoped editing](../docs/Scoped-Editing.md) for the supported source shapes.
+
+- A visual request carries a current selected mount, property and whole-pixel value. Resolve eligible changes on the host. No agent or preview-supplied filesystem paths, replacement text or offsets are accepted.
+- Return a short-lived ticket with eligible instance, page and global choices. Require a fresh capture and explicit studio choice before a write. Consume the ticket on use and refuse wider substitutions or expired evidence.
+- Reserve one file through the same coordinator used by cooperative MCP writes. A saved result carries a session-local token for undo against the exact resulting revision. Disk persistence and successful rendering are independent outcomes.
+- The explanation path remains independently read-only. Its compiler-specific mappings now include limited Tailwind, CSS Module and CSS-in-JS widths. Next.js 16 gains an owned webpack preview for plain projects.
+
+### M04.5 · Rule selection and render evidence
+
+- Include the normalized rule context in the single-use scope ticket. The default uses the current source strategy. Explicit media and pseudo-class edits require a supported CSS Module. Never retry an unsupported context against the base style.
+- A component without its own application marker can use a unique parent marker only after the host resolves a single supported package call. No library files are writable.
+- A saved result can include a render check with an opaque module ID, revision, expected site, tag, property, value, condition and external-child flag. This read-only observation cannot authorize another edit. Missing evidence, an inactive rule and a measured mismatch are distinct from a match. Preserve undo regardless of the observation.
+
+## 0.9 · Live source inspection
+
+[Live mapping](../docs/M04-Verification.md) describes the supported subset of M04.
+
+- A property query uses a selected mount in an instrumented, live frame. The studio captures evidence again before presenting a successful reply. The host resolves only authorized module IDs, regenerates JSX markers and checks indexed file revisions on disk. Browser matches are observations from the trusted development app. They cannot authorize writes.
+- Bind tracing to project generation, preview session, document, route, viewport, selection, observed state and layout, active provider version and activation, loaded modules and captured property evidence. Rebuild and selection epochs invalidate earlier results even if pixels match. Unverified and restoring scenarios cannot be mapped.
+- The studio receives a read-only MappingTrace or a typed refusal. A shared result withholds source spans until one explicit review. Reviews are single-use. Reviews and trace IDs expire after 15 seconds or earlier on eviction. Follow-ups repeat the evidence check. A single visible consumer never establishes instance isolation.
+- Paired MCP reads use explain_property, get_edit_scopes and get_impact. The latter two require a matching trace. Return the property, opaque owner and trace IDs, media condition flag, mounted count, coverage, scope and editable=false. No source strings, rendered text, paths, selectors, tokens for review or approval operations cross this interface.
+
 ## 0.8 · Registered scenarios and layout evidence
 
 [Plan](../docs/M03.5-Plan.md) · [Developer guide](../docs/M03.5-Verification.md)
 
-Rebuild host and studio together. Use X-Quil-Version 0.8 and MCP protocol capability 0.8. Ordinary attachments remain interaction-only. The browser never executes agent-supplied code.
+Ordinary attachments remain interaction-only. The browser never executes agent-supplied code.
 
 - Scenario registration is atomic and workspace-local. A registration contains named references, a literal route, scope, expected evidence and source revision dependencies. Recheck dependencies before playback. The agent discovers cases. Only an installed offline development provider may activate them. The browser may authorize a registered ID in the paired session. Activation grants no source permissions.
 - Only one scenario may run at once. Check a unique visible evidence marker twice after activation. Fail closed for unsupported providers, wrong routes, stale definitions, timeouts and unverified output. Reset aborts held requests, calls the provider restoration hook and checks the original evidence. A failed reset blocks further activation until reload. Navigation and rebuilds retire active overrides. No guarantee covers arbitrary application side effects.
@@ -158,7 +191,7 @@ Calculate legal changes from the owning declaration and actual layout constraint
 | Percentage, intrinsic size, flex growth, dynamic expression or coupled grid track | Preserve the existing declaration. Disable unsupported resizing and explain the constraint. |
 | Uniform pixel padding or corner radius | Edit only when one declaration controls the intended property. Preserve asymmetric values. |
 | Existing independent grid cell | Permit supported `justify-self` values for an item that fits. Disable alignment when there is no spare space or position is ambiguous. |
-| Existing positioning offsets | Inspect only. Never introduce offsets, transforms, sibling order or parent layout edits. |
+| Existing positioning offsets | Inspect only. Never introduce arbitrary offsets or transforms. Assess explicit parent layout changes and constrained order independently. Persist only supported source strategies. |
 
 **Acceptance.** In a 360px left-to-right cell a 302px item starts at 0, 29 or 58px. Its sibling stays fixed. A width of 50% remains 50% when no relative-size adapter exists. Viewport resize and canvas zoom never patch source.
 

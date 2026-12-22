@@ -1,3 +1,4 @@
+import { fileRoute } from "./frameworks.ts";
 import type {
   Catalog,
   ComponentId,
@@ -10,7 +11,7 @@ import { type Candidate } from "./discovery.ts";
 import { analyze, page, resolveImport, type FileFacts } from "./analysis.ts";
 import { authored, hash, id, limit, source, walk } from "./disk.ts";
 export const buildFile =
-  /^(?:index\.html|(?:tsconfig|jsconfig)(?:\.[\w-]+)?\.json|(?:vite|postcss|tailwind)\.config\.[cm]?[jt]s)$/;
+  /^(?:index\.html|(?:tsconfig|jsconfig)(?:\.[\w-]+)?\.json|(?:vite|next|postcss|tailwind)\.config\.[cm]?[jt]s)$/;
 export type Entry = { id: FileId; revision: Revision; facts: FileFacts };
 export type Snapshot = {
   catalog: Catalog;
@@ -113,7 +114,8 @@ export async function index(
       list.push(file);
       uses.set(key, list);
     }
-    for (const r of facts.routes) {
+    const fileHint = fileRoute(project.framework, name);
+    for (const r of fileHint ? [...facts.routes, fileHint] : facts.routes) {
       const row = page(
         project.id,
         r.pattern,

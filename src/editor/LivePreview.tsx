@@ -1,9 +1,13 @@
 import { Inspector, Outlines } from "./LiveInspector";
 import { emptySelection } from "../engine/inspection/live";
-import { share } from "../engine/inspection/share";
+import { share, explain } from "../engine/inspection/share";
 import { useEffect, useRef, useState } from "react";
 import type {
   LiveServer,
+  VisualRequest,
+  RenderCheck,
+  VisualResult,
+  Task,
   RegisteredCase,
   StudioRuntime,
   Catalog,
@@ -73,6 +77,100 @@ export function LivePreview({
     () => setMotion("running"),
     [selection.observation?.target.instance],
   );
+  const [lastEdit, setLastEdit] = useState<{
+    message: string;
+    undo?: string;
+    check?: RenderCheck;
+    route?: string;
+  }>();
+  const [saving, setSaving] = useState(false);
+  useEffect(() => {
+    if (!lastEdit?.check || saving) return;
+    let cancelled = false,
+      timer: number;
+    const until = Date.now() + 6000;
+    const { check, route } = lastEdit;
+    async function verify() {
+      const active = bridge.current;
+      const result = await active?.inspection.verifyRender(check!);
+      if (cancelled) return;
+      const state =
+        active === bridge.current && route === lastRoute.current && result?.ok
+          ? result.value
+          : "waiting";
+      if (state !== "matched" && Date.now() < until) {
+        timer = window.setTimeout(verify, 250);
+        return;
+      }
+      const message =
+        state === "matched"
+          ? "Saved · Live value matches"
+          : state === "inactive"
+            ? "Saved · Rule inactive in this view"
+            : state === "different"
+              ? "Saved · Live value differs"
+              : "Saved · Render unverified";
+      setLastEdit((old) =>
+        old === lastEdit ? { message, undo: old?.undo } : old,
+      );
+    }
+    void verify();
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [lastEdit, saving]);
+  async function visual(
+    input: VisualRequest | { undo: string },
+  ): Task<VisualResult> {
+    const stale = {
+      ok: false,
+      error: {
+        module: "mapping",
+        code: "STALE_TARGET",
+        message: "Select the element again.",
+        nextAction: "Select again.",
+        retryable: true,
+      },
+    } as const;
+    const active = bridge.current;
+    if (!api.visual || !active || saving) return stale;
+    const apply = "undo" in input || !!input.commit;
+    if (apply) setSaving(true);
+    try {
+      let payload;
+      if ("undo" in input) payload = input;
+      else {
+        const { instance, ...request } = input;
+        const proof = await active.inspection.visual(
+          instance,
+          request.property,
+        );
+        if (!proof.ok || active !== bridge.current) return stale;
+        payload = { ...request, proof: proof.value };
+      }
+      const result = await api.visual(server.session, JSON.stringify(payload));
+      if (result.ok && result.value.status === "saved")
+        setLastEdit({
+          message: result.value.check
+            ? "Saved · Checking live value"
+            : "Saved · Render unverified",
+          check: result.value.check,
+          route: lastRoute.current,
+          undo: result.value.undo,
+        });
+      else if (result.ok && result.value.status === "undone")
+        setLastEdit({ message: "Change undone" });
+      else if (!result.ok && apply)
+        setLastEdit((old) => ({
+          undo: old?.undo,
+          message: result.error.message,
+        }));
+      return result;
+    } finally {
+      if (apply) setSaving(false);
+    }
+  }
   const editing = selection.mode === "edit";
   async function point(x: number, y: number) {
     const active = bridge.current;
@@ -114,7 +212,7 @@ export function LivePreview({
         }
         if (!res.value) continue;
         const active = bridge.current;
-        const reply = await share(active, server.session, res.value);
+        const reply = await share(active, server.session, res.value, api);
         if (stopped) return;
         await exchange(
           server.session,
@@ -342,6 +440,19 @@ export function LivePreview({
       <header>
         <strong>{catalog.label}</strong>
         <span role="status">{status}</span>
+        {lastEdit && (
+          <span role="status">
+            {lastEdit.message}{" "}
+            {lastEdit.undo && (
+              <button
+                disabled={saving}
+                onClick={() => void visual({ undo: lastEdit.undo! })}
+              >
+                Undo size change
+              </button>
+            )}
+          </span>
+        )}
         {server.instrumented && (
           <button
             disabled={
@@ -526,6 +637,11 @@ export function LivePreview({
         </div>
         {editing && (
           <Inspector
+            visual={visual}
+            saving={saving}
+            map={(id, p, review) =>
+              explain(bridge.current, api, server.session, id, p, review)
+            }
             value={status === "Live" ? selection.observation : null}
             lost={selection.lost || status !== "Live"}
             select={(id) => void inspect("select", id)}

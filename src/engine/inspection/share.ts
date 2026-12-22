@@ -1,5 +1,9 @@
 import type {
   InspectionQuery,
+  StudioRuntime,
+  Property,
+  MappingTrace,
+  Task,
   SessionId,
   LiveContext,
   LiveObservation,
@@ -11,6 +15,7 @@ export async function share(
   bridge: ReturnType<typeof connectFrame> | null,
   session: SessionId,
   query: InspectionQuery,
+  api: StudioRuntime,
 ) {
   const { request, tool, instance } = query;
   const unavailable = { request, error: "BRIDGE_UNAVAILABLE" };
@@ -47,6 +52,43 @@ export async function share(
   const item = response.value;
   if (tool !== "get_selection" && (!item || instance !== item.target.instance))
     return { request, error: "STALE_TARGET" };
+  if (query.mapping && instance) {
+    const result = await explain(
+      bridge,
+      api,
+      session,
+      instance,
+      query.mapping.property,
+      undefined,
+      query.mapping.trace,
+    );
+    if (!result.ok) return { request, error: result.error.code };
+    const {
+      trace,
+      ownerId,
+      conditional,
+      property,
+      affected,
+      scope,
+      coverage,
+      editable,
+    } = result.value;
+    if (query.mapping.trace && query.mapping.trace !== trace)
+      return { request, error: "STALE_TARGET" };
+    return {
+      request,
+      value: {
+        trace,
+        ownerId,
+        conditional,
+        property,
+        affected,
+        scope,
+        coverage,
+        editable,
+      },
+    };
+  }
   if (tool === "highlight_element" && instance) {
     const result = await read.highlight(instance);
     return result.ok
@@ -87,4 +129,41 @@ export async function share(
     };
   }
   return { request, value: item ? sanitize(item) : null };
+}
+
+export async function explain(
+  bridge: ReturnType<typeof connectFrame> | null,
+  api: StudioRuntime,
+  session: SessionId,
+  instance: string,
+  property: Property,
+  review?: string,
+  previous?: string,
+): Task<MappingTrace> {
+  const stale = {
+    ok: false,
+    error: {
+      module: "mapping",
+      code: "STALE_TARGET",
+      message: "Selection or render changed.",
+      nextAction: "Select again.",
+      retryable: true,
+    },
+  } as const;
+  if (!bridge || !api.mapping) return stale;
+  const capture = () => bridge.inspection.mapping(instance, property);
+  const first = await capture();
+  if (!first.ok) return first;
+  const result = await api.mapping(
+    session,
+    JSON.stringify({ proof: first.value, property, review, previous }),
+  );
+  if (!result.ok) return result;
+  const second = await capture();
+  if (
+    !second.ok ||
+    JSON.stringify(first.value) !== JSON.stringify(second.value)
+  )
+    return stale;
+  return result;
 }

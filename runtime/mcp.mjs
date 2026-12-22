@@ -8,7 +8,7 @@ const [folder, flag, ...rest] = process.argv.slice(2);
 if (!folder || rest.length || (flag !== undefined && flag !== "--cooperative"))
   throw Error("Expected <folder> [--cooperative]");
 const host = await startLocal(folder, { writes: flag === "--cooperative" });
-const server = new McpServer({ name: "quil", version: "0.8.0" });
+const server = new McpServer({ name: "quil", version: "0.11.0" });
 const transport = new StdioServerTransport(process.stdin, process.stdout, {
   maxBufferSize: 1048576,
 });
@@ -24,7 +24,28 @@ for (const signal of ["SIGINT", "SIGTERM"]) process.once(signal, stop);
 process.stdin.once("end", stop);
 server.server.onclose = stop;
 const empty = {};
+const mapping = {
+  instance: z.uuid(),
+  property: z.enum([
+    "width",
+    "height",
+    "border-radius",
+    "padding",
+    "justify-self",
+    "text",
+  ]),
+};
+const followup = { ...mapping, trace: z.string().regex(/^[a-f0-9]{64}$/) };
 const tools = {
+  explain_property: [
+    "Check source resolution and mounted impact. No source or write permission.",
+    mapping,
+  ],
+  get_edit_scopes: [
+    "Recheck the current mounted scope against a trace.",
+    followup,
+  ],
+  get_impact: ["Recount mounted consumers if the trace is current.", followup],
   ...scenarioTools,
   get_selection: [
     "Read a redacted live selection or null. No form values or text.",
@@ -48,11 +69,11 @@ const tools = {
   ],
   get_capabilities: ["Inspect permission mode and runtime support.", empty],
   get_context: [
-    "List indexed file revisions. For external Vite, combine all options.files pages and use quilVite(options) in development only.",
+    "List indexed revisions. Plugin options are available only for live adapters. For external Vite, combine all options.files pages and use quilVite(options) in development only.",
     { offset: z.number().int().min(0).max(50000).optional() },
   ],
   register_runtime: [
-    "Attach an existing 127.0.0.1 Vite origin. Open connected preview in the studio.",
+    "Attach a supported, source-matched 127.0.0.1 origin. Open connected preview in the studio.",
     { origin: z.string().max(64) },
   ],
   begin_change: [

@@ -372,7 +372,7 @@ pre strong {
 .runtime header,.runtime form {display:flex; align-items:center; gap:10px; padding:10px 16px; border-bottom:1px solid #dddfe7; flex-wrap:wrap}
 .runtime header strong {margin-right:auto}
 .runtime header span {color:#445679}
-.runtime section {display:grid;grid-template-columns:220px minmax(0,1fr);flex:1;min-height:0}
+.runtime > section {display:grid;grid-template-columns:220px minmax(0,1fr);flex:1;min-height:0}
 .runtime .routes {overflow:auto;padding:16px;border-right:1px solid #dddfe7}
 .runtime .routes p {color:#565f70;line-height:1.6;font-size:13px}
 .runtime button {padding:0 10px;overflow-wrap:anywhere}
@@ -413,3 +413,13 @@ pre strong {
 .inspect-panel small {display:block;color:#254dbe}
 
 .inspect-layers .inspect-shield {pointer-events:auto;cursor:crosshair}
+
+.inspect-source {display:flex;align-items:center;gap:6px;flex-wrap:wrap;border-top:1px solid #e2e6ed;padding:12px 0 6px}
+.runtime .inspect-source :is(select,button) {font-size:12px;height:30px;padding:0 8px;min-width:0}
+.inspect-source [role=status] {width:100%;line-height:1.5;color:#394760;font-variant-numeric:tabular-nums}
+.inspect-source [role=status]:empty {display:none}
+.visual-size {display:grid;gap:8px;padding:12px 0}
+.visual-size>div {display:flex;gap:6px;align-items:center}
+.visual-size input,.visual-size select {min-width:0;width:45%;border:1px solid #dddfe7;background:white;color:inherit;border-radius:5px;padding:6px;font:inherit}
+.runtime .visual-size button {font-size:12px;width:100%;height:32px}
+.runtime .visual-size button:enabled:hover {background:#ebefff;color:#2842af}

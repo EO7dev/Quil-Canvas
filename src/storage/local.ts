@@ -79,7 +79,7 @@ export async function connectLocal(): Promise<StudioProjects | undefined> {
       headers: {
         "Content-Type": "application/json",
         Authorization: "Bearer " + credential,
-        "X-Quil-Version": "0.8",
+        "X-Quil-Version": "0.11",
       },
       body: JSON.stringify(args),
     });
@@ -114,6 +114,29 @@ export async function connectLocal(): Promise<StudioProjects | undefined> {
       if (result?.ok === true) {
         const v = result.value;
         if (
+          args[0] === "visual" &&
+          (v?.status === "undone" ||
+            (v?.status === "saved" && typeof v.undo === "string") ||
+            (v?.status === "ready" &&
+              typeof v.ticket === "string" &&
+              Array.isArray(v.scopes) &&
+              v.scopes.every(
+                (s: unknown) =>
+                  s === "global" || s === "instance" || s === "page",
+              )))
+        )
+          return result;
+        if (
+          args[0] === "mapping" &&
+          /^[a-f0-9]{64}$/.test(v?.trace) &&
+          v.editable === false &&
+          v.coverage === "mounted-only" &&
+          Number.isSafeInteger(v.affected) &&
+          v.affected > 0 &&
+          Array.isArray(v.conditions)
+        )
+          return result;
+        if (
           args[0] === "authorize_case" &&
           typeof v === "string" &&
           /^[a-f0-9]{64}$/.test(v)
@@ -128,6 +151,9 @@ export async function connectLocal(): Promise<StudioProjects | undefined> {
                 "activate_scenario",
                 "verify_scenario",
                 "reset_scenario",
+                "explain_property",
+                "get_edit_scopes",
+                "get_impact",
                 "get_selection",
                 "inspect_element",
                 "get_view_context",
@@ -212,6 +238,8 @@ export async function connectLocal(): Promise<StudioProjects | undefined> {
   return {
     runtime: {
       authorizeCase: (session, id) => request(["authorize_case", session, id]),
+      visual: (session, payload) => request(["visual", session, payload]),
+      mapping: (session, payload) => request(["mapping", session, payload]),
       inspection: (session, payload) =>
         request(["inspection", session, payload]),
       evidence: (session, value) => request(["evidence", session, value]),

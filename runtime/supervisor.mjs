@@ -1,10 +1,7 @@
-import { viteLaunch } from "./launch.mjs";
+import { runtimeFor, attachmentFor } from "./frameworks.mjs";
 import { guardChild } from "./windows-job.mjs";
-import { bridgeOptions } from "./vite-bridge.mjs";
 import { fork } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { join } from "node:path";
-import { existsSync, readFileSync } from "node:fs";
 import { once } from "node:events";
 import { hash } from "../src/engine/project/disk.ts";
 
@@ -29,54 +26,16 @@ const invalid = () =>
     "Invalid runtime request.",
     "Select the project and use its current controls.",
   );
-function inspect(lease, script) {
-  if (!lease.inputsCurrent()) trust();
-  const { catalog: c, root, workspaceRoot } = lease;
-  if (c.framework !== "react-vite" || c.packageManager === "unknown")
+function adapterFor(lease, lookup = runtimeFor) {
+  const adapter = lookup(lease.catalog.framework);
+  if (!adapter)
     fault(
       "UNSUPPORTED",
-      "Choose a React/Vite application with a known package manager.",
-      "Check the package manager or attach a running server.",
+      "No live adapter for this application.",
+      "Use project discovery or select a supported runtime.",
     );
-  const manifest = readFileSync(join(root, "package.json"));
-  if (hash(manifest) !== c.manifest) trust();
-  const { scripts } = JSON.parse(manifest.toString().replace(/^\uFEFF/, ""));
-  if (
-    !c.scripts.includes(script) ||
-    !viteLaunch(scripts[script]) ||
-    scripts["pre" + script] ||
-    scripts["post" + script]
-  )
-    fault(
-      "UNSUPPORTED",
-      "Use a Vite script with supported loopback options and no lifecycle hooks.",
-      "Ask your agent to start the project with the Quil plugin and attach.",
-    );
-  const roots = [root, workspaceRoot];
-  const installed = (dep) =>
-    roots.find((dir) =>
-      existsSync(join(dir, "node_modules", dep, "package.json")),
-    );
-  if (!installed("vite"))
-    fault(
-      "RUNTIME_MISSING",
-      "Vite is missing.",
-      "Install project dependencies outside Quil and rescan.",
-    );
-  if (c.missing.length || !installed("react") || !installed("react-dom"))
-    fault(
-      "RUNTIME_MISSING",
-      "Missing application dependencies.",
-      "Install dependencies outside Quil and rescan.",
-    );
-  if (!existsSync(join(root, "index.html")))
-    fault(
-      "PROJECT_INVALID",
-      "The selected Vite application has no index.html.",
-    );
-  return scripts[script];
+  return adapter;
 }
-
 function local(origin) {
   if (!/^http:\/\/127\.0\.0\.1:[1-9]\d{3,4}$/.test(origin)) return false;
   const port = Number(origin.split(":").at(-1));
@@ -96,33 +55,6 @@ async function body(url) {
   }
   return Buffer.concat(parts).toString();
 }
-// Compare served source to the selected index. Never evaluate a server response.
-async function matches(lease, origin) {
-  try {
-    const names = lease.authored
-      .filter((n) => /^[\w./-]+\.[jt]sx?$/.test(n))
-      .sort(
-        (a, b) =>
-          Number(/(^|\/)main\./.test(b)) - Number(/(^|\/)main\./.test(a)),
-      )
-      .slice(0, 2);
-    if (!names.length) return false;
-    await body(origin + "/");
-    const results = await Promise.all(
-      names.map(async (name) => {
-        const data = await body(origin + "/" + name + "?raw");
-        const literal = /^export default ("(?:[^"\\]|\\.)*");?\s*$/.exec(data);
-        const text = literal ? JSON.parse(literal[1]) : data;
-        await lease.verifyFile(name);
-        return text.length > 0 && hash(text) === lease.resolve(name).revision;
-      }),
-    );
-    return results.every(Boolean) && lease.inputsCurrent();
-  } catch {
-    return false;
-  }
-}
-
 async function terminate(child) {
   if (!child?.pid || child.exitCode !== null || child.signalCode !== null)
     return;
@@ -212,7 +144,7 @@ export function supervisor(
             await body(a.info.origin + "/");
             if (
               a.info.bridge &&
-              JSON.parse(await body(a.info.origin + "/__quil/identity"))
+              JSON.parse(await body(a.info.origin + a.adapter.identityPath))
                 .instance !== a.info.bridge
             )
               throw Error();
@@ -241,7 +173,7 @@ export function supervisor(
       if (action === "review") {
         review = undefined;
         const lease = registry.lease(id),
-          command = inspect(lease, value);
+          command = adapterFor(lease).inspect(lease, value, { fault, trust });
         const grant = randomUUID(),
           c = lease.catalog;
         review = { lease, script: value, grant, until: now() + 60000 };
@@ -265,16 +197,18 @@ export function supervisor(
         review = undefined;
         if (!local(value) || value === studio) invalid();
         const lease = registry.lease(id);
-        if (!(await matches(lease, value)))
+        const adapter = adapterFor(lease, attachmentFor);
+        if (!(await adapter.matches(lease, value, body)))
           fault(
             "BRIDGE_UNAVAILABLE",
             "Could not match this server to the selected source.",
-            "Use the app’s loopback Vite origin, e.g. http://127.0.0.1:5173.",
+            "Use the app’s supported loopback origin, e.g. http://127.0.0.1:5173.",
           );
         if (closed || selected() !== id) invalid();
         let identity;
         try {
-          identity = JSON.parse(await body(value + "/__quil/identity"));
+          if (adapter.identityPath)
+            identity = JSON.parse(await body(value + adapter.identityPath));
         } catch {
           /* ordinary server */
         }
@@ -288,14 +222,14 @@ export function supervisor(
           )
             fault(
               "BRIDGE_UNAVAILABLE",
-              "The Vite plugin belongs to a different workspace or studio.",
+              "The preview plugin belongs to a different workspace or studio.",
             );
           info.instrumented = true;
           info.bridge = identity.instance;
         }
         if (closed || selected() !== id || !lease.inputsCurrent()) invalid();
         info.origin = value;
-        active = { info };
+        active = { info, adapter };
         return info;
       }
       if (action !== "launch") invalid();
@@ -309,8 +243,11 @@ export function supervisor(
       )
         trust();
       const { lease, script } = ticket;
-      const plan = viteLaunch(inspect(lease, script));
-      const child = fork(new URL("./vite-child.mjs", import.meta.url), [], {
+      const adapter = adapterFor(lease);
+      const plan = adapter.plan(
+        adapter.inspect(lease, script, { fault, trust }),
+      );
+      const child = fork(adapter.child, [], {
         cwd: lease.root,
         detached: process.platform !== "win32",
         stdio: ["ignore", "ignore", "ignore", "ipc"],
@@ -335,7 +272,7 @@ export function supervisor(
               } catch (e) {
                 if (e.code !== "ESRCH")
                   process.emitWarning(
-                    "Could not clean up a Vite process group.",
+                    "Could not clean up a preview process group.",
                   );
               }
             }
@@ -361,7 +298,7 @@ export function supervisor(
               return fail("CANCELLED");
             child.send(
               {
-                files: bridgeOptions(lease, studio).files,
+                files: adapter.bridgeOptions(lease, studio).files,
                 project: id,
                 session: info.session,
                 studio,
@@ -399,8 +336,8 @@ export function supervisor(
             ? "Preview port is occupied."
             : e.message === "JOB_FAILED"
               ? "Could not isolate Windows child processes. Launch cancelled."
-              : "Vite did not start (" + code + ").",
-          "Check the project's Vite config and dependencies, then retry.",
+              : "Preview did not start (" + code + ").",
+          "Check the project's development config and dependencies, then retry.",
         );
       }
     } finally {

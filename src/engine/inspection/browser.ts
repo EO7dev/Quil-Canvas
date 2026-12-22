@@ -74,22 +74,30 @@ export function openProbe({
   styles,
   traceStyles,
   cssInJs,
+  live,
 }: {
   origin: string;
   nonce: string;
+  live?: {
+    textOnly: boolean;
+    node: Element;
+    identify: (node: Element) => string;
+  };
   styles: SheetInput[];
   traceStyles?: boolean;
   cssInJs?: boolean;
 }) {
   if (
     location.origin !== origin ||
-    document
-      .querySelector('meta[name="quil-session"]')
-      ?.getAttribute("content") !== nonce
+    (!live &&
+      document
+        .querySelector('meta[name="quil-session"]')
+        ?.getAttribute("content") !== nonce)
   )
     return null;
   const ids = new WeakMap<Element, string>();
   function identify(el: Element) {
+    if (live) return live.identify(el);
     if (!ids.has(el)) ids.set(el, crypto.randomUUID());
     return ids.get(el)!;
   }
@@ -111,6 +119,7 @@ export function openProbe({
   );
   // Keep the association private to this document, even after a React remount.
   function locate(instance: string) {
+    if (live) return identify(live.node) === instance ? live.node : undefined;
     return Array.from(document.querySelectorAll("*")).find(
       (node) => ids.get(node) === instance,
     );
@@ -158,6 +167,7 @@ export function openProbe({
       layers: [],
       opaque: {},
     };
+    if (live?.textOnly) return data;
     if (traceStyles) {
       data.sheetCount =
         document.styleSheets.length + document.adoptedStyleSheets.length;

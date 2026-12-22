@@ -1,6 +1,3 @@
-// Served only inside the imported Vite document. No studio credential or Node API.
-import { createHotContext } from "/@vite/client";
-const hot = createHotContext(import.meta.url);
 const doc = crypto.randomUUID();
 let channel,
   phase = "loading",
@@ -17,10 +14,8 @@ const inspection = createInspection(
       routeInstance: inspection.context().routeInstance,
       generation,
     }),
-  () =>
-    liveState === "live" &&
-    !fault &&
-    !document.querySelector("vite-error-overlay"),
+  () => liveState === "live" && !fault && !previewDriver.failed(),
+  previewDriver.excluded,
 );
 const finished = new Set();
 const route = () =>
@@ -37,16 +32,16 @@ function report() {
     clear();
     previousRoute = route();
   }
-  const root = document.querySelector("#root,#app") ?? document.body;
+  const root = previewDriver.root();
   const rendered =
     root &&
     [...root.children].some(
       (el) =>
-        !el.matches("script,style,link,vite-error-overlay") &&
+        !el.matches("script,style,link," + previewDriver.excluded) &&
         el.getClientRects().length,
     );
   const state =
-    fault || document.querySelector("vite-error-overlay")
+    fault || previewDriver.failed()
       ? "failed"
       : phase === "rebuilding"
         ? phase
@@ -74,19 +69,20 @@ function failed() {
 }
 window.addEventListener("error", failed);
 window.addEventListener("unhandledrejection", failed);
-hot.on("vite:error", failed);
-hot.on("vite:beforeUpdate", () => {
-  clear();
-  inspection.rollback();
-  phase = "rebuilding";
-  report();
+previewDriver.subscribe({
+  failed,
+  before() {
+    clear();
+    inspection.rollback();
+    phase = "rebuilding";
+    report();
+  },
+  after() {
+    fault = false;
+    phase = "live";
+    report();
+  },
 });
-hot.on("vite:afterUpdate", () => {
-  fault = false;
-  phase = "live";
-  report();
-});
-hot.on("vite:ws:disconnect", failed);
 function clear() {
   if (!draft) return;
   const { node, property, value, priority, command } = draft;
@@ -100,7 +96,7 @@ function resolveNode(id) {
   const mounted = inspection.lookup(id);
   if (mounted) return mounted;
   if (
-    ![...(globalThis.__quilLoaded?.values() ?? [])].some((entry) =>
+    ![...(previewDriver.modules()?.values() ?? [])].some((entry) =>
       entry.sites?.includes(id),
     )
   )
@@ -167,7 +163,7 @@ function matchesSource(entry, node) {
   }
 }
 async function appearanceProof(data, port) {
-  const entry = globalThis.__quilLoaded?.get(data.file);
+  const entry = previewDriver.modules()?.get(data.file);
   if (!entry || !entry.output || !entry.revision) return;
   const peers = data.appearance.peers ?? [];
   if (!Array.isArray(peers) || peers.length > 64) return;
@@ -183,8 +179,8 @@ async function appearanceProof(data, port) {
       fault ||
       phase === "rebuilding" ||
       route() !== data.route ||
-      document.querySelector("vite-error-overlay") ||
-      globalThis.__quilLoaded?.get(data.file) !== entry ||
+      previewDriver.failed() ||
+      previewDriver.modules()?.get(data.file) !== entry ||
       (entry.css &&
         (!entry.style?.isConnected ||
           !entry.style.sheet ||
@@ -295,12 +291,7 @@ async function receive(data, port) {
     if (draft && draft.command !== command) return;
     clear();
     if (data.appearance !== undefined) return appearanceProof(data, port);
-    const styles = [
-      ...document.querySelectorAll("style[data-vite-dev-id]"),
-    ].filter(
-      (el) =>
-        settings.styles[el.getAttribute("data-vite-dev-id")] === data.file,
-    );
+    const styles = previewDriver.styles(data.file);
     if (styles.length !== 1) return;
     const style = styles[0],
       text = style.textContent;
@@ -322,7 +313,7 @@ async function receive(data, port) {
       style.sheet.disabled ||
       style.textContent !== text ||
       data.route !== route() ||
-      document.querySelector("vite-error-overlay")
+      previewDriver.failed()
     )
       return;
     port.postMessage({
