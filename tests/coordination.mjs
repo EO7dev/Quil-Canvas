@@ -177,7 +177,7 @@ for (const write of [false, true])
         }),
       );
       await client.connect(transport);
-      assert.equal((await client.listTools()).tools.length, 10);
+      assert.equal((await client.listTools()).tools.length, 14);
       const tool = async (name, args = {}) => {
         const r = await client.callTool({
           name: "quil." + name,
@@ -195,7 +195,7 @@ for (const write of [false, true])
             method: "POST",
             headers: {
               Origin: origin,
-              "X-Quil-Version": "0.6",
+              "X-Quil-Version": "0.7",
               Authorization: "Bearer " + token,
               "Content-Type": "application/json",
             },
@@ -206,6 +206,15 @@ for (const write of [false, true])
       const [{ id }] = (await rpc(["choose"])).value;
       assert.ok((await rpc(["select", id, "npm"])).ok);
       assert.equal((await tool("connect")).project, id);
+      assert.equal(await tool("get_selection"), "BRIDGE_UNAVAILABLE");
+      assert.equal(await tool("get_view_context"), "BRIDGE_UNAVAILABLE");
+      assert.match(
+        await tool("inspect_element", {
+          instance: crypto.randomUUID(),
+          selector: "input",
+        }),
+        /invalid|unrecognized/i,
+      );
       const { files } = await tool("get_context");
       const { path, revision } = files.find((f) => f.path === "main.jsx");
       assert.equal(

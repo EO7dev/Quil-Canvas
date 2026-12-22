@@ -79,7 +79,7 @@ export async function connectLocal(): Promise<StudioProjects | undefined> {
       headers: {
         "Content-Type": "application/json",
         Authorization: "Bearer " + credential,
-        "X-Quil-Version": "0.6",
+        "X-Quil-Version": "0.7",
       },
       body: JSON.stringify(args),
     });
@@ -113,6 +113,20 @@ export async function connectLocal(): Promise<StudioProjects | undefined> {
         return result;
       if (result?.ok === true) {
         const v = result.value;
+        if (
+          args[0] === "inspection" &&
+          (v === null ||
+            (typeof v?.request === "string" &&
+              v.request.length === 36 &&
+              [
+                "get_selection",
+                "inspect_element",
+                "get_view_context",
+                "highlight_element",
+              ].includes(v.tool) &&
+              (v.instance === undefined || typeof v.instance === "string")))
+        )
+          return result;
         if (args[0] === "choose" && Array.isArray(v) && v.every(candidate))
           return result;
         if (
@@ -176,6 +190,8 @@ export async function connectLocal(): Promise<StudioProjects | undefined> {
   }
   return {
     runtime: {
+      inspection: (session, payload) =>
+        request(["inspection", session, payload]),
       evidence: (session, value) => request(["evidence", session, value]),
       report: (session, state) => request(["frame", session, state]),
       review: (id, script) => request(["review", id, script]),

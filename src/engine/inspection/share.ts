@@ -1,0 +1,78 @@
+import type {
+  InspectionQuery,
+  SessionId,
+  LiveContext,
+  LiveObservation,
+} from "../../../contracts/Quil-Engine-Contract";
+import type { connectFrame } from "../runtime/frame";
+
+// No DOM text, URLs, class names, app-provided state strings or form contents.
+export async function share(
+  bridge: ReturnType<typeof connectFrame> | null,
+  session: SessionId,
+  query: InspectionQuery,
+) {
+  const { request, tool, instance } = query;
+  const unavailable = { request, error: "BRIDGE_UNAVAILABLE" };
+  if (!bridge?.inspection.available) return unavailable;
+  const frame = await bridge.current(session);
+  if (!frame.ok) return unavailable;
+  const context = (c: LiveContext) => ({
+    document: frame.value.document,
+    generation: frame.value.generation,
+    layout: c.layout,
+    state: c.state,
+    routeInstance: c.routeInstance,
+    viewport: { width: c.viewport.width, height: c.viewport.height },
+  });
+  const read = bridge.inspection;
+  if (tool === "get_view_context") {
+    const result = await read.context();
+    return result.ok
+      ? { request, value: context(result.value) }
+      : { request, error: result.error.code };
+  }
+  const response = await read.selected();
+  if (!response.ok) return { request, error: response.error.code };
+  const item = response.value;
+  if (tool !== "get_selection" && (!item || instance !== item.target.instance))
+    return { request, error: "STALE_TARGET" };
+  if (tool === "highlight_element" && instance) {
+    const result = await read.highlight(instance);
+    return result.ok
+      ? { request, value: true }
+      : { request, error: result.error.code };
+  }
+  function sanitize(v: LiveObservation) {
+    const keys = [
+      "width",
+      "height",
+      "font-size",
+      "border-radius",
+      "padding-top",
+      "padding-right",
+      "padding-bottom",
+      "padding-left",
+      "color",
+      "background-color",
+      "opacity",
+      "display",
+    ];
+    const { x, y, width, height } = v.bounds;
+    return {
+      instance: v.target.instance,
+      site: v.target.site,
+      tag: v.tag,
+      bounds: { x, y, width, height },
+      states: v.states,
+      moving: !!v.animated.length,
+      context: context(v.context),
+      computed: Object.fromEntries(
+        keys
+          .filter((k) => v.computed[k] && v.computed[k].length <= 96)
+          .map((k) => [k, v.computed[k]]),
+      ),
+    };
+  }
+  return { request, value: item ? sanitize(item) : null };
+}

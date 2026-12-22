@@ -409,6 +409,16 @@ export function supervisor(
   }
   return {
     handle,
+    // Read-only access must not contend with a slow external health probe.
+    snapshot(project) {
+      if (
+        !closed &&
+        active?.info.origin &&
+        active.info.project === project &&
+        selected() === project
+      )
+        return { ...active.info };
+    },
     get running() {
       return Boolean(active);
     },

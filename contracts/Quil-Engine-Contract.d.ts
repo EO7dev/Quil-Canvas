@@ -186,7 +186,7 @@ export interface LiveContext {
   readonly viewport: { width: number; height: number };
   readonly scenario: string | null;
 }
-export interface Observation {
+export interface LiveObservation extends Observation {
   readonly tag: string;
   readonly context: LiveContext;
   readonly ancestors: readonly { instance: InstanceId; tag: string }[];
@@ -195,6 +195,8 @@ export interface Observation {
   readonly dynamic: readonly string[];
   readonly parentBounds: Box | null;
   readonly parentDisplay: string | null;
+}
+export interface Observation {
   readonly target: Target;
   readonly bounds: Box;
   readonly computed: Readonly<Record<string, string>>;
@@ -204,7 +206,7 @@ export interface Observation {
 }
 export interface InspectionPort {
   hitTest(frame: Frame, point: Point): Task<Target | null>;
-  inspect(target: Target): Task<Observation>;
+  inspect(target: Target): Task<LiveObservation>;
   mode(session: SessionId, mode: "edit" | "interact"): Task<void>;
 }
 
