@@ -17,6 +17,8 @@ for (const [folder, title, ext] of [
   [3, "CryptoLens", "tsx"],
   [4, "React + Typescript TODOs", "tsx"],
   [5, "Get started", "jsx"],
+  [6, "TodoMatic", "jsx"],
+  [7, "Almaty, Kazakhstan", "jsx"],
 ]) {
   test("external application source " + title, async (t) => {
     const root = await mkdtemp(resolve(".test-live-sample-"));
@@ -94,7 +96,7 @@ for (const [folder, title, ext] of [
     console.log(title, "ready response to studio frame ms", Date.now() - ready);
     await live.getByText("Live", { exact: true }).waitFor();
     const frame = p.frameLocator('iframe[title="Imported application"]');
-    const heading = frame.locator("h1");
+    const heading = frame.locator(folder === 7 ? "h2" : "h1");
     await heading
       .getByText(title)
       .or(frame.getByRole("heading", { name: title, exact: true }))
@@ -104,7 +106,10 @@ for (const [folder, title, ext] of [
     const css = join(root, "src/index.css"),
       before = await readFile(css, "utf8");
     const changed = (changedAt = Date.now());
-    await writeFile(css, before + "\nh1 {outline: 7px solid red !important}");
+    await writeFile(
+      css,
+      before + "\nh1,h2 {outline: 7px solid red !important}",
+    );
     await heading.evaluate(
       (el) =>
         new Promise((done, fail) => {

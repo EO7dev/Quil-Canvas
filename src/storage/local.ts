@@ -79,7 +79,7 @@ export async function connectLocal(): Promise<StudioProjects | undefined> {
       headers: {
         "Content-Type": "application/json",
         Authorization: "Bearer " + credential,
-        "X-Quil-Version": "0.5",
+        "X-Quil-Version": "0.6",
       },
       body: JSON.stringify(args),
     });
@@ -137,6 +137,11 @@ export async function connectLocal(): Promise<StudioProjects | undefined> {
             ? v.session === args[1]
             : v.project === args[1]) &&
           typeof v.owned === "boolean" &&
+          typeof v.instrumented === "boolean" &&
+          (!v.instrumented ||
+            v.owned ||
+            (typeof v.bridge === "string" &&
+              /^[a-f0-9-]{36}$/.test(v.bridge))) &&
           (args[0] === "status" ||
             args[0] === "recover" ||
             v.owned === (args[0] === "launch")) &&
@@ -146,7 +151,13 @@ export async function connectLocal(): Promise<StudioProjects | undefined> {
           new URL(v.origin).origin === v.origin
         )
           return result;
-        if ((args[0] === "close" || args[0] === "stop") && v === undefined)
+        if (
+          (args[0] === "evidence" ||
+            args[0] === "frame" ||
+            args[0] === "close" ||
+            args[0] === "stop") &&
+          v === undefined
+        )
           return result;
       }
     } catch {
@@ -165,6 +176,8 @@ export async function connectLocal(): Promise<StudioProjects | undefined> {
   }
   return {
     runtime: {
+      evidence: (session, value) => request(["evidence", session, value]),
+      report: (session, state) => request(["frame", session, state]),
       review: (id, script) => request(["review", id, script]),
       launch: (id, grant) => request(["launch", id, grant]),
       attach: (id, origin) => request(["attach", id, origin]),
@@ -176,7 +189,7 @@ export async function connectLocal(): Promise<StudioProjects | undefined> {
     select: (id, manager) => request(["select", id, manager ?? null]),
     rescan: (id) => request(["rescan", id]),
     close: () => request(["close"]),
-    listen(changed, connection) {
+    listen(changed, connection, preview) {
       let stopped = false,
         timer: number;
       async function poll() {
@@ -190,7 +203,10 @@ export async function connectLocal(): Promise<StudioProjects | undefined> {
             (next.project !== null && typeof next.project !== "string")
           )
             throw Error();
+          if (next.preview !== null && typeof next.preview !== "string")
+            throw Error();
           if (!scanning && epoch === stamp) {
+            preview?.(next.preview);
             if (next.cursor > cursor && next.project) changed(next.project);
             cursor = next.cursor;
           }

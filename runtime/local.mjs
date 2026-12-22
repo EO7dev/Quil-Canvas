@@ -3,6 +3,7 @@ import { randomBytes } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { authorize } from "../src/engine/project/disk.ts";
 import { createRegistry } from "../dist/project.cjs";
+import { agentSession } from "./agent.mjs";
 import { supervisor } from "./supervisor.mjs";
 import { discoverySession } from "./discovery.mjs";
 
@@ -35,7 +36,13 @@ async function body(req) {
 
 export async function startLocal(
   folder,
-  { studio, now = Date.now, registry = createRegistry() } = {},
+  {
+    studio,
+    now = Date.now,
+    registry = createRegistry(),
+    writes = false,
+    state,
+  } = {},
 ) {
   if (
     studio !== undefined &&
@@ -52,6 +59,7 @@ export async function startLocal(
     pinned,
     chooseFolder: () => pinned.path,
     changed(id) {
+      agent?.invalidate();
       cursor++;
       project = id;
     },
@@ -60,12 +68,14 @@ export async function startLocal(
     token,
     deadline = now() + 5 * minute;
   let closing, timer, host, origin;
-  let app,
+  let agent,
+    app,
     pending = false;
   function close() {
     if (!closing) {
       clearInterval(timer);
       pairing = token = undefined;
+      agent?.reset();
       closing = app.close().then(() => session.close());
     }
     return closing;
@@ -95,7 +105,7 @@ export async function startLocal(
       );
       return send(204);
     }
-    if (req.method !== "POST" || h["x-quil-version"] !== "0.5")
+    if (req.method !== "POST" || h["x-quil-version"] !== "0.6")
       return send(400);
     const args = await body(req);
     if (!args) return send(400);
@@ -116,7 +126,11 @@ export async function startLocal(
     if (!token || h.authorization !== "Bearer " + token) return send(401);
     deadline = now() + 15 * minute;
     if (args[0] === "changes" && args.length === 1)
-      return send(200, { cursor, project });
+      return send(200, {
+        cursor,
+        project,
+        preview: app.running ? session.selected() : null,
+      });
     if (args[0] === "select" && args[2] === null) args[2] = undefined;
     if (pending)
       return send(200, {
@@ -134,6 +148,28 @@ export async function startLocal(
     pending = true;
     try {
       if (
+        args.length === 3 &&
+        args[0] === "evidence" &&
+        typeof args[2] === "string"
+      ) {
+        const current = await app.handle("recover", session.selected());
+        if (current.session !== args[1] || !current.instrumented)
+          return send(400);
+        agent.answer(args[1], args[2]);
+        result = { ok: true };
+      } else if (
+        args.length === 3 &&
+        args[0] === "frame" &&
+        ["live", "loading", "failed", "rebuilding", "unavailable"].includes(
+          args[2],
+        )
+      ) {
+        const current = await app.handle("recover", session.selected());
+        if (current.session !== args[1] || !current.instrumented)
+          return send(400);
+        agent.report(args[1], args[2]);
+        result = { ok: true };
+      } else if (
         ["review", "launch", "attach", "recover", "status", "stop"].includes(
           args[0],
         )
@@ -167,6 +203,10 @@ export async function startLocal(
     }
 
     if (closing) return send(401);
+    if (result.ok && args[0] === "status")
+      result.value = { ...result.value, probe: agent.request(args[1]) };
+    if (result.ok && ["close", "choose", "select"].includes(args[0]))
+      agent.reset();
     if (result.ok && ["close", "choose"].includes(args[0])) project = null;
     if (result.ok && args[0] === "rescan" && cursor === before) project = null;
     send(200, result);
@@ -188,10 +228,26 @@ export async function startLocal(
   host = loopback + ":" + port;
   origin = studio ?? "http://" + host;
   app = supervisor(registry, session.selected, origin, { now });
+  agent = agentSession(registry, session.selected, app, origin, {
+    writes,
+    state,
+    now,
+  });
   timer = setInterval(() => {
     if (now() >= deadline) void close();
   }, 5000);
   return {
+    async agent(name, args = {}) {
+      if (closing || now() >= deadline)
+        throw Object.assign(Error(), { reason: "SESSION_ENDED" });
+      if (pending) throw Object.assign(Error(), { reason: "BUSY" });
+      pending = true;
+      try {
+        return await agent.call(name, args);
+      } finally {
+        pending = false;
+      }
+    },
     url: origin + "/#quil=" + port + "." + pairing,
     async stop() {
       const result = close();

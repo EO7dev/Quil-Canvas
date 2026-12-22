@@ -1,4 +1,4 @@
-/** Quil Canvas • MVP engine contract 0.5 • Live application runtime.
+/** Quil Canvas • MVP engine contract 0.6 • Shared local runtime.
  * Public application surface: QuilEngine. Everything else is a data type or
  * an internal port. Use runtime validation at every process boundary.
  */
@@ -266,7 +266,16 @@ export interface Draft {
   readonly sourcePreview: string;
 }
 export type Intent = "edit" | "undo" | "redo";
+export interface AppearanceCheck {
+  readonly instance: string;
+  readonly width: number;
+  readonly className?: string;
+  readonly variable?: string;
+  readonly inline?: boolean;
+  readonly peers?: readonly { instance: string; width: number }[];
+}
 export interface Receipt {
+  readonly appearance?: AppearanceCheck;
   readonly transaction: TransactionId;
   readonly command: CommandId;
   readonly project: ProjectId;
@@ -462,14 +471,17 @@ export interface StudioProjects {
   select(id: ProjectId, manager?: Manager): Task<Catalog>;
   rescan(id: ProjectId): Task<Catalog>;
   close(): Task<void>;
-  listen(changed: (id: ProjectId) => void, offline: (message: string) => void): Unsubscribe;
+  listen(changed: (id: ProjectId) => void, offline: (message: string) => void, preview?: (project: ProjectId | null) => void): Unsubscribe;
 }
 export type StudioRequest =
+  | ["evidence", SessionId, string]
+  | ["frame", SessionId, string]
   | ["review", ProjectId, string] | ["launch", ProjectId, Id<"launch-grant">]
   | ["attach", ProjectId, string] | ["recover", ProjectId] | ["status", SessionId] | ["stop", SessionId]
   | ["pair"] | ["changes"] | ["choose"] | ["close"]
   | ["select", ProjectId, Manager | null] | ["rescan", ProjectId];
 export interface StudioChange {
+  readonly preview: ProjectId | null;
   readonly cursor: number;
   readonly project: ProjectId | null;
 }
@@ -485,14 +497,39 @@ export interface LiveServer {
   project: ProjectId;
   session: SessionId;
   owned: boolean;
+  instrumented?: boolean;
+  bridge?: string;
+  probe?: { request: string; receipt: Receipt };
   origin: string;
   phase: "running" | "failed";
 }
 export interface StudioRuntime {
+  evidence?(session: SessionId, value: string): Task<void>;
+  report?(session: SessionId, state: string): Task<void>;
   review(id: ProjectId, script: string): Task<LaunchReview>;
   launch(id: ProjectId, grant: LaunchReview["grant"]): Task<LiveServer>;
   attach(id: ProjectId, origin: string): Task<LiveServer>;
   recover(id: ProjectId): Task<LiveServer>;
   status(session: SessionId): Task<LiveServer>;
   stop(session: SessionId): Task<void>;
+}
+
+// v0.6 • local coordinator. No browser write transport.
+export type CoordinationMode = "observe" | "cooperative" | "enforced";
+export interface Reservation {
+  change: string;
+  project: ProjectId;
+  path: string;
+  revision: Revision;
+  expires: number;
+}
+export interface AgentPatch {
+  change: string;
+  content: string;
+}
+export interface Promotion {
+  path: string;
+  state: "saved";
+  receipt: Receipt;
+  render: "unverified";
 }

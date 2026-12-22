@@ -25,6 +25,7 @@ export function LivePreview({
 }) {
   const dialog = useRef<HTMLDialogElement>(null),
     frame = useRef<HTMLIFrameElement>(null);
+  const observed = useRef("unavailable");
   const bridge = useRef<ReturnType<typeof connectFrame> | null>(null);
   const [route, setRoute] = useState("/"),
     [input, setInput] = useState("/"),
@@ -52,6 +53,7 @@ export function LivePreview({
       fail("Replace the route parameter with an actual value and choose Go.");
       return;
     }
+    observed.current = "unavailable";
     bridge.current?.dispose();
     bridge.current = null;
     setRoute(path);
@@ -63,12 +65,14 @@ export function LivePreview({
     fail("");
   }
   function loaded() {
+    observed.current = "unavailable";
     bridge.current?.dispose();
     setView(undefined);
     expire(false);
     const target = frame.current?.contentWindow;
-    if (!target || !server.owned) return;
+    if (!target || !server.instrumented) return;
     bridge.current = connectFrame(server, target, (next) => {
+      observed.current = next.state;
       setView(next);
       expire(false);
       if (lastRoute.current !== next.route) {
@@ -92,12 +96,31 @@ export function LivePreview({
             ? "Development server stopped. Stop this preview and reopen the application."
             : "",
         );
-      timer = window.setTimeout(tick, 1000);
+      if (res.ok && res.value.probe && server.instrumented) {
+        const { request, receipt } = res.value.probe;
+        const active = bridge.current;
+        const proof = await active?.awaitRender(server.session, receipt, 1500);
+        if (stopped) return;
+        await api.evidence?.(
+          server.session,
+          request +
+            (proof?.ok && active === bridge.current
+              ? ".confirmed"
+              : ".unverified"),
+        );
+      }
+      if (res.ok && server.instrumented)
+        await api.report?.(
+          server.session,
+          bridge.current?.expired() ? "unavailable" : observed.current,
+        );
+      if (!stopped) timer = window.setTimeout(tick, 1000);
     }
     void tick();
     return () => {
       stopped = true;
       clearTimeout(timer);
+      observed.current = "unavailable";
       bridge.current?.dispose();
       el.close();
     };
@@ -108,7 +131,7 @@ export function LivePreview({
     const start = Date.now();
     const timer = setInterval(() => {
       if (
-        server.owned &&
+        server.instrumented &&
         (bridge.current?.expired() ?? Date.now() - start > 5000)
       )
         expire(true);
@@ -157,7 +180,7 @@ export function LivePreview({
   const status =
     connection || health || expired || indexError || view?.state === "failed"
       ? "Unavailable"
-      : !server.owned
+      : !server.instrumented
         ? "Interact only · unverified"
         : view?.state === "live"
           ? "Live"
@@ -211,7 +234,9 @@ export function LivePreview({
           <p>
             {server.owned
               ? "Started by Quil"
-              : "External server. Rendering cannot be confirmed."}
+              : server.instrumented
+                ? "External server · Quil plugin connected"
+                : "External server. Rendering cannot be confirmed."}
           </p>
         </div>
         <div className="surface">

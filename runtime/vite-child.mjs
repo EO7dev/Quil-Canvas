@@ -3,7 +3,7 @@ import { createRequire } from "node:module";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { hash } from "../src/engine/project/disk.ts";
-import { mark } from "../dist/sites.mjs";
+import { quilVite } from "./vite-bridge.mjs";
 
 let server;
 async function exit() {
@@ -23,6 +23,7 @@ process.once(
     studio,
     session,
     project,
+    mode,
     port,
     manifest,
     workspaceRoot,
@@ -37,54 +38,10 @@ process.once(
       );
       const entry = createRequire(join(base, "package.json")).resolve("vite");
       const { createServer } = await import(pathToFileURL(entry).href);
-      const path = "/__quil_" + session + ".js";
-      const styles = Object.fromEntries(
-        files.map(([name, id]) => [join(root, name).replaceAll("\\", "/"), id]),
-      );
-      const bridge =
-        "const settings=" +
-        JSON.stringify({ studio, session, project, styles }) +
-        ";\n" +
-        readFileSync(new URL("./guest.js", import.meta.url), "utf8");
-      const plugin = {
-        name: "quil-preview",
-        enforce: "pre",
-        apply: "serve",
-        configResolved(config) {
-          if (
-            config.root !== root.replaceAll("\\", "/") ||
-            config.base !== "/" ||
-            config.server.host !== "127.0.0.1" ||
-            config.server.https ||
-            config.server.middlewareMode
-          )
-            throw Error();
-        },
-        configureServer(s) {
-          s.middlewares.use((req, res, next) => {
-            if (req.url !== path) return next();
-            res.writeHead(200, {
-              "Content-Type": "text/javascript",
-              "Cache-Control": "no-store",
-            });
-            res.end(bridge);
-          });
-        },
-        transformIndexHtml() {
-          return [
-            {
-              tag: "script",
-              attrs: { type: "module", src: path },
-              injectTo: "head-prepend",
-            },
-          ];
-        },
-        transform(code, id, options) {
-          return mark(this, root, id, code, options);
-        },
-      };
+      const plugin = quilVite({ studio, session, project, root, files });
       server = await createServer({
         root,
+        mode,
         logLevel: "silent",
         clearScreen: false,
         plugins: [plugin],

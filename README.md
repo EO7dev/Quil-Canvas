@@ -2,6 +2,8 @@
 
 Open Quil in a desktop browser and inspect a local project through a Node process on the same machine. Launch a trusted React/Vite application or attach to a matching development server. Navigate one live page while another editor or coding agent changes the files. Imported apps support interaction and preview. Source editing controls still apply only to the two sample cards.
 
+For **M02.5**, [connect an MCP agent](docs/M02.5-Verification.md) to the same local browser workspace. The host defaults to observation. Cooperative mode supports single-file source changes and mounted width checks. A separate offline worker provides limited Linux confinement.
+
 ## Run the browser workspace
 
 Use Node.js 24 and npm in the Quil checkout. Substitute the folder you want to inspect.
@@ -13,11 +15,11 @@ npm start -- /absolute/path/to/project
 
 1. Open the private link printed by the terminal in a new tab within five minutes. Keep the process running. The link is single use. Restart the command for a new link after refreshing, closing the tab or changing folders.
 2. Click **Open project**. Choose an application and package manager. Review potential pages, components, state and motion hints and dependency warnings. Discovery never executes project code or installs dependencies.
-3. For an installed, trusted React/Vite app, choose **Review dev** (or your plain Vite script), verify the workspace and choose **Approve and start**. Vite loads local configuration and plugins with your privileges. For an existing server enter its exact origin, such as `http://127.0.0.1:5173`, then choose **Attach server**. Only servers with matching source evidence are supported.
+3. For an installed, trusted React/Vite app, choose **Review dev** (or another supported Vite script), verify the workspace and choose **Approve and start**. Vite loads local configuration and plugins with your privileges. For an existing server enter its exact origin, such as `http://127.0.0.1:5173`, then choose **Attach server**. Only servers with matching source evidence are supported.
 4. Choose a page or type a local route. Replace any parameters with real values. Resize the viewport, interact with the app and try a CSS change outside Quil. Use **Rescan project** if discovery went stale. If project configuration changes, stop and review the workspace again.
 5. **Stop preview** ends a Quil-owned process. **Disconnect** leaves an external server running. Stop the terminal process to revoke the pairing. Reloading the studio loses the in-memory credential. If a request lost its reply, use **Recover preview** before retrying launch.
 
-See the [runtime plan](docs/M02-Runtime-Plan.md) and [verification and limits](docs/M02-Verification.md). The browser sample keeps edits in memory only.
+For the earlier M02 baseline see the [runtime plan](docs/M02-Runtime-Plan.md) and [verification and limits](docs/M02-Verification.md). The browser sample keeps edits in memory only.
 
 Quil serves the studio on loopback by default. There is no deployed service requirement. See the [browser plan](docs/Browser-Local-Plan.md), [contract](contracts/Quil-Engine-Contract.md) and [verification guide](docs/M01-Verification.md).
 

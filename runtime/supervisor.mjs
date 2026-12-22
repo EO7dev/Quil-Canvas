@@ -1,3 +1,6 @@
+import { viteLaunch } from "./launch.mjs";
+import { guardChild } from "./windows-job.mjs";
+import { bridgeOptions } from "./vite-bridge.mjs";
 import { fork } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
@@ -40,14 +43,14 @@ function inspect(lease, script) {
   const { scripts } = JSON.parse(manifest.toString().replace(/^\uFEFF/, ""));
   if (
     !c.scripts.includes(script) ||
-    !/^vite(?: dev| serve)?$/.test(scripts[script]) ||
+    !viteLaunch(scripts[script]) ||
     scripts["pre" + script] ||
     scripts["post" + script]
   )
     fault(
       "UNSUPPORTED",
-      "Only plain Vite scripts without lifecycle hooks can start in Quil.",
-      "Run your custom script separately and attach.",
+      "Use a Vite script with supported loopback options and no lifecycle hooks.",
+      "Ask your agent to start the project with the Quil plugin and attach.",
     );
   const roots = [root, workspaceRoot];
   const installed = (dep) =>
@@ -160,7 +163,11 @@ export function supervisor(
     active = undefined;
     last = a.info.session;
     a.cancel?.();
-    await terminate(a.child);
+    try {
+      await terminate(a.child);
+    } finally {
+      await a.guard?.close();
+    }
   }
   const current = (id) => {
     if (!active || active.info.session !== id)
@@ -203,6 +210,12 @@ export function supervisor(
         if (!a.info.owned) {
           try {
             await body(a.info.origin + "/");
+            if (
+              a.info.bridge &&
+              JSON.parse(await body(a.info.origin + "/__quil/identity"))
+                .instance !== a.info.bridge
+            )
+              throw Error();
             current(id);
             a.info.phase = "running";
           } catch {
@@ -245,6 +258,7 @@ export function supervisor(
         session: randomUUID(),
         origin: "",
         phase: "running",
+        instrumented: action === "launch",
         owned: action === "launch",
       };
       if (action === "attach") {
@@ -258,6 +272,28 @@ export function supervisor(
             "Use the app’s loopback Vite origin, e.g. http://127.0.0.1:5173.",
           );
         if (closed || selected() !== id) invalid();
+        let identity;
+        try {
+          identity = JSON.parse(await body(value + "/__quil/identity"));
+        } catch {
+          /* ordinary server */
+        }
+        if (identity?.instance) {
+          if (
+            identity.root !== hash(lease.root) ||
+            identity.project !== id ||
+            identity.studio !== studio ||
+            typeof identity.instance !== "string" ||
+            !/^[a-f0-9-]{36}$/.test(identity.instance)
+          )
+            fault(
+              "BRIDGE_UNAVAILABLE",
+              "The Vite plugin belongs to a different workspace or studio.",
+            );
+          info.instrumented = true;
+          info.bridge = identity.instance;
+        }
+        if (closed || selected() !== id || !lease.inputsCurrent()) invalid();
         info.origin = value;
         active = { info };
         return info;
@@ -273,7 +309,7 @@ export function supervisor(
       )
         trust();
       const { lease, script } = ticket;
-      inspect(lease, script);
+      const plan = viteLaunch(inspect(lease, script));
       const child = fork(new URL("./vite-child.mjs", import.meta.url), [], {
         cwd: lease.root,
         detached: process.platform !== "win32",
@@ -315,17 +351,34 @@ export function supervisor(
               resolve(m.ready);
             }
           });
-          child.send({
-            files: lease.authored
-              .filter((name) => name.endsWith(".css"))
-              .map((name) => [name, lease.resolve(name).file]),
-            project: id,
-            session: info.session,
-            studio,
-            port,
-            manifest: lease.catalog.manifest,
-            workspaceRoot: lease.workspaceRoot,
-          });
+          const send = () => {
+            if (
+              closed ||
+              active !== a ||
+              !child.connected ||
+              info.phase === "failed"
+            )
+              return fail("CANCELLED");
+            child.send(
+              {
+                files: bridgeOptions(lease, studio).files,
+                project: id,
+                session: info.session,
+                studio,
+                port: plan.port ?? port,
+                mode: plan.mode,
+                manifest: lease.catalog.manifest,
+                workspaceRoot: lease.workspaceRoot,
+              },
+              (error) => {
+                if (error) fail("PREVIEW_FAILED");
+              },
+            );
+          };
+          if (process.platform === "win32") {
+            a.guard = guardChild(child);
+            a.guard.ready.then(send).catch(() => fail("JOB_FAILED"));
+          } else send();
         });
         if (closed || a !== active || info.phase !== "running")
           throw Error("CANCELLED");
@@ -344,7 +397,9 @@ export function supervisor(
           code,
           code === "PORT_BUSY"
             ? "Preview port is occupied."
-            : "Vite did not start (" + code + ").",
+            : e.message === "JOB_FAILED"
+              ? "Could not isolate Windows child processes. Launch cancelled."
+              : "Vite did not start (" + code + ").",
           "Check the project's Vite config and dependencies, then retry.",
         );
       }

@@ -69,6 +69,106 @@ function clear() {
   finished.add(command);
   draft = undefined;
 }
+function measure(check) {
+  if (
+    !check ||
+    typeof check.instance !== "string" ||
+    !check.instance ||
+    !Number.isSafeInteger(check.width) ||
+    check.width < 1 ||
+    check.width > 10000
+  )
+    return;
+  const nodes = document.querySelectorAll(
+    '[data-quil-site="' + CSS.escape(check.instance) + '"]',
+  );
+  if (nodes.length !== 1) return;
+  const node = nodes[0],
+    style = getComputedStyle(node),
+    px = check.width + "px";
+  if (
+    style.width !== px ||
+    node.getBoundingClientRect().width !== check.width ||
+    !node.checkVisibility({
+      opacityProperty: true,
+      visibilityProperty: true,
+    }) ||
+    (check.className !== undefined &&
+      (typeof check.className !== "string" ||
+        !/^\S+$/.test(check.className) ||
+        !node.classList.contains(check.className))) ||
+    (check.inline && node.style.width !== px) ||
+    (check.variable !== undefined &&
+      (!/^--[\w-]+$/.test(check.variable) ||
+        style.getPropertyValue(check.variable).trim() !== px))
+  )
+    return;
+  return node;
+}
+function matchesSource(entry, node) {
+  if (!entry.css) return entry.sites?.includes(node.dataset.quilSite);
+  if (!entry.style?.sheet || node.style.width) return false;
+  function matches(rules) {
+    return [...rules].some((rule) => {
+      if (
+        rule instanceof CSSMediaRule &&
+        !matchMedia(rule.conditionText).matches
+      )
+        return false;
+      if (rule instanceof CSSSupportsRule && !CSS.supports(rule.conditionText))
+        return false;
+      if (rule instanceof CSSStyleRule)
+        return !!rule.style.width && node.matches(rule.selectorText);
+      return rule.cssRules && matches(rule.cssRules);
+    });
+  }
+  try {
+    return matches(entry.style.sheet.cssRules);
+  } catch {
+    return false;
+  }
+}
+async function appearanceProof(data, port) {
+  const entry = globalThis.__quilLoaded?.get(data.file);
+  if (!entry || !entry.output || !entry.revision) return;
+  const peers = data.appearance.peers ?? [];
+  if (!Array.isArray(peers) || peers.length > 64) return;
+  const checks = [data.appearance, ...peers];
+  const nodes = checks.map(measure);
+  if (nodes.includes(undefined) || new Set(nodes).size !== nodes.length) return;
+  for (let i = 0; i < 2; i++) {
+    await new Promise((resolve) => requestAnimationFrame(resolve));
+    if (
+      !matchesSource(entry, nodes[0]) ||
+      port !== channel ||
+      draft ||
+      fault ||
+      phase === "rebuilding" ||
+      route() !== data.route ||
+      document.querySelector("vite-error-overlay") ||
+      globalThis.__quilLoaded?.get(data.file) !== entry ||
+      (entry.css &&
+        (!entry.style?.isConnected ||
+          !entry.style.sheet ||
+          entry.style.sheet.disabled ||
+          entry.style.textContent !== entry.text)) ||
+      document.getAnimations().some((a) => a.playState === "running") ||
+      checks.some((check, index) => measure(check) !== nodes[index])
+    )
+      return;
+  }
+  port.postMessage({
+    kind: "proof",
+    doc,
+    transaction: data.transaction,
+    file: data.file,
+    revision: entry.revision,
+    output: entry.output,
+    instance: data.appearance.instance,
+    width: data.appearance.width,
+    request: data.request,
+  });
+}
 async function receive(data, port) {
   if (port !== channel || data?.doc !== doc || data.route !== route()) return;
   const { kind, command, sequence, instance, property, value } = data;
@@ -130,6 +230,7 @@ async function receive(data, port) {
   } else if (kind === "prove") {
     if (draft && draft.command !== command) return;
     clear();
+    if (data.appearance !== undefined) return appearanceProof(data, port);
     const styles = [
       ...document.querySelectorAll("style[data-vite-dev-id]"),
     ].filter(
@@ -177,7 +278,9 @@ addEventListener("message", (event) => {
     event.origin !== settings.studio ||
     m?.kind !== "quil-connect" ||
     m.project !== settings.project ||
-    m.session !== settings.session ||
+    (settings.session
+      ? m.session !== settings.session
+      : m.bridge !== settings.instance) ||
     typeof m.challenge !== "string" ||
     !event.ports[0]
   )
@@ -190,7 +293,7 @@ addEventListener("message", (event) => {
   port.postMessage({
     kind: "hello",
     challenge: m.challenge,
-    session: settings.session,
+    session: m.session,
     project: settings.project,
     doc,
   });

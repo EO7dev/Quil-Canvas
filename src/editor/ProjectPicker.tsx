@@ -28,6 +28,7 @@ export function ProjectPicker() {
     [server, setServer] = useState<LiveServer>(),
     [origin, setOrigin] = useState("");
   const runtime = api?.runtime;
+  const [connectedPreview, setConnectedPreview] = useState<string | null>(null);
   const [uncertain, setUncertain] = useState(false);
   const changed = useRef(new Set<string>());
   useEffect(
@@ -42,6 +43,7 @@ export function ProjectPicker() {
           setConnection(message);
           if (message && current) setStale(true);
         },
+        setConnectedPreview,
       ),
     [api, current],
   );
@@ -204,14 +206,14 @@ export function ProjectPicker() {
             {runtime && (
               <section>
                 <strong>Live preview</strong>
-                {uncertain && (
+                {(uncertain || connectedPreview === current.id) && (
                   <button
                     disabled={busy || !!connection}
                     onClick={() =>
                       void run(() => runtime.recover(current.id), open)
                     }
                   >
-                    Recover preview
+                    {uncertain ? "Recover preview" : "Open connected preview"}
                   </button>
                 )}
                 <p>
@@ -254,7 +256,10 @@ export function ProjectPicker() {
                     </button>
                   </div>
                 )}
-                <p>Or connect an existing local server for interaction only.</p>
+                <p>
+                  Connect a local server. Without the Quil plugin, you can only
+                  interact with the app.
+                </p>
                 <input
                   aria-label="Server origin"
                   placeholder="http://127.0.0.1:5173"
