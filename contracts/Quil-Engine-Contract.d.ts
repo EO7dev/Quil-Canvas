@@ -1,4 +1,4 @@
-/** Quil Canvas • MVP engine contract 0.5 • Live application runtime.
+/** Quil Canvas • MVP engine contract 0.6 • Shared local runtime.
  * Public application surface: QuilEngine. Everything else is a data type or
  * an internal port. Use runtime validation at every process boundary.
  */
@@ -266,7 +266,16 @@ export interface Draft {
   readonly sourcePreview: string;
 }
 export type Intent = "edit" | "undo" | "redo";
+export interface AppearanceCheck {
+  readonly instance: string;
+  readonly width: number;
+  readonly className?: string;
+  readonly variable?: string;
+  readonly inline?: boolean;
+  readonly peers?: readonly { instance: string; width: number }[];
+}
 export interface Receipt {
+  readonly appearance?: AppearanceCheck;
   readonly transaction: TransactionId;
   readonly command: CommandId;
   readonly project: ProjectId;
@@ -485,6 +494,7 @@ export interface LiveServer {
   project: ProjectId;
   session: SessionId;
   owned: boolean;
+  instrumented?: boolean;
   origin: string;
   phase: "running" | "failed";
 }
@@ -495,4 +505,23 @@ export interface StudioRuntime {
   recover(id: ProjectId): Task<LiveServer>;
   status(session: SessionId): Task<LiveServer>;
   stop(session: SessionId): Task<void>;
+}
+
+// v0.6 • local coordinator. No browser write transport.
+export type CoordinationMode = "observe" | "cooperative" | "enforced";
+export interface Reservation {
+  change: string;
+  project: ProjectId;
+  path: string;
+  revision: Revision;
+  expires: number;
+}
+export interface AgentPatch {
+  change: string;
+  content: string;
+}
+export interface Promotion {
+  state: "saved";
+  receipt: Receipt;
+  render: "unverified";
 }

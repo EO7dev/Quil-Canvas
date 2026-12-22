@@ -1,6 +1,6 @@
 # Quil Canvas · Ten-module engine contract
 
-**Version 0.5 · Live application runtime · 21 December 2026**
+**Version 0.6 · Shared local runtime · 22 December 2026**
 
 **Product promise.** Open a trusted local React application, select a rendered element, edit its appearance and see the real source change during the gesture. Release to save. Reopen the project outside Quil and see the same result.
 
@@ -8,7 +8,16 @@
 
 **Baseline.** [Quil-Canvas at 14e7673](https://github.com/EO7dev/Quil-Canvas/tree/14e7673a69be002b9899a3bbae1ef632c14c65d7) edits two known cards inside a bundled preview. It already demonstrates live width, radius, alignment, history and a checked file write. External projects, general source mapping and verified rebuilds are targets for this contract. The demo’s two IDs, 360px track and sizing limits belong to that example.
 
-## 0.5 · Local application sessions
+## 0.6 · Shared local runtime
+
+[Delivery plan](../docs/M02.5-Plan.md). Browser requests use X-Quil-Version 0.6. Preserve the v0.5 discovery and launch checks. Ownership controls shutdown. Instrumentation controls eligibility for a project/session-bound frame handshake. An attached server without evidence stays interaction-only. No guest can grant write authority.
+
+- A local MCP stdio process binds to one authorized folder and the application selected by the paired studio. Reads default to observation. Explicit cooperative mode permits revision-checked source submissions. An unrestricted agent can still edit outside the protocol. Report enforced isolation only for a separately confined worker after testing the boundary.
+- The coordinator accepts a single existing indexed source per transaction. Bind an expiring, one-use change ID to project, file and before digest. Recheck on promotion. Reject unknown fields, stale scope, aliases, unsafe paths, invalid encodings and oversized content. Preserve independent work. On interruption reconcile before/after digests or require manual recovery. Never retry an uncertain write automatically.
+- Source success is distinct from render verification. A receipt may request an appearance check. Require a current document, transaction, matching module revision, unique mounted target, requested effective width and geometry and any specified peer measurements. No positive assertion from silence, an overlay, an animated target or an unsupported transformation. Observation of an output alone cannot prove which authored declaration won.
+- The browser cannot submit agent patches. MCP cannot approve native launch. No cross-user authority or hosted sandbox. This section supersedes conflicting historical transport rules.
+
+## 0.5 · Local application sessions (historical)
 
 [Delivery plan](../docs/M02-Runtime-Plan.md). This extends the historical v0.4 catalog transport below. Use X-Quil-Version 0.5 for all requests. Pairing grants discovery only. The browser adapter adds review, launch, attach, recover, status and stop. It cannot submit executable text, filesystem paths, arbitrary patches or shell commands. No application launch in Electron. No collaboration or remote execution.
 
