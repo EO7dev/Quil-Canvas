@@ -26,6 +26,16 @@ export async function share(
     viewport: { width: c.viewport.width, height: c.viewport.height },
   });
   const read = bridge.inspection;
+  if (
+    tool === "activate_scenario" ||
+    tool === "verify_scenario" ||
+    tool === "reset_scenario"
+  ) {
+    const result = await read.scenario(tool, query.scenario);
+    return result.ok
+      ? { request, value: result.value }
+      : { request, error: result.error.code };
+  }
   if (tool === "get_view_context") {
     const result = await read.context();
     return result.ok
@@ -66,6 +76,8 @@ export async function share(
       bounds: { x, y, width, height },
       states: v.states,
       moving: !!v.animated.length,
+      identity: v.identity,
+      geometry: v.confidence,
       context: context(v.context),
       computed: Object.fromEntries(
         keys

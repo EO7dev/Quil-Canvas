@@ -177,7 +177,7 @@ for (const write of [false, true])
         }),
       );
       await client.connect(transport);
-      assert.equal((await client.listTools()).tools.length, 14);
+      assert.equal((await client.listTools()).tools.length, 22);
       const tool = async (name, args = {}) => {
         const r = await client.callTool({
           name: "quil." + name,
@@ -195,7 +195,7 @@ for (const write of [false, true])
             method: "POST",
             headers: {
               Origin: origin,
-              "X-Quil-Version": "0.7",
+              "X-Quil-Version": "0.8",
               Authorization: "Bearer " + token,
               "Content-Type": "application/json",
             },
@@ -206,6 +206,11 @@ for (const write of [false, true])
       const [{ id }] = (await rpc(["choose"])).value;
       assert.ok((await rpc(["select", id, "npm"])).ok);
       assert.equal((await tool("connect")).project, id);
+      assert.deepEqual(await tool("list_scenarios"), []);
+      assert.match(
+        await tool("register_scenarios", { scenarios: [], script: "invalid" }),
+        /invalid|unrecognized/i,
+      );
       assert.equal(await tool("get_selection"), "BRIDGE_UNAVAILABLE");
       assert.equal(await tool("get_view_context"), "BRIDGE_UNAVAILABLE");
       assert.match(

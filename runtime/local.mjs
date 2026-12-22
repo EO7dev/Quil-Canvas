@@ -67,7 +67,7 @@ export async function startLocal(
   let pairing = secret(),
     token,
     deadline = now() + 5 * minute;
-  let closing, timer, host, origin;
+  let closing, timer, host, origin, healthCheck;
   let agent,
     app,
     pending = false;
@@ -105,7 +105,7 @@ export async function startLocal(
       );
       return send(204);
     }
-    if (req.method !== "POST" || h["x-quil-version"] !== "0.7")
+    if (req.method !== "POST" || h["x-quil-version"] !== "0.8")
       return send(400);
     const args = await body(req);
     if (!args) return send(400);
@@ -156,6 +156,10 @@ export async function startLocal(
         preview: app.running ? session.selected() : null,
       });
     if (args[0] === "select" && args[2] === null) args[2] = undefined;
+    if (healthCheck && ["stop", "authorize_case"].includes(args[0])) {
+      await healthCheck.promise;
+      if (closing || now() >= deadline) return send(401);
+    }
     if (pending)
       return send(200, {
         ok: false,
@@ -167,11 +171,28 @@ export async function startLocal(
           retryable: true,
         },
       });
+    // A bounded read-only external health probe must not randomly reject
+    // agent reconnection or playback. Never queue behind an in-flight write.
+    if (args[0] === "status") healthCheck = Promise.withResolvers();
     const before = cursor;
     let result;
     pending = true;
     try {
       if (
+        args.length === 3 &&
+        args[0] === "authorize_case" &&
+        typeof args[2] === "string"
+      ) {
+        const current = app.snapshot(session.selected());
+        if (
+          !current?.instrumented ||
+          current.session !== args[1] ||
+          current.phase !== "running"
+        )
+          return send(400);
+        const item = await agent.authorizeCase(args[2]);
+        result = { ok: true, value: item.version };
+      } else if (
         args.length === 3 &&
         args[0] === "evidence" &&
         typeof args[2] === "string"
@@ -223,13 +244,19 @@ export async function startLocal(
         },
       };
     } finally {
+      healthCheck?.resolve();
+      healthCheck = undefined;
       pending = false;
     }
 
     if (closing) return send(401);
     if (result.ok && args[0] === "stop") agent.invalidate();
     if (result.ok && args[0] === "status")
-      result.value = { ...result.value, probe: agent.request(args[1]) };
+      result.value = {
+        ...result.value,
+        cases: result.value.instrumented ? agent.cases() : [],
+        probe: agent.request(args[1]),
+      };
     if (result.ok && ["close", "choose", "select"].includes(args[0]))
       agent.reset();
     if (result.ok && ["close", "choose"].includes(args[0])) project = null;
@@ -263,6 +290,7 @@ export async function startLocal(
   }, 5000);
   return {
     async agent(name, args = {}) {
+      if (healthCheck) await healthCheck.promise;
       if (closing || now() >= deadline)
         throw Object.assign(Error(), { reason: "SESSION_ENDED" });
       if (

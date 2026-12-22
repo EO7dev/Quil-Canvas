@@ -4,6 +4,7 @@ import { share } from "../engine/inspection/share";
 import { useEffect, useRef, useState } from "react";
 import type {
   LiveServer,
+  RegisteredCase,
   StudioRuntime,
   Catalog,
 } from "../../contracts/Quil-Engine-Contract";
@@ -33,6 +34,45 @@ export function LivePreview({
   const [selection, setSelection] = useState(emptySelection),
     [zoom, setZoom] = useState(1),
     [switching, setSwitching] = useState(false);
+  const [cases, setCases] = useState<RegisteredCase[]>([]),
+    [play, setPlay] = useState("idle"),
+    [motion, setMotion] = useState("running");
+  async function playback(item?: RegisteredCase) {
+    const active = bridge.current;
+    if (!active) return;
+    setSwitching(true);
+    if (item) {
+      const permit = await api.authorizeCase?.(server.session, item.id);
+      if (
+        !permit?.ok ||
+        permit.value !== item.version ||
+        active !== bridge.current
+      ) {
+        setSwitching(false);
+        fail(
+          "Scenario unavailable or changed. Refresh the state list and try again.",
+        );
+        return;
+      }
+    }
+    const result = await active.inspection.scenario(
+      item ? "activate_scenario" : "reset_scenario",
+      item,
+    );
+    if (bridge.current === active) {
+      setPlay(result.ok ? (item ? "verified" : "idle") : "check state");
+      fail(
+        result.ok
+          ? ""
+          : result.error.message + " Reset or refresh the preview.",
+      );
+    }
+    setSwitching(false);
+  }
+  useEffect(
+    () => setMotion("running"),
+    [selection.observation?.target.instance],
+  );
   const editing = selection.mode === "edit";
   async function point(x: number, y: number) {
     const active = bridge.current;
@@ -168,6 +208,32 @@ export function LivePreview({
             ? "Development server stopped. Stop this preview and reopen the application."
             : "",
         );
+      if (
+        res.ok &&
+        server.instrumented &&
+        bridge.current?.inspection.available
+      ) {
+        const active = bridge.current;
+        const items = res.value.cases ?? [];
+        const result = await active.inspection.configure(items);
+        if (stopped) return;
+        if (active === bridge.current) {
+          setCases(result.ok ? items : []);
+          setPlay(
+            res.value.cases === null
+              ? "registry unavailable"
+              : result.ok
+                ? result.value
+                : "unavailable",
+          );
+        }
+      }
+      if (res.ok && server.instrumented)
+        await api.report?.(
+          server.session,
+          bridge.current?.expired() ? "unavailable" : observed.current,
+        );
+      if (stopped) return;
       if (res.ok && res.value.probe && server.instrumented) {
         const { request, receipt } = res.value.probe;
         const active = bridge.current;
@@ -181,11 +247,6 @@ export function LivePreview({
               : ".unverified"),
         );
       }
-      if (res.ok && server.instrumented)
-        await api.report?.(
-          server.session,
-          bridge.current?.expired() ? "unavailable" : observed.current,
-        );
       if (!stopped) timer = window.setTimeout(tick, 1000);
     }
     void tick();
@@ -337,6 +398,54 @@ export function LivePreview({
             motion hints
           </p>
           {view?.moving && <p>Motion observed</p>}
+          {server.instrumented && status === "Live" && (
+            <>
+              {["page", "component"].map((scope) => {
+                const items = cases.filter(
+                  (r) => r.scope === scope && r.route === view?.route,
+                );
+                return items.length ? (
+                  <div key={scope}>
+                    <b>
+                      {scope === "page" ? "Page states" : "Component states"}
+                    </b>
+                    {items.map((r) => (
+                      <button
+                        key={r.id}
+                        disabled={r.stale || switching || play !== "idle"}
+                        onClick={() => void playback(r)}
+                      >
+                        {r.label}
+                        {r.stale ? " · stale" : ""}
+                      </button>
+                    ))}
+                  </div>
+                ) : null;
+              })}
+              {play !== "idle" && (
+                <>
+                  <p>Scenario · {play}</p>
+                  <button disabled={switching} onClick={() => void playback()}>
+                    Reset scenario
+                  </button>
+                </>
+              )}
+              {editing && selection.observation && (
+                <button
+                  onClick={async () => {
+                    const target = selection.observation?.target.instance;
+                    if (!target) return;
+                    const result =
+                      await bridge.current?.inspection.motion(target);
+                    if (result?.ok) setMotion(result.value);
+                    else fail("No supported animation on this element.");
+                  }}
+                >
+                  {motion === "paused" ? "Resume motion" : "Pause motion"}
+                </button>
+              )}
+            </>
+          )}
           {!!view?.scenarios.length && <b>App scenarios</b>}
           {view?.scenarios.map((s, i) => (
             <button key={i} onClick={() => navigate(s)}>

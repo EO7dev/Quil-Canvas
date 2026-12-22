@@ -77,6 +77,7 @@ window.addEventListener("unhandledrejection", failed);
 hot.on("vite:error", failed);
 hot.on("vite:beforeUpdate", () => {
   clear();
+  inspection.rollback();
   phase = "rebuilding";
   report();
 });
@@ -225,7 +226,7 @@ async function receive(data, port) {
   if (data.kind === "inspection") {
     const response =
       data.generation === generation
-        ? inspection.request(data)
+        ? await inspection.request(data)
         : { error: "STALE_TARGET" };
     port.postMessage({
       kind: "inspected",

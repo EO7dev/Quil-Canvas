@@ -50,6 +50,8 @@ const selection = z.strictObject({
     )
     .max(32),
   moving: z.boolean(),
+  identity: z.enum(["mounted", "uncertain", "declared"]),
+  geometry: z.enum(["exact", "derived", "unstable", "approximate"]),
   computed: z.partialRecord(
     z.enum([
       "width",
@@ -72,6 +74,9 @@ const selection = z.strictObject({
   ),
 });
 const tools = {
+  activate_scenario: z.literal("verified"),
+  verify_scenario: z.literal("verified"),
+  reset_scenario: z.literal("restored"),
   get_selection: selection.nullable(),
   inspect_element: selection,
   get_view_context: context,
@@ -91,10 +96,10 @@ export function inspectionChannel() {
     job?.finish("STALE_TARGET");
     poll?.finish(null);
   }
-  function ask(session, tool, instance) {
+  function ask(session, tool, instance, scenario) {
     if (!Object.hasOwn(tools, tool)) reject("UNSUPPORTED");
     if (job) reject("BUSY");
-    const query = { request: crypto.randomUUID(), tool, instance };
+    const query = { request: crypto.randomUUID(), tool, instance, scenario };
     return new Promise((resolve, fail) => {
       const timer = setTimeout(() => finish("BRIDGE_UNAVAILABLE"), 2200);
       function finish(code, value) {
@@ -135,6 +140,9 @@ export function inspectionChannel() {
         "BRIDGE_UNAVAILABLE",
         "UNSUPPORTED",
         "TIMEOUT",
+        "RESET_FAILED",
+        "UNVERIFIED",
+        "WRONG_ROUTE",
         "BUSY",
       ].includes(reply.error)
     )

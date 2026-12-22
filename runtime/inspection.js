@@ -1,6 +1,6 @@
 // Lives inside the guest module. No DOM markers or source authority are added.
 function createInspection(send, live) {
-  const ids = new WeakMap(),
+  let ids = new WeakMap(),
     refs = new Map(),
     history = new WeakMap();
   let opaque = [],
@@ -24,20 +24,29 @@ function createInspection(send, live) {
     "width height min-width min-height max-width max-height box-sizing margin-top margin-right margin-bottom margin-left padding-top padding-right padding-bottom padding-left row-gap column-gap overflow-x overflow-y display position top right bottom left flex-direction flex-wrap flex-grow flex-shrink flex-basis align-items align-self justify-content justify-self grid-template-columns grid-template-rows grid-column grid-row font-family font-size font-weight line-height letter-spacing text-align color background-color background-image border-top border-right border-bottom border-left border-radius box-shadow opacity transform".split(
       " ",
     );
-  const keyFields = [
-    "data-quil-key",
-    "data-key",
-    "data-index",
-    "aria-rowindex",
-    "aria-posinset",
-  ];
-  const keySelector = keyFields.map((k) => "[" + k + "]").join(",");
-  function keyOf(el) {
-    const owner = el.closest(keySelector);
-    return owner
-      ? JSON.stringify(keyFields.map((k) => owner.getAttribute(k)))
-      : null;
+  const identity = createIdentity();
+  let cases = [],
+    leaseTimer;
+  function renew() {
+    clearTimeout(leaseTimer);
+    leaseTimer = setTimeout(() => {
+      cases = [];
+      playback.reset();
+      if (identity.configure([])) revoke();
+    }, 6000);
   }
+  function revoke() {
+    playback.resume();
+    state++;
+    refs.clear();
+    ids = new WeakMap();
+    lost = !!selection;
+    selection = hover = flash = null;
+    size.disconnect();
+    schedule();
+  }
+  const playback = createPlayback(revoke);
+  addEventListener("pagehide", playback.reset);
   function site(el) {
     const marker = el.getAttribute("data-quil-site");
     return marker && /^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(marker)
@@ -50,7 +59,7 @@ function createInspection(send, live) {
   };
   function identify(el) {
     let record = ids.get(el);
-    const key = keyOf(el);
+    const key = identity.key(el);
     if (
       !record ||
       key !== record.key ||
@@ -110,7 +119,7 @@ function createInspection(send, live) {
       state,
       routeInstance,
       viewport: { width: innerWidth, height: innerHeight },
-      scenario: scenario?.slice(0, 80) || null,
+      scenario: playback.id() ?? (scenario?.slice(0, 80) || null),
     };
   }
   function observe(el) {
@@ -159,7 +168,9 @@ function createInspection(send, live) {
       states.push(signal);
     const animated = motionOf(el);
     const parentBounds = parent ? box(parent) : null;
+    const layoutEvidence = measureLayout(el, css, parent, parentCSS, animated);
     const geometry = JSON.stringify([
+      layoutEvidence,
       bounds,
       parentBounds,
       innerWidth,
@@ -194,32 +205,6 @@ function createInspection(send, live) {
       !el.closest("input,textarea,select,[contenteditable],[data-quil-private]")
         ? el.firstChild.data.slice(0, 160)
         : null;
-    // A single, untransformed grid track has a measurable content box.
-    let cell = null;
-    if (
-      parentCSS?.display === "grid" &&
-      /^\d+(\.\d+)?px$/.test(parentCSS.gridTemplateColumns) &&
-      /^\d+(\.\d+)?px$/.test(parentCSS.gridTemplateRows) &&
-      parentCSS.transform === "none" &&
-      parentBounds.width === parent.offsetWidth &&
-      ["normal", "start", "stretch"].includes(parentCSS.justifyContent) &&
-      ["normal", "start", "stretch"].includes(parentCSS.alignContent)
-    ) {
-      cell = {
-        x:
-          parentBounds.x +
-          parent.clientLeft +
-          parseFloat(parentCSS.paddingLeft) -
-          parent.scrollLeft,
-        y:
-          parentBounds.y +
-          parent.clientTop +
-          parseFloat(parentCSS.paddingTop) -
-          parent.scrollTop,
-        width: parseFloat(parentCSS.gridTemplateColumns),
-        height: parseFloat(parentCSS.gridTemplateRows),
-      };
-    }
     return {
       target: target(el),
       tag: el.localName,
@@ -229,7 +214,8 @@ function createInspection(send, live) {
       parent: ancestors[0]?.instance ?? null,
       parentDisplay: parentCSS?.display ?? null,
       parentBounds,
-      cell,
+      ...layoutEvidence,
+      identity: identity.confidence(el),
       text,
       states,
       animated,
@@ -248,12 +234,24 @@ function createInspection(send, live) {
       const css = getComputedStyle(p),
         b = p.getBoundingClientRect();
       if (css.overflowX !== "visible") {
-        left = Math.max(left, b.left);
-        right = Math.min(right, b.right);
+        const scale = p.offsetWidth ? b.width / p.offsetWidth : 1;
+        left = Math.max(left, b.left + (p.clientLeft || 0) * scale);
+        right = Math.min(
+          right,
+          p.offsetWidth
+            ? b.left + (p.clientLeft + p.clientWidth) * scale
+            : b.right,
+        );
       }
       if (css.overflowY !== "visible") {
-        top = Math.max(top, b.top);
-        bottom = Math.min(bottom, b.bottom);
+        const scale = p.offsetHeight ? b.height / p.offsetHeight : 1;
+        top = Math.max(top, b.top + (p.clientTop || 0) * scale);
+        bottom = Math.min(
+          bottom,
+          p.offsetHeight
+            ? b.top + (p.clientTop + p.clientHeight) * scale
+            : b.bottom,
+        );
       }
     }
     const x = Math.max(left, rect.x),
@@ -270,6 +268,7 @@ function createInspection(send, live) {
     if (!active || !live()) return;
     const node = lookup(selection);
     if (selection && !node) {
+      playback.resume();
       lost = true;
       selection = null;
       size.disconnect();
@@ -307,6 +306,7 @@ function createInspection(send, live) {
     refresh();
   }
   function choose(el) {
+    playback.resume();
     lost = false;
     selection = el ? identify(el) : null;
     hover = flash = null;
@@ -318,6 +318,7 @@ function createInspection(send, live) {
     force();
   }
   function reset() {
+    playback.reset();
     mode = "interact";
     lost = false;
     opaque = [];
@@ -359,6 +360,15 @@ function createInspection(send, live) {
       }
     }
     for (const r of records) {
+      if (r.type === "attributes" && identity.relevant(r.attributeName)) {
+        for (const [id, ref] of refs) {
+          const el = ref.deref();
+          if (el && r.target.contains(el)) {
+            refs.delete(id);
+            ids.delete(el);
+          }
+        }
+      }
       for (const removed of r.removedNodes) {
         if (removed.nodeType !== 1) continue;
         // Retire detached trees even when reinserted before the next frame.
@@ -476,6 +486,31 @@ function createInspection(send, live) {
       return { error: "STALE_TARGET" };
     const el = lookup(m.instance);
     switch (m.action) {
+      case "configure":
+        renew();
+        cases = m.cases;
+        if (identity.configure(cases)) revoke();
+        playback.reconcile(cases);
+        return { value: playback.status() ?? "idle" };
+      case "activate_scenario":
+      case "verify_scenario": {
+        const scenario = cases.find(
+          (r) =>
+            r.kind &&
+            !r.stale &&
+            r.version === m.scenario?.version &&
+            r.id === m.scenario?.id,
+        );
+        if (!scenario) return { error: "STALE_TARGET" };
+        renew();
+        return playback.run({ ...m, scenario }, el);
+      }
+      case "reset_scenario":
+        return playback.run(m, el);
+      case "motion":
+        return m.instance === selection
+          ? playback.run(m, lookup(selection))
+          : { error: "STALE_TARGET" };
       case "mode":
         if (!["edit", "interact"].includes(m.mode))
           return { error: "INVALID_INPUT" };
@@ -526,6 +561,7 @@ function createInspection(send, live) {
   }
   return {
     request,
+    rollback: playback.reset,
     lookup,
     navigation,
     context,

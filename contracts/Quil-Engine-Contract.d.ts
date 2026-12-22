@@ -1,4 +1,4 @@
-/** Quil Canvas • MVP engine contract 0.7 • Live inspection.
+/** Quil Canvas • MVP engine contract 0.8 • Reproducible states and layout evidence.
  * Public application surface: QuilEngine. Everything else is a data type or
  * an internal port. Use runtime validation at every process boundary.
  */
@@ -50,6 +50,7 @@ export type Code =
   | "TIMEOUT"
   | "HISTORY_EMPTY"
   | "HISTORY_CONFLICT"
+  | "RESET_FAILED" | "UNVERIFIED" | "WRONG_ROUTE"
   | "INTERNAL";
 export interface Fault {
   readonly module: Module;
@@ -187,6 +188,10 @@ export interface LiveContext {
   readonly scenario: string | null;
 }
 export interface LiveObservation extends Observation {
+  readonly corners: readonly Point[] | null;
+  readonly identity: "declared" | "uncertain" | "mounted";
+  readonly confidence: "exact" | "derived" | "approximate" | "unstable";
+  readonly flex: { direction: string; wrap: string; siblings: number } | null;
   readonly tag: string;
   readonly context: LiveContext;
   readonly ancestors: readonly { instance: InstanceId; tag: string }[];
@@ -492,6 +497,7 @@ export interface StudioProjects {
   listen(changed: (id: ProjectId) => void, offline: (message: string) => void, preview?: (project: ProjectId | null) => void): Unsubscribe;
 }
 export type StudioRequest =
+  | ["authorize_case", SessionId, string]
   | ["inspection", SessionId, string]
   | ["evidence", SessionId, string]
   | ["frame", SessionId, string]
@@ -518,16 +524,33 @@ export interface LiveServer {
   owned: boolean;
   instrumented?: boolean;
   bridge?: string;
+  cases?: RegisteredCase[] | null;
   probe?: { request: string; receipt: Receipt };
   origin: string;
   phase: "running" | "failed";
 }
+export type ScenarioAction = "activate_scenario" | "verify_scenario" | "reset_scenario";
+export interface RegisteredCase {
+  readonly id: string;
+  readonly version: string;
+  readonly stale: boolean;
+  readonly attribute?: string;
+  readonly label?: string;
+  readonly scope?: "page" | "component";
+  readonly route?: string;
+  readonly kind?: "route" | "fixture" | "network" | "props" | "story" | "store";
+  readonly adapter?: string;
+  readonly expected?: string;
+  readonly fixture?: string;
+}
 export interface InspectionQuery {
+  scenario?:RegisteredCase;
   request: string;
-  tool: "get_selection" | "inspect_element" | "get_view_context" | "highlight_element";
+  tool: ScenarioAction | "get_selection" | "inspect_element" | "get_view_context" | "highlight_element";
   instance?: string;
 }
 export interface StudioRuntime {
+  authorizeCase?(session: SessionId, id: string): Task<string>;
   inspection?(session: SessionId, payload: string): Task<InspectionQuery | null>;
   evidence?(session: SessionId, value: string): Task<void>;
   report?(session: SessionId, state: string): Task<void>;

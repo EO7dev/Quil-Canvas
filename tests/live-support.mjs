@@ -52,8 +52,8 @@ async function fixture(t, opts = {}) {
   const launch = async () => run("launch", id, (await review()).grant);
   return { root, id, write, pkg, run, review, launch, registry, host };
 }
-async function studio(t, root) {
-  const runtime = await startLocal(root);
+async function studio(t, root, options) {
+  const runtime = await startLocal(root, options);
   let browser;
   t.after(async () => {
     try {

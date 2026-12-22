@@ -1,6 +1,6 @@
 # Quil Canvas · Ten-module engine contract
 
-**Version 0.7 · Live inspection · 22 December 2026**
+**Version 0.8 · Registered scenarios and layout evidence · 22 December 2026**
 
 **Product promise.** Open a trusted local React application, select a rendered element, edit its appearance and see the real source change during the gesture. Release to save. Reopen the project outside Quil and see the same result.
 
@@ -8,7 +8,19 @@
 
 **Baseline.** [Quil-Canvas at 14e7673](https://github.com/EO7dev/Quil-Canvas/tree/14e7673a69be002b9899a3bbae1ef632c14c65d7) edits two known cards inside a bundled preview. It already demonstrates live width, radius, alignment, history and a checked file write. External projects, general source mapping and verified rebuilds are targets for this contract. The demo’s two IDs, 360px track and sizing limits belong to that example.
 
-## 0.7 · Live inspection
+## 0.8 · Registered scenarios and layout evidence
+
+[Plan](../docs/M03.5-Plan.md) · [Developer guide](../docs/M03.5-Verification.md)
+
+Rebuild host and studio together. Use X-Quil-Version 0.8 and MCP protocol capability 0.8. Ordinary attachments remain interaction-only. The browser never executes agent-supplied code.
+
+- Scenario registration is atomic and workspace-local. A registration contains named references, a literal route, scope, expected evidence and source revision dependencies. Recheck dependencies before playback. The agent discovers cases. Only an installed offline development provider may activate them. The browser may authorize a registered ID in the paired session. Activation grants no source permissions.
+- Only one scenario may run at once. Check a unique visible evidence marker twice after activation. Fail closed for unsupported providers, wrong routes, stale definitions, timeouts and unverified output. Reset aborts held requests, calls the provider restoration hook and checks the original evidence. A failed reset blocks further activation until reload. Navigation and rebuilds retire active overrides. No guarantee covers arbitrary application side effects.
+- Instance references retire on detach or observed changes to ancestor or self keys. Identity is mounted, declared or uncertain. An index alone never establishes logical identity. Keys stay in the guest. A declared identity does not imply safe source ownership.
+- Live observations carry bounds, optional corners, optional flex context, optional cell and geometry confidence. Exact applies to measured rectangles. Derived identifies supported layout calculations. Approximate and unstable evidence cannot grant edit permission. Motion controls target the selected element only.
+- MCP operations are quil.get_state_context, quil.register_scenarios, quil.register_identity, quil.list_scenarios, quil.activate_scenario, quil.verify_scenario, quil.reset_scenario and quil.remove_scenario. The private channel carries only the selected project and current session. The host authenticates browser requests independently. Keep the paired runtime running after an agent disconnect.
+
+## 0.7 · Live inspection (historical)
 
 [Delivery plan](../docs/M03-Plan.md). Both browser and local host require X-Quil-Version 0.7. Rebuild them together. An instrumented guest advertises inspection in the private handshake. An absent capability leaves interaction available. Only a current session may change mode. Edit intercepts selection gestures without source mutation. Interact restores application input. Neither transition reloads the document.
 
