@@ -24,7 +24,7 @@ async function fixture(t, opts = {}) {
   const write = (name, data) => writeFile(join(root, name), data);
   const pkg = JSON.stringify({
     name: "invoice",
-    scripts: { dev: "vite", other: "exit 1" },
+    scripts: { dev: opts.dev ?? "vite", other: "exit 1" },
     packageManager: "npm@11",
     dependencies: { vite: "*", react: "*", "react-dom": "*" },
   });
@@ -463,4 +463,288 @@ test("port handshake rejects stale and malformed evidence without trusting ambie
     bridge.dispose();
     channel.close();
   }
+});
+
+test("agent registers an instrumented external Vite and proves loaded revisions and mounted widths", async (t) => {
+  const { root, write } = await fixture(t);
+  const main = `import React from "react";
+ import {createRoot} from "react-dom/client";
+ import styled from "styled-components";
+ import emotion from "@emotion/styled";
+ import style from "./card.module.css";
+ import "./app.css";
+ const S=styled.article\`width: 257px;\`;
+ const E=emotion.article({width:"256px"});
+ function Card({size}){return <article style={{width:size}}>prop</article>}
+ createRoot(document.getElementById("root")).render(<>
+ <article className={style.card}>module</article>
+ <article className="token">variable</article>
+ <article className="w-[254px]">utility</article>
+ <article style={{width:255}}>inline</article>
+ <E>emotion</E><S>styled</S><Card size={258}/>
+ </>);`;
+  const moduleCSS = ".card{width:252px}";
+  const appCSS =
+    '@import "tailwindcss" source(none); @source inline("w-[254px]"); .token{--size:253px;width:var(--size)}';
+  await write("main.jsx", main);
+  await write("app.css", appCSS);
+  await write("card.module.css", moduleCSS);
+  const runtime = await startLocal(root);
+  t.after(() => runtime.stop());
+  const browser = await chromium.launch({
+    executablePath: process.env.CHROMIUM || "/usr/bin/chromium",
+  });
+  t.after(() => browser.close());
+  const p = await browser.newPage();
+  p.setDefaultTimeout(12000);
+  await p.goto(runtime.url);
+  await p.evaluate(async () => {
+    const api = window.quilProjects;
+    const [{ id }] = (await api.choose()).value;
+    await api.select(id, "npm");
+  });
+  const { project } = await runtime.agent("connect");
+  const { options, files } = await runtime.agent("get_context");
+  const { quilVite } = await import("../runtime/vite-bridge.mjs");
+  const tw = (await import("@tailwindcss/vite")).default;
+  const server = await createServer({
+    root,
+    plugins: [quilVite(options), tw()],
+    server: { host: "127.0.0.1", port: 0 },
+    logLevel: "silent",
+  });
+  t.after(() => server.close());
+  await server.listen();
+  const origin = "http://127.0.0.1:" + server.httpServer.address().port;
+  const a = await runtime.agent("register_runtime", { origin });
+  assert.equal(a.owned, false);
+  assert.equal(a.instrumented, true);
+  const { build } = await import("esbuild");
+  const js = await build({
+    entryPoints: ["src/engine/runtime/frame.ts"],
+    format: "iife",
+    globalName: "FrameTest",
+    bundle: true,
+    write: false,
+  });
+  await p.addScriptTag({ content: js.outputFiles[0].text });
+  p.on("pageerror", (e) => console.log(e.message));
+  await p.evaluate(async (project) => {
+    const s = (await window.quilProjects.runtime.recover(project)).value;
+    const iframe = document.createElement("iframe");
+    iframe.src = s.origin;
+    iframe.style.cssText = "position:fixed;top:0;left:0;z-index:500";
+    iframe.width = "800";
+    iframe.height = "600";
+    iframe.onload = () => {
+      window.bridge = FrameTest.connectFrame(
+        s,
+        iframe.contentWindow,
+        (v) => (window.view = v),
+      );
+    };
+    document.body.appendChild(iframe);
+    window.check = async (after, appearance, ms) =>
+      window.bridge.awaitRender(
+        s.session,
+        {
+          project,
+          command: crypto.randomUUID(),
+          transaction: crypto.randomUUID(),
+          before: { file: after.file, revision: "old" },
+          after,
+          appearance,
+        },
+        ms,
+      );
+  }, project);
+  await p.waitForFunction(() => window.view?.state === "live");
+  const f = p.frames().find((f) => f.url().startsWith(origin));
+  const rows = await f.locator("article").evaluateAll((nodes) =>
+    nodes.map((el) => ({
+      instance: el.dataset.quilSite,
+      width: el.offsetWidth,
+      className: [...el.classList].at(-1),
+    })),
+  );
+  assert.deepEqual(
+    rows.map((r) => r.width),
+    [252, 253, 254, 255, 256, 257, 258],
+  );
+  const check = (i, overrides = {}, ms = 650) =>
+    p.evaluate(
+      (args) => window.check(...args),
+      [
+        files.find(
+          (x) =>
+            x.path ===
+            (i === 0 ? "card.module.css" : i === 1 ? "app.css" : "main.jsx"),
+        ),
+        { ...rows[i], ...overrides },
+        ms,
+      ],
+    );
+  for (const [i, row] of rows.entries()) {
+    assert.ok(row.instance, JSON.stringify(row));
+    const result = await check(
+      i,
+      i === 1
+        ? { variable: "--size" }
+        : i === 3 || i === 6
+          ? { inline: true }
+          : {},
+    );
+    assert.ok(
+      result.ok,
+      JSON.stringify({
+        i,
+        result,
+        entries: await f.evaluate(() =>
+          [...(globalThis.__quilLoaded ?? [])].map(([k, v]) => [
+            k,
+            v.revision,
+            v.style?.dataset.viteDevId,
+          ]),
+        ),
+      }),
+    );
+  }
+  for (const mismatch of [
+    { width: 333 },
+    { className: "dropped" },
+    { peers: [{ instance: rows[3].instance, width: 777 }] },
+    { variable: "--missing" },
+  ])
+    assert.equal((await check(0, mismatch, 250)).ok, false);
+  await f
+    .locator("article")
+    .first()
+    .evaluate((el) => el.style.setProperty("width", "277px", "important"));
+  assert.equal((await check(0, {}, 300)).ok, false);
+  await f
+    .locator("article")
+    .first()
+    .evaluate((el) => el.after(el.cloneNode(true)));
+  assert.equal((await check(0, {}, 300)).ok, false);
+  await p.evaluate(
+    (session) => window.quilProjects.runtime.stop(session),
+    a.session,
+  );
+  assert.ok((await fetch(origin)).ok);
+});
+
+test("cooperative promotion reaches a paired browser, verification requires fresh matching evidence", async (t) => {
+  const { root } = await fixture(t);
+  const state = await mkdtemp(resolve(".test-log-"));
+  t.after(() => rm(state, { recursive: true, force: true }));
+  const runtime = await startLocal(root, { writes: true, state });
+  t.after(() => runtime.stop());
+  const browser = await chromium.launch({
+    executablePath: process.env.CHROMIUM || "/usr/bin/chromium",
+  });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  page.setDefaultTimeout(10000);
+  await page.goto(runtime.url);
+  for (const name of [
+    "Open project",
+    "Inspect npm",
+    "Review dev",
+    "Approve and start",
+  ])
+    await page.getByRole("button", { name, exact: true }).click();
+  await page.getByText("Live", { exact: true }).waitFor();
+  const article = page
+    .frameLocator('iframe[title="Imported application"]')
+    .locator("article");
+  const instance = await article.getAttribute("data-quil-site");
+  const call = async (tool, args = {}) => {
+    for (let i = 0; i < 50; i++) {
+      try {
+        return await runtime.agent(tool, args);
+      } catch (e) {
+        if (
+          !["BUSY", "STALE_REVISION"].includes(e.reason ?? e.fault?.code) ||
+          tool === "submit_patch"
+        )
+          throw e;
+      }
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    throw Error("Workspace failed to refresh " + tool);
+  };
+  await call("connect");
+  const { change } = await call("begin_change", {
+    path: "app.css",
+    revision: hash(css),
+  });
+  const saved = await call("submit_patch", {
+    change,
+    content: "article{width:321px}",
+  });
+  assert.equal(saved.render, "unverified");
+  await article.evaluate(
+    (el) =>
+      new Promise((resolve, reject) => {
+        const timer = setTimeout(() => reject(Error("HMR failed")), 4500);
+        function tick() {
+          if (el.offsetWidth === 321) {
+            clearTimeout(timer);
+            resolve();
+          } else requestAnimationFrame(tick);
+        }
+        tick();
+      }),
+  );
+  async function verify(width) {
+    const queued = await call("verify", {
+      change,
+      appearance: { instance, width },
+    });
+    assert.equal(queued.result, "pending");
+    for (let i = 0; i < 30; i++) {
+      await new Promise((r) => setTimeout(r, 200));
+      const proof = await call("verify", { change });
+      if (proof.result !== "pending") return proof;
+    }
+    throw Error("unanswered probe");
+  }
+  assert.equal((await verify(321)).exact, true);
+  assert.equal((await verify(322)).result, "unverified");
+});
+
+test("Vite launch options are allowlisted, explicit and never evaluated", async (t) => {
+  const { viteLaunch } = await import("../runtime/launch.mjs");
+  assert.deepEqual(
+    viteLaunch(
+      "vite serve --port=4200 --mode stage --host 127.0.0.1 --strictPort",
+    ),
+    { port: 4200, mode: "stage" },
+  );
+  for (const script of [
+    "vite --host",
+    "vite --host=0.0.0.0",
+    "vite --port 65536",
+    "vite --port 80",
+    "vite --mode local",
+    "vite --mode ../prod",
+    "vite --open",
+    "vite --port 4200 --port 4201",
+    "vite && echo bad",
+    "vite;exit",
+    "vite dev\nexit",
+    "vite --strictPort=false",
+    "vite --config ./other",
+  ]) {
+    assert.equal(viteLaunch(script), undefined, script);
+  }
+  const { write, launch, registry, id } = await fixture(t, {
+    dev: "vite --mode staging --host=127.0.0.1 --strictPort",
+  });
+  await write(
+    "vite.config.mjs",
+    'export default ({mode})=>{if(mode!=="staging")throw Error("mode");return {}}',
+  );
+  ok(await registry.port.rescan(id));
+  assert.equal((await launch()).instrumented, true);
 });

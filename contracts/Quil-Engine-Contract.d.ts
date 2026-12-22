@@ -471,14 +471,17 @@ export interface StudioProjects {
   select(id: ProjectId, manager?: Manager): Task<Catalog>;
   rescan(id: ProjectId): Task<Catalog>;
   close(): Task<void>;
-  listen(changed: (id: ProjectId) => void, offline: (message: string) => void): Unsubscribe;
+  listen(changed: (id: ProjectId) => void, offline: (message: string) => void, preview?: (project: ProjectId | null) => void): Unsubscribe;
 }
 export type StudioRequest =
+  | ["evidence", SessionId, string]
+  | ["frame", SessionId, string]
   | ["review", ProjectId, string] | ["launch", ProjectId, Id<"launch-grant">]
   | ["attach", ProjectId, string] | ["recover", ProjectId] | ["status", SessionId] | ["stop", SessionId]
   | ["pair"] | ["changes"] | ["choose"] | ["close"]
   | ["select", ProjectId, Manager | null] | ["rescan", ProjectId];
 export interface StudioChange {
+  readonly preview: ProjectId | null;
   readonly cursor: number;
   readonly project: ProjectId | null;
 }
@@ -495,10 +498,14 @@ export interface LiveServer {
   session: SessionId;
   owned: boolean;
   instrumented?: boolean;
+  bridge?: string;
+  probe?: { request: string; receipt: Receipt };
   origin: string;
   phase: "running" | "failed";
 }
 export interface StudioRuntime {
+  evidence?(session: SessionId, value: string): Task<void>;
+  report?(session: SessionId, state: string): Task<void>;
   review(id: ProjectId, script: string): Task<LaunchReview>;
   launch(id: ProjectId, grant: LaunchReview["grant"]): Task<LiveServer>;
   attach(id: ProjectId, origin: string): Task<LiveServer>;
@@ -521,6 +528,7 @@ export interface AgentPatch {
   content: string;
 }
 export interface Promotion {
+  path: string;
   state: "saved";
   receipt: Receipt;
   render: "unverified";

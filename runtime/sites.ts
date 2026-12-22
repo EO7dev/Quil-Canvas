@@ -20,7 +20,7 @@ export async function mark(
     return;
   const sources = openSources(root, [name]);
   try {
-    const tool = developmentPlugin(sources);
+    const tool = developmentPlugin(sources, false, undefined, false, true);
     const transform = tool.plugin.transform;
     if (typeof transform === "function")
       return await transform.call(context, code, id, options);

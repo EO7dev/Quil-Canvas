@@ -28,14 +28,18 @@
     "start:desktop": "npm run build && electron .",
     "check:local": "node --test tests/local.mjs",
     "check:runtime": "node --test tests/runtime.mjs",
-    "check:runtime-samples": "node --test tests/runtime-samples.mjs"
+    "check:runtime-samples": "node --test tests/runtime-samples.mjs",
+    "check:coordination": "node --test tests/coordination.mjs",
+    "check:ownership": "node --test tests/process-tree.mjs"
   },
   "dependencies": {
     "@fontsource/inter": "5.3.2",
+    "@modelcontextprotocol/sdk": "1.32.3",
     "lucide-react": "1.94.0",
     "postcss": "8.5.35",
     "react": "19.3.1",
-    "react-dom": "19.3.1"
+    "react-dom": "19.3.1",
+    "zod": "4.6.7"
   },
   "devDependencies": {
     "@babel/parser": "7.29.21",

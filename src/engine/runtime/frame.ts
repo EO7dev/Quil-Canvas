@@ -60,6 +60,7 @@ export function connectFrame(
     disposed = false;
   let last = Date.now(),
     draft: Draft | undefined;
+  let interrupted: Draft | undefined;
   const retired = new Set<string>();
   const pending = new Map<
     string,
@@ -119,6 +120,7 @@ export function connectFrame(
     port.postMessage(message);
   }
   function invalidate() {
+    if (draft) interrupted = structuredClone(draft);
     clear();
     proof?.cancel();
     for (const item of pending.values()) item.finish(stale());
@@ -199,6 +201,7 @@ export function connectFrame(
   target.postMessage(
     {
       kind: "quil-connect",
+      bridge: server.bridge,
       project: server.project,
       session: server.session,
       challenge,
@@ -285,6 +288,7 @@ export function connectFrame(
       const expected = { ...frame },
         request = uid(),
         applied = { ...receipt.after },
+        appearance = structuredClone(receipt.appearance),
         transaction = receipt.transaction;
       return new Promise((resolve) => {
         const finish = (result: Result<RenderProof>) => {
@@ -296,6 +300,7 @@ export function connectFrame(
         const check = () =>
           port.postMessage({
             kind: "prove",
+            appearance,
             doc: expected.document,
             route: view?.route,
             command: receipt.command,
@@ -320,6 +325,11 @@ export function connectFrame(
               m.transaction === transaction &&
               m.file === applied.file &&
               m.revision === applied.revision &&
+              (!appearance ||
+                (m.instance === appearance.instance &&
+                  m.width === appearance.width &&
+                  typeof m.output === "string" &&
+                  /^[a-f0-9]{64}$/.test(m.output))) &&
               frame &&
               sameFrame(expected, frame) &&
               ready()
@@ -336,6 +346,7 @@ export function connectFrame(
   };
   return {
     ...operations,
+    interruptedDraft: () => structuredClone(interrupted),
     invalidate,
     expired: () => Date.now() - last > 2600,
     dispose() {

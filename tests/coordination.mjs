@@ -1,0 +1,275 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import {
+  mkdtemp,
+  readFile,
+  writeFile,
+  rm,
+  symlink,
+  link,
+  unlink,
+  mkdir,
+  readdir,
+} from "node:fs/promises";
+import { resolve, join } from "node:path";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import { createRegistry } from "../dist/project.cjs";
+import { coordinator } from "../runtime/coordination.mjs";
+import { hash } from "../src/engine/project/disk.ts";
+import { writeFileSync } from "node:fs";
+
+async function fixture(t, opts = {}) {
+  const base = await mkdtemp(resolve(".test-coordination-")),
+    root = join(base, "app"),
+    state = join(base, "state");
+  t.after(() => rm(base, { recursive: true, force: true }));
+  await mkdir(root);
+  await writeFile(
+    join(root, "package.json"),
+    JSON.stringify({
+      name: "ledger",
+      scripts: { dev: "vite" },
+      packageManager: "npm@11",
+      dependencies: { vite: "*", react: "*", "react-dom": "*" },
+    }),
+  );
+  await writeFile(join(root, "index.html"), '<div id="root"></div>');
+  await writeFile(join(root, "main.jsx"), "export default 1");
+  await writeFile(join(root, "app.css"), "article{}");
+  const registry = createRegistry();
+  t.after(() => registry.shutdown());
+  const [{ id }] = (
+    await registry.port.discover((await registry.grant(root)).value)
+  ).value;
+  assert.ok((await registry.port.selectWorkspace(id, "npm")).ok);
+  const c = coordinator(registry, () => id, { state, ...opts });
+  return {
+    base,
+    root,
+    state,
+    id,
+    c,
+    registry,
+    read: () => readFile(join(root, "main.jsx"), "utf8"),
+    reserve: () => c.begin("main.jsx", hash("export default 1")).change,
+  };
+}
+test("scoped reservations, bounded changes, stale writes, replay and independent progress", async (t) => {
+  let now = 0;
+  const { root, c, registry, id, reserve, read } = await fixture(t, {
+    now: () => now,
+  });
+  for (const path of [
+    "../main.jsx",
+    "/etc/passwd",
+    "package.json",
+    "main.jsx\0",
+    ".git/index",
+    "main.jsx/../main.jsx",
+  ])
+    assert.throws(() => c.begin(path, hash("")), /OUTSIDE_ROOT/);
+  assert.throws(() => c.begin("main.jsx", hash("old")), /STALE_REVISION/);
+  const first = reserve();
+  assert.throws(reserve, /BUSY/);
+  now = 300000;
+  await assert.rejects(c.submit(first, "x"), /STALE_CHANGE/);
+  for (const body of [null, "\ud800", "a\0", "a".repeat(524289)])
+    await assert.rejects(c.submit(reserve(), body), /INVALID_PATCH/);
+  await assert.rejects(c.submit(reserve(), "export default 1"), /NO_CHANGE/);
+  const pending = reserve(),
+    other = c.begin("app.css", hash("article{}"));
+  await writeFile(join(root, "main.jsx"), "external");
+  await assert.rejects(c.submit(pending, "overwrite"), /STALE_REVISION/);
+  assert.equal(await read(), "external");
+  const start = performance.now();
+  const result = await c.submit(other.change, "article{width:30px}");
+  console.log("promotion ms", performance.now() - start);
+  assert.equal(result.receipt.after.revision, hash("article{width:30px}"));
+  assert.equal(result.render, "unverified");
+  await assert.rejects(c.submit(other.change, "duplicate"), /STALE_CHANGE/);
+  assert.ok((await registry.port.rescan(id)).ok);
+  assert.equal(await read(), "external");
+});
+test("replaced targets and hard links never write outside", async (t) => {
+  for (const create of [link, symlink]) {
+    const { root, base, c, reserve } = await fixture(t);
+    const change = reserve(),
+      external = join(base, "external"),
+      file = join(root, "main.jsx");
+    await writeFile(external, "export default 1");
+    await unlink(file);
+    await create(external, file);
+    await assert.rejects(c.submit(change, "forbidden"), /OUTSIDE_ROOT/);
+    assert.equal(await readFile(external, "utf8"), "export default 1");
+  }
+});
+test("lost acknowledgement, concurrent edit during staging and crash reconciliation", async (t) => {
+  for (const phase of ["staged", "renamed", "race"]) {
+    const { root, c, reserve, read } = await fixture(t, {
+      checkpoint(point) {
+        if (phase === "race" && point === "staged")
+          writeFileSync(join(root, "main.jsx"), "external");
+        if (phase === point) throw Error("interrupted");
+      },
+    });
+    await assert.rejects(
+      c.submit(reserve(), "updated"),
+      new RegExp(
+        {
+          race: "RECOVERY_REQUIRED",
+          staged: "CHECK_DISK",
+          renamed: "SAVED_RESPONSE_LOST",
+        }[phase],
+      ),
+    );
+    assert.equal(
+      await read(),
+      { race: "external", staged: "export default 1", renamed: "updated" }[
+        phase
+      ],
+    );
+    assert.ok(!(await readdir(root)).some((p) => p.endsWith(".tmp")));
+  }
+  for (const text of ["export default 1", "after", "unexpected"]) {
+    const { root, c, state } = await fixture(t);
+    const dir = join(state, hash(root));
+    await mkdir(dir, { recursive: true });
+    await writeFile(
+      join(dir, "pending.json"),
+      JSON.stringify({
+        root: hash(root),
+        path: "main.jsx",
+        change: crypto.randomUUID(),
+        before: hash("export default 1"),
+        after: hash("after"),
+        pid: 2147483647,
+      }),
+    );
+    await writeFile(join(root, "main.jsx"), text);
+    if (text === "unexpected") assert.throws(c.recover, /RECOVERY_REQUIRED/);
+    else
+      assert.equal(
+        c.recover().outcome,
+        text === "after" ? "saved" : "unchanged",
+      );
+  }
+});
+for (const write of [false, true])
+  test(
+    "real stdio MCP client with paired studio, cooperative=" + write,
+    async (t) => {
+      const { root, read, base } = await fixture(t);
+      const client = new Client({ name: "agent", version: "1" });
+      const transport = new StdioClientTransport({
+        command: process.execPath,
+        args: ["runtime/mcp.mjs", root, ...(write ? ["--cooperative"] : [])],
+        stderr: "pipe",
+        env: { ...process.env, HOME: base },
+      });
+      t.after(() => client.close());
+      const url = new Promise((resolve) =>
+        transport.stderr.on("data", (chunk) => {
+          const match = chunk
+            .toString()
+            .match(/http:\/\/127\.0\.0\.1:\d+\/#quil=\d+\.[a-f0-9]{64}/);
+          if (match) resolve(new URL(match[0]));
+        }),
+      );
+      await client.connect(transport);
+      assert.equal((await client.listTools()).tools.length, 10);
+      const tool = async (name, args = {}) => {
+        const r = await client.callTool({
+          name: "quil." + name,
+          arguments: args,
+        });
+        const text = r.content[0].text;
+        return r.isError ? text : JSON.parse(text);
+      };
+      assert.equal(await tool("connect"), "SELECT_PROJECT_IN_STUDIO");
+      const { origin, hash: fragment } = await url;
+      let token = fragment.split(".").at(-1);
+      const rpc = async (args) =>
+        (
+          await fetch(origin + "/rpc", {
+            method: "POST",
+            headers: {
+              Origin: origin,
+              "X-Quil-Version": "0.6",
+              Authorization: "Bearer " + token,
+              "Content-Type": "application/json",
+            },
+            body: JSON.stringify(args),
+          })
+        ).json();
+      token = (await rpc(["pair"])).token;
+      const [{ id }] = (await rpc(["choose"])).value;
+      assert.ok((await rpc(["select", id, "npm"])).ok);
+      assert.equal((await tool("connect")).project, id);
+      const { files } = await tool("get_context");
+      const { path, revision } = files.find((f) => f.path === "main.jsx");
+      assert.equal(
+        typeof (await tool("begin_change", { path, revision, extra: true })),
+        "string",
+      );
+      assert.equal(
+        await tool("register_runtime", { origin: "https://example.com" }),
+        "INVALID_INPUT",
+      );
+      const held = await tool("begin_change", { path, revision });
+      if (write) {
+        const patch = { change: held.change, content: "export default 3" };
+        assert.equal((await tool("submit_patch", patch)).state, "saved");
+        assert.equal(await tool("submit_patch", patch), "STALE_CHANGE");
+        assert.equal(await read(), patch.content);
+      } else assert.equal(held, "READ_ONLY");
+      assert.equal((await tool("verify")).render, "unverified");
+      await tool("disconnect");
+      assert.equal(await tool("get_context"), "CONNECT_REQUIRED");
+    },
+  );
+import { isolatedChange } from "../runtime/isolated.mjs";
+test(
+  "Linux worker cannot modify canonical files, inherit secrets, contact the host or promote without approval",
+  { skip: process.platform !== "linux" || process.arch !== "x64" },
+  async (t) => {
+    const { root, c, read } = await fixture(t);
+    const argv = [
+      "/bin/sh",
+      "-ec",
+      'test -z "$QUIL_PRIVATE"; test ! -e "$1"; if echo bypass > "$1";then exit 4;fi; if /usr/bin/python3 -c "import socket; socket.socket()";then exit 5;fi; printf approved > main.jsx',
+      "worker",
+      join(root, "main.jsx"),
+    ];
+    process.env.QUIL_PRIVATE = "must not leak";
+    try {
+      await assert.rejects(
+        isolatedChange(c, "main.jsx", argv, () => false),
+        /CANCELLED/,
+      );
+      assert.equal(await read(), "export default 1");
+      await assert.rejects(
+        isolatedChange(c, "main.jsx", ["/bin/false"], () => true),
+        /WORKER_OR_ISOLATION_FAILED/,
+      );
+      await assert.rejects(
+        isolatedChange(
+          c,
+          "main.jsx",
+          ["/bin/sh", "-ec", "rm main.jsx; ln -s /etc/passwd main.jsx"],
+          () => true,
+        ),
+      );
+      const result = await isolatedChange(
+        c,
+        "main.jsx",
+        argv,
+        (review) => review.after === "approved",
+      );
+      assert.equal(result.state, "saved");
+      assert.equal(await read(), "approved");
+    } finally {
+      delete process.env.QUIL_PRIVATE;
+    }
+  },
+);
