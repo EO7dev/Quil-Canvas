@@ -292,3 +292,58 @@ test(
     }
   },
 );
+
+import { spawnSync } from "node:child_process";
+test(
+  "a killed writer leaves recoverable disk state and no unclaimed candidate",
+  { skip: process.platform === "win32" },
+  async (t) => {
+    for (const phase of ["staged", "renamed", "tampered"]) {
+      const { root, state, c, read } = await fixture(t);
+      const result = spawnSync(
+        process.execPath,
+        [
+          "--input-type=module",
+          "-e",
+          `
+    import {createRegistry} from './dist/project.cjs';
+    import {coordinator} from './runtime/coordination.mjs';
+    import {hash} from './src/engine/project/disk.ts';
+    const [root,state,phase]=process.argv.slice(1);
+    const reg=createRegistry();
+    const [{id}]=(await reg.port.discover((await reg.grant(root)).value)).value;
+    await reg.port.selectWorkspace(id,"npm");
+    const c=coordinator(reg,()=>id,{state,checkpoint(point){if(point===phase)process.kill(process.pid,'SIGKILL')}});
+    await c.submit(c.begin("main.jsx",hash("export default 1")).change,"export default 2");
+  `,
+          root,
+          state,
+          phase === "tampered" ? "staged" : phase,
+        ],
+        { timeout: 10000, encoding: "utf8" },
+      );
+      assert.equal(result.signal, "SIGKILL", result.stderr);
+      if (phase === "tampered") {
+        const candidate = join(
+          root,
+          (await readdir(root)).find((name) => name.endsWith(".tmp")),
+        );
+        await writeFile(candidate, "unrelated");
+        assert.throws(c.recover, /RECOVERY_REQUIRED/);
+        assert.equal(await readFile(candidate, "utf8"), "unrelated");
+        assert.equal(await read(), "export default 1");
+        continue;
+      }
+      assert.equal(
+        c.recover().outcome,
+        phase === "staged" ? "unchanged" : "saved",
+      );
+      assert.equal(
+        await read(),
+        phase === "staged" ? "export default 1" : "export default 2",
+      );
+      assert.ok(!(await readdir(root)).some((name) => name.endsWith(".tmp")));
+      assert.equal(c.recover(), undefined);
+    }
+  },
+);

@@ -55,6 +55,25 @@ function journal(root, state) {
         : revision === entry.after
           ? "saved"
           : null;
+    // A process killed between staging and rename leaves a private candidate.
+    // Reclaim only a complete, unmodified candidate belonging to this entry.
+    const stage = join(
+      dirname(join(root, entry.path)),
+      ".quil-" + entry.change + ".tmp",
+    );
+    const st = lstatSync(stage, { throwIfNoEntry: false });
+    if (st) {
+      if (
+        outcome === "saved" ||
+        !st.isFile() ||
+        st.nlink !== 1 ||
+        st.size > 524288 ||
+        realpathSync(stage) !== stage ||
+        hash(readFileSync(stage)) !== entry.after
+      )
+        reject("RECOVERY_REQUIRED");
+      unlinkSync(stage);
+    }
     if (!outcome) reject("RECOVERY_REQUIRED");
     renameSync(pending, join(dir, entry.change + "-" + outcome + ".json"));
     return outcome;
@@ -207,10 +226,10 @@ export function coordinator(
           at: now(),
         };
         durable(log.pending, JSON.stringify(entry));
-        let staged = false;
+
         try {
           durable(stage, content, original.mode);
-          staged = true;
+
           checkpoint("staged");
           if (
             !l.inputsCurrent() ||
@@ -222,11 +241,10 @@ export function coordinator(
           )
             reject("STALE_REVISION");
           renameSync(stage, original.file);
-          staged = false;
+
           checkpoint("renamed");
           if (log.settle(entry) !== "saved") reject("RECOVERY_REQUIRED");
         } catch (error) {
-          if (staged) unlinkSync(stage);
           if (existsSync(log.pending)) {
             try {
               if (log.settle(entry) === "saved") reject("SAVED_RESPONSE_LOST");
