@@ -36,7 +36,11 @@ async function fixture(t, opts = {}) {
   await write("main.jsx", jsx);
   await write("app.css", css);
   if (!opts.missing)
-    await symlink(resolve("node_modules"), join(root, "node_modules"), "dir");
+    await symlink(
+      resolve("node_modules"),
+      join(root, "node_modules"),
+      process.platform === "win32" ? "junction" : "dir",
+    );
   const registry = createRegistry();
   t.after(() => registry.shutdown());
   const [{ id }] = ok(
@@ -748,3 +752,53 @@ test("Vite launch options are allowlisted, explicit and never evaluated", async 
   ok(await registry.port.rescan(id));
   assert.equal((await launch()).instrumented, true);
 });
+
+for (const crash of [false, true])
+  test(
+    "owned Vite descendant exits after " + (crash ? "crash" : "stop"),
+    { timeout: 30000 },
+    async (t) => {
+      const { launch, id, registry, write, root, run } = await fixture(t);
+      await write(
+        "vite.config.mjs",
+        `
+ import {spawn} from "node:child_process";
+ import {writeFileSync} from "node:fs";
+ export default {plugins:[{name:"spawn-worker",configureServer(server){
+   const worker=spawn(process.execPath,["-e","setTimeout(()=>{},45000)"],{stdio:"ignore"});
+   writeFileSync(".quil-child.json",String(worker.pid));
+   if(${crash})server.httpServer.once("listening",()=>setTimeout(()=>process.exit(1),800));
+ }}]}`,
+      );
+      ok(await registry.port.rescan(id));
+      const app = await launch();
+      const pid = Number(
+        await readFile(join(root, ".quil-child.json"), "utf8"),
+      );
+      assert.ok(pid > 0);
+      process.kill(pid, 0);
+      if (crash) {
+        const until = Date.now() + 6000;
+        while ((await run("status", app.session)).phase !== "failed") {
+          assert.ok(Date.now() < until);
+          await new Promise((resolve) => setTimeout(resolve, 50));
+        }
+      } else await run("stop", app.session);
+      for (let i = 0; i < 80; i++) {
+        try {
+          process.kill(pid, 0);
+        } catch (error) {
+          assert.equal(error.code, "ESRCH");
+          return;
+        }
+        if (process.platform === "linux") {
+          const stat = await readFile("/proc/" + pid + "/stat", "utf8").catch(
+            () => "",
+          );
+          if (stat.includes(") Z ")) return;
+        }
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      assert.fail("Vite worker is still running");
+    },
+  );

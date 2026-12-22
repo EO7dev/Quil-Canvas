@@ -4,6 +4,7 @@ on:
     paths:
       - 'runtime/**'
       - 'tests/process-tree.mjs'
+      - 'tests/runtime.mjs'
       - '.github/workflows/windows-runtime.yml'
 permissions:
   contents: read
@@ -17,3 +18,6 @@ jobs:
         with:
           node-version: 24
       - run: node --test tests/process-tree.mjs
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npm run build
+      - run: node --test --test-name-pattern="owned Vite descendant|attached Vite remains|owned server renders|startup timeout" tests/runtime.mjs
