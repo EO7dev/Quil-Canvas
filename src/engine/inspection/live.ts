@@ -175,9 +175,15 @@ export function liveInspection(
           if (m.error)
             return finish(
               failure(
-                ["RESET_FAILED", "UNVERIFIED", "WRONG_ROUTE", "BUSY"].includes(
-                  m.error,
-                )
+                [
+                  "RESET_FAILED",
+                  "UNVERIFIED",
+                  "WRONG_ROUTE",
+                  "BUSY",
+                  "UNMAPPED",
+                  "AMBIGUOUS_SOURCE",
+                  "DYNAMIC_SOURCE",
+                ].includes(m.error)
                   ? m.error
                   : m.error === "UNSUPPORTED"
                     ? "UNSUPPORTED"
@@ -197,9 +203,32 @@ export function liveInspection(
               "verified",
               "unverified",
               "activating",
+              "restoring",
             ].includes(v)
           )
             return ok(v);
+          if (
+            action === "visual" &&
+            v?.instance === fields.instance &&
+            v.routeInstance === epoch &&
+            id(v.target?.site)
+          )
+            return ok({
+              ...v,
+              generation: frame.generation,
+              document: frame.document,
+            });
+          if (
+            action === "mapping" &&
+            v?.data?.instance === fields.instance &&
+            v?.data?.site &&
+            v.context?.routeInstance === epoch
+          )
+            return ok({
+              ...v,
+              generation: frame.generation,
+              document: frame.document,
+            });
           if (action === "motion" && ["paused", "resumed"].includes(v))
             return ok(v);
           if (
@@ -265,6 +294,10 @@ export function liveInspection(
   };
   return {
     ...api,
+    visual: (instance: string, property: string) =>
+      request<unknown>("visual", { instance, property }),
+    mapping: (instance: string, property: string) =>
+      request<unknown>("mapping", { instance, property }),
     configure: (cases: RegisteredCase[]) =>
       request<string>("configure", { cases }),
     scenario: (action: ScenarioAction, scenario?: RegisteredCase) =>

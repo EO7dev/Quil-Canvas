@@ -1,3 +1,4 @@
+import { previewModule } from "./preview-module.mjs";
 import { readFileSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { randomUUID, createHash } from "node:crypto";
@@ -31,19 +32,10 @@ export function quilVite({ studio, project, root, files, session }) {
     ),
     instance,
   };
-  const bridge =
-    "const settings=" +
-    JSON.stringify(settings) +
-    ";\n" +
-    ["identity", "geometry", "playback"]
-      .map((name) =>
-        readFileSync(new URL("./" + name + ".js", import.meta.url), "utf8"),
-      )
-      .join("\n") +
-    "\n" +
-    readFileSync(new URL("./inspection.js", import.meta.url), "utf8") +
-    "\n" +
-    readFileSync(new URL("./guest.js", import.meta.url), "utf8");
+  const bridge = previewModule(
+    settings,
+    readFileSync(new URL("./vite-guest.js", import.meta.url), "utf8"),
+  );
   return [
     {
       name: "quil-preview",
@@ -90,30 +82,33 @@ export function quilVite({ studio, project, root, files, session }) {
           },
         ];
       },
-      async transform(code, id, options) {
-        if (options?.ssr || !Object.hasOwn(styles, id)) return;
-        const result = await mark(this, root, id, code, options);
-        // Carry the pre-transform digest through Vite rather than hashing the disk
-        // after the build. Skip transformed inputs we cannot identify.
-        if (digest(code) !== digest(readFileSync(id)))
+      transform: {
+        order: "pre",
+        async handler(code, id, options) {
+          if (options?.ssr || !Object.hasOwn(styles, id)) return;
+          const result = await mark(this, root, id, code, options);
+          // Carry the pre-transform digest through Vite rather than hashing the disk
+          // after the build. Skip transformed inputs we cannot identify.
+          if (digest(code) !== digest(readFileSync(id)))
+            return {
+              ...result,
+              code: result?.code ?? code,
+              meta: { ...result?.meta, quilSource: null, quilSites: [] },
+            };
           return {
             ...result,
             code: result?.code ?? code,
-            meta: { ...result?.meta, quilSource: null, quilSites: [] },
+            meta: {
+              ...result?.meta,
+              quilSource: digest(code),
+              quilSites: [
+                ...(result?.code ?? "").matchAll(
+                  /data-quil-site="([a-f0-9-]{36})"/g,
+                ),
+              ].map((m) => m[1]),
+            },
           };
-        return {
-          ...result,
-          code: result?.code ?? code,
-          meta: {
-            ...result?.meta,
-            quilSource: digest(code),
-            quilSites: [
-              ...(result?.code ?? "").matchAll(
-                /data-quil-site="([a-f0-9-]{36})"/g,
-              ),
-            ].map((m) => m[1]),
-          },
-        };
+        },
       },
     },
     {
@@ -129,6 +124,7 @@ export function quilVite({ studio, project, root, files, session }) {
         const record = JSON.stringify({
           revision,
           output: digest(code),
+          moduleCss: id.endsWith(".module.css"),
           sites: this.getModuleInfo(id).meta.quilSites,
         });
         return {

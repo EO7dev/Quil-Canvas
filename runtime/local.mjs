@@ -1,3 +1,5 @@
+import { visualSession } from "./visual.mjs";
+import { mappingSession } from "./mapping.mjs";
 import { createServer } from "node:http";
 import { randomBytes } from "node:crypto";
 import { readFile } from "node:fs/promises";
@@ -17,13 +19,14 @@ async function body(req) {
   let bytes = 0;
   for await (const chunk of req) {
     bytes += chunk.length;
-    if (bytes > 4096) return;
+    if (bytes > 524288) return;
     chunks.push(chunk);
   }
   try {
     const tuple = JSON.parse(Buffer.concat(chunks).toString());
     if (
       Array.isArray(tuple) &&
+      (bytes <= 4096 || tuple[0] === "mapping") &&
       tuple.length >= 1 &&
       tuple.length <= 3 &&
       tuple.every((x) => typeof x === "string" || x === null)
@@ -49,6 +52,8 @@ export async function startLocal(
     (new URL(studio).protocol !== "https:" || new URL(studio).origin !== studio)
   )
     throw Error("Expected a trusted HTTPS origin without a path.");
+  const map = mappingSession(now);
+  const visual = visualSession(now);
   const pinned = await authorize(folder);
   const html = await readFile(new URL("../dist/index.html", import.meta.url));
   let cursor = 0,
@@ -105,7 +110,7 @@ export async function startLocal(
       );
       return send(204);
     }
-    if (req.method !== "POST" || h["x-quil-version"] !== "0.8")
+    if (req.method !== "POST" || h["x-quil-version"] !== "0.10")
       return send(400);
     const args = await body(req);
     if (!args) return send(400);
@@ -125,6 +130,45 @@ export async function startLocal(
     }
     if (!token || h.authorization !== "Bearer " + token) return send(401);
     deadline = now() + 15 * minute;
+    if (
+      args[0] === "mapping" &&
+      args.length === 3 &&
+      typeof args[2] === "string"
+    ) {
+      const project = session.selected();
+      const valid = () => {
+        const current = app.snapshot(project);
+        return (
+          !closing &&
+          project === session.selected() &&
+          current?.session === args[1] &&
+          current.instrumented &&
+          current.phase === "running"
+        );
+      };
+      if (!valid()) return send(400);
+      try {
+        const value = await map(
+          registry.lease(project),
+          args[1],
+          JSON.parse(args[2]),
+          agent.cases(),
+        );
+        if (!valid()) return send(400);
+        return send(200, { ok: true, value });
+      } catch (e) {
+        return send(200, {
+          ok: false,
+          error: e.fault ?? {
+            module: "mapping",
+            code: "INVALID_INPUT",
+            message: "Could not verify this source.",
+            nextAction: "Refresh and select again.",
+            retryable: true,
+          },
+        });
+      }
+    }
     if (
       args[0] === "inspection" &&
       args.length === 3 &&
@@ -156,7 +200,7 @@ export async function startLocal(
         preview: app.running ? session.selected() : null,
       });
     if (args[0] === "select" && args[2] === null) args[2] = undefined;
-    if (healthCheck && ["stop", "authorize_case"].includes(args[0])) {
+    if (healthCheck && ["stop", "visual", "authorize_case"].includes(args[0])) {
       await healthCheck.promise;
       if (closing || now() >= deadline) return send(401);
     }
@@ -179,6 +223,48 @@ export async function startLocal(
     pending = true;
     try {
       if (
+        args.length === 3 &&
+        args[0] === "visual" &&
+        typeof args[2] === "string"
+      ) {
+        const project = session.selected();
+        const current = app.snapshot(project);
+        if (
+          !current?.instrumented ||
+          current.session !== args[1] ||
+          current.phase !== "running"
+        )
+          return send(400);
+        try {
+          const lease = await agent.changes.refreshedLease();
+          if (app.snapshot(project)?.session !== args[1]) return send(400);
+          const value = await visual(
+            lease,
+            args[1],
+            JSON.parse(args[2]),
+            agent.cases(),
+            agent.changes,
+          );
+          result = { ok: true, value };
+        } catch (e) {
+          const code = e.reason ?? e.fault?.code ?? "INVALID_INPUT";
+          result = {
+            ok: false,
+            error: e.fault ?? {
+              module: "mapping",
+              code,
+              message:
+                code === "BUSY"
+                  ? "Another edit is using this file."
+                  : code === "SAVED_RESPONSE_LOST"
+                    ? "The change may have been saved. Check the preview before retrying."
+                    : "Could not confirm this change. Check the project and select again.",
+              nextAction: "Check the preview.",
+              retryable: true,
+            },
+          };
+        }
+      } else if (
         args.length === 3 &&
         args[0] === "authorize_case" &&
         typeof args[2] === "string"
@@ -295,6 +381,9 @@ export async function startLocal(
         throw Object.assign(Error(), { reason: "SESSION_ENDED" });
       if (
         [
+          "explain_property",
+          "get_edit_scopes",
+          "get_impact",
           "get_selection",
           "inspect_element",
           "get_view_context",

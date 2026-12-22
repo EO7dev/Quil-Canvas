@@ -588,3 +588,64 @@ test("M01.7 named workspace imports remain uncertain without reading the sibling
   assert.ok(c.unresolved.some((s) => s.includes("Shared workspace")));
   assert.ok(!c.components.some((item) => item.name === "Secret"));
 });
+
+test("Next discovery never loads config, claims a Vite bridge or starts a server", async (t) => {
+  const { agentSession } = await import("../runtime/agent.mjs");
+  const { supervisor } = await import("../runtime/supervisor.mjs");
+  const files = {
+    "package.json": JSON.stringify({
+      name: "next-app",
+      packageManager: "npm@11",
+      dependencies: { react: "*", next: "*", vite: "*" },
+      scripts: { dev: "vite" },
+    }),
+    "next.config.mjs": "throw Error('must never execute')",
+    "src/app/(accounts)/billing/page.tsx":
+      "export default function Billing(){return null}",
+    "src/app/users/[id]/page.jsx":
+      "export default function User(){return null}",
+    "src/app/[[...slug]]/page.jsx":
+      "export default function Catch(){return null}",
+    "src/app/@modal/page.jsx": "export default function Slot(){return null}",
+    "src/app/api/route.ts": "export function GET(){}",
+    "src/app/_hidden/page.jsx": "export default function Hidden(){return null}",
+    "pages/docs/[...slug].tsx": "export default function Docs(){return null}",
+    "pages/shop/index.jsx": "export default function Shop(){return null}",
+    "pages/api/test.ts": "export default function handler(){}",
+    "pages/_app.jsx": "export default function App(){return null}",
+    ".next/server/pages/mistake.js": "throw Error('generated')",
+  };
+  const f = await prepare(t, files);
+  const before = await snapshot(f.root);
+  const c = await f.select();
+  assert.equal(c.framework, "next");
+  assert.deepEqual(
+    c.pages
+      .map((p) => p.pattern)
+      .filter(Boolean)
+      .sort(),
+    ["/billing", "/docs/*", "/shop", "/users/:id"],
+  );
+  assert.equal(c.pages.filter((p) => p.unresolved).length, 4);
+  const selected = () => c.id,
+    origin = "http://127.0.0.1:4200";
+  const host = supervisor(f.registry, selected, origin);
+  t.after(() => host.close());
+  const agent = agentSession(f.registry, selected, host, origin, {});
+  assert.equal((await agent.call("get_capabilities")).liveAdapter, false);
+  assert.equal((await agent.call("connect")).framework, "next");
+  const context = await agent.call("get_context", {});
+  assert.equal(context.plugin, undefined);
+  assert.equal(context.options, undefined);
+  for (const [action, param] of [
+    ["review", "dev"],
+    ["attach", "http://127.0.0.1:5173"],
+  ]) {
+    await assert.rejects(
+      host.handle(action, c.id, param),
+      (e) => e.fault?.code === "UNSUPPORTED",
+    );
+  }
+  assert.equal(host.running, false);
+  assert.deepEqual(await snapshot(f.root), before);
+});

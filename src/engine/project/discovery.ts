@@ -1,3 +1,4 @@
+import { detectFramework, frameworkWarning } from "./frameworks.ts";
 import { lstat } from "node:fs/promises";
 import { join, posix } from "node:path";
 import type {
@@ -200,17 +201,10 @@ export async function discover(folder: Root, cancel: () => void) {
       }
       if (!installed) missing.push(dep);
     }
-    const framework =
-      technologies.includes("react") &&
-      technologies.includes("vite") &&
-      !technologies.includes("next")
-        ? "react-vite"
-        : technologies.length
-          ? "other"
-          : "unknown";
+    const framework = detectFramework(technologies);
     const warnings: string[] = [];
-    if (framework !== "react-vite")
-      warnings.push("No supported React/Vite runtime detected.");
+    const warning = frameworkWarning(framework);
+    if (warning) warnings.push(warning);
     if (!managers.length) warnings.push("Package manager unknown.");
     if (managers.length > 1)
       warnings.push("Conflicting managers. Choose one explicitly.");

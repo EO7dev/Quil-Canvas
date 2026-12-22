@@ -97,9 +97,14 @@ export function createMapper(
     let release: (() => void | Promise<void>) | undefined;
     async function browserProbe(
       page: Page,
-      config: Parameters<typeof openProbe>[0],
+      config: Omit<Parameters<typeof openProbe>[0], "live">,
     ) {
-      const handle = await bridgeReply(page.evaluateHandle(openProbe, config));
+      const handle = await bridgeReply(
+        page.evaluateHandle(
+          openProbe as (input: typeof config) => ReturnType<typeof openProbe>,
+          config,
+        ),
+      );
       if (!(await bridgeReply(handle.evaluate((fn) => !!fn)))) {
         await handle.dispose();
         refuse(

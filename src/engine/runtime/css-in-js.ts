@@ -10,6 +10,7 @@ import type { Sources } from "../project/sources.ts";
 const walk = (babel as unknown as { default: typeof babel }).default ?? babel;
 type Field = { media: number; value: string; start: number; end: number };
 export type StyleDefinition = {
+  tag: string;
   library: string;
   version: string;
   source: Source;
@@ -215,7 +216,9 @@ export function styleIndex(project: Sources) {
           member.computed ||
           member.object.type !== "Identifier" ||
           member.property.type !== "Identifier" ||
-          member.property.name !== "article"
+          !["article", "button", "div", "span", "section", "p"].includes(
+            member.property.name,
+          )
         )
           return;
         const binding = path.scope.getBinding(member.object.name);
@@ -231,6 +234,7 @@ export function styleIndex(project: Sources) {
           () => version(library, source.file) === installed,
         );
         const def: StyleDefinition = {
+          tag: member.property.name,
           library,
           version: installed,
           source,

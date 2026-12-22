@@ -73,7 +73,27 @@ const selection = z.strictObject({
       .regex(/^[\w .,%()/-]+$/),
   ),
 });
+const trace = z.strictObject({
+  ownerId: z.string().regex(/^[a-f0-9]{64}$/),
+  conditional: z.boolean(),
+  trace: z.string().regex(/^[a-f0-9]{64}$/),
+  property: z.enum([
+    "width",
+    "height",
+    "border-radius",
+    "padding",
+    "justify-self",
+    "text",
+  ]),
+  scope: z.enum(["mounted", "shared"]),
+  affected: z.int().positive(),
+  coverage: z.literal("mounted-only"),
+  editable: z.literal(false),
+});
 const tools = {
+  explain_property: trace,
+  get_edit_scopes: trace,
+  get_impact: trace,
   activate_scenario: z.literal("verified"),
   verify_scenario: z.literal("verified"),
   reset_scenario: z.literal("restored"),
@@ -96,10 +116,16 @@ export function inspectionChannel() {
     job?.finish("STALE_TARGET");
     poll?.finish(null);
   }
-  function ask(session, tool, instance, scenario) {
+  function ask(session, tool, instance, scenario, mapping) {
     if (!Object.hasOwn(tools, tool)) reject("UNSUPPORTED");
     if (job) reject("BUSY");
-    const query = { request: crypto.randomUUID(), tool, instance, scenario };
+    const query = {
+      request: crypto.randomUUID(),
+      tool,
+      instance,
+      scenario,
+      mapping,
+    };
     return new Promise((resolve, fail) => {
       const timer = setTimeout(() => finish("BRIDGE_UNAVAILABLE"), 2200);
       function finish(code, value) {
@@ -136,6 +162,11 @@ export function inspectionChannel() {
       reject("STALE_TARGET");
     if (
       [
+        "UNMAPPED",
+        "AMBIGUOUS_SOURCE",
+        "DYNAMIC_SOURCE",
+        "STALE_REVISION",
+        "INVALID_INPUT",
         "STALE_TARGET",
         "BRIDGE_UNAVAILABLE",
         "UNSUPPORTED",
@@ -151,6 +182,10 @@ export function inspectionChannel() {
       const parsed = tools[job.query.tool].safeParse(reply.value);
       if (
         !parsed.success ||
+        (job.query.mapping &&
+          (parsed.data.property !== job.query.mapping.property ||
+            (job.query.mapping.trace &&
+              parsed.data.trace !== job.query.mapping.trace))) ||
         (job.query.tool === "inspect_element" &&
           parsed.data.instance !== job.query.instance)
       )

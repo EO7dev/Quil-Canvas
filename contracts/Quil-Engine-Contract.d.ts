@@ -1,4 +1,4 @@
-/** Quil Canvas • MVP engine contract 0.8 • Reproducible states and layout evidence.
+/** Quil Canvas • MVP engine contract 0.10 • Scoped studio edits.
  * Public application surface: QuilEngine. Everything else is a data type or
  * an internal port. Use runtime validation at every process boundary.
  */
@@ -78,7 +78,7 @@ export interface Project {
  readonly workspace: WorkspaceId;
  readonly packageManager: Manager|"unknown";
  readonly managers: readonly Manager[];
- readonly framework: "react-vite"|"other"|"unknown";
+ readonly framework: "react-vite"|"next"|"other"|"unknown";
  readonly scripts: readonly string[];
  readonly warnings: readonly string[];
  readonly missing: readonly string[];
@@ -496,7 +496,32 @@ export interface StudioProjects {
   close(): Task<void>;
   listen(changed: (id: ProjectId) => void, offline: (message: string) => void, preview?: (project: ProjectId | null) => void): Unsubscribe;
 }
+export interface MappingTrace {
+  trace: string;
+  ownerId: string;
+  property: Property;
+  affected: number;
+  scope: "mounted" | "shared";
+  coverage: "mounted-only";
+  editable: false;
+  conditional: boolean;
+  computed: string | null;
+  conditions: string[];
+  layer: string | null;
+  review?: string;
+  owner?: Version;
+  line?: number;
+  span?: Span;
+  authored?: string;
+  jsx?: { file: string; span: Span; component: string | null; callers: Span[] };
+  syntax?: Binding["syntax"]|"tailwind"|"css-module"|"css-in-js";
+  dependencies?: Version[];
+}
+export type VisualResult = {status:"ready";ticket:string;scopes:EditScope[]}|{status:"saved";undo:string}|{status:"undone"};
+export type VisualRequest = {instance:string;property:SizeProperty;value:number;commit?:{ticket:string;scope:EditScope}};
 export type StudioRequest =
+  | ["visual", SessionId, string]
+  | ["mapping", SessionId, string]
   | ["authorize_case", SessionId, string]
   | ["inspection", SessionId, string]
   | ["evidence", SessionId, string]
@@ -546,10 +571,13 @@ export interface RegisteredCase {
 export interface InspectionQuery {
   scenario?:RegisteredCase;
   request: string;
-  tool: ScenarioAction | "get_selection" | "inspect_element" | "get_view_context" | "highlight_element";
+  mapping?:{property:Property;trace?:string};
+  tool: "explain_property"|"get_edit_scopes"|"get_impact"|ScenarioAction | "get_selection" | "inspect_element" | "get_view_context" | "highlight_element";
   instance?: string;
 }
 export interface StudioRuntime {
+  visual?(session:SessionId,payload:string):Task<VisualResult>;
+  mapping?(session:SessionId,payload:string):Task<MappingTrace>;
   authorizeCase?(session: SessionId, id: string): Task<string>;
   inspection?(session: SessionId, payload: string): Task<InspectionQuery | null>;
   evidence?(session: SessionId, value: string): Task<void>;

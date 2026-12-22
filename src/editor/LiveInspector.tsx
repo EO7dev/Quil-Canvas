@@ -1,4 +1,12 @@
+import { useState } from "react";
 import type {
+  MappingTrace,
+  VisualRequest,
+  VisualResult,
+  SizeProperty,
+  EditScope,
+  Task,
+  Property,
   Box,
   LiveObservation as Observation,
 } from "../../contracts/Quil-Engine-Contract";
@@ -73,11 +81,214 @@ const fields = {
 };
 const round = (n: number) => Math.round(n * 10) / 10;
 const dimensions = (b: Box) => round(b.width) + " × " + round(b.height);
+type Visual = (request: VisualRequest) => Task<VisualResult>;
+const labels = {
+  instance: "This instance",
+  page: "This page",
+  global: "Across the product",
+};
+function ChangeSize({
+  value,
+  visual,
+  saving,
+}: {
+  value: Observation;
+  visual: Visual;
+  saving: boolean;
+}) {
+  const [property, choose] = useState<SizeProperty>("width");
+  const [draft, setDraft] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [plan, setPlan] =
+    useState<Extract<VisualResult, { status: "ready" }>>();
+  const [error, setError] = useState("");
+  function clear() {
+    setPlan(undefined);
+    setError("");
+  }
+  const valid = /^\d{1,5}$/.test(draft) && Number(draft) <= 10000;
+  async function run(scope?: EditScope) {
+    if (busy || saving || !valid) return;
+    setBusy(true);
+    setError("");
+    try {
+      const result = await visual({
+        instance: value.target.instance,
+        property,
+        value: Number(draft),
+        commit: scope && plan ? { scope, ticket: plan.ticket } : undefined,
+      });
+      if (result.ok && result.value.status === "ready") setPlan(result.value);
+      else {
+        setPlan(undefined);
+        if (!result.ok) setError(result.error.message);
+      }
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <section className="visual-size" aria-label="Change size">
+      <div>
+        <select
+          aria-label="Size property"
+          disabled={busy || saving}
+          value={property}
+          onChange={(e) => {
+            choose(e.target.value as SizeProperty);
+            setDraft("");
+            clear();
+          }}
+        >
+          <option value="width">Width</option>
+          <option value="height">Height</option>
+          <option value="padding">Padding</option>
+          <option value="border-radius">Radius</option>
+        </select>
+        <input
+          aria-label="New size in pixels"
+          inputMode="numeric"
+          disabled={busy || saving}
+          placeholder={value.computed[property]?.replace(/px$/, "")}
+          value={draft}
+          onChange={(e) => {
+            setDraft(e.target.value);
+            clear();
+          }}
+        />{" "}
+        px
+      </div>
+      {!plan ? (
+        <button disabled={!valid || busy || saving} onClick={() => void run()}>
+          Choose where to apply
+        </button>
+      ) : (
+        <>
+          <span>Apply {draft}px to</span>
+          {(["instance", "page", "global"] as const)
+            .filter((s) => plan.scopes.includes(s))
+            .map((s) => (
+              <button
+                key={s}
+                disabled={busy || saving}
+                onClick={() => void run(s)}
+              >
+                {labels[s]}
+              </button>
+            ))}
+          {plan.scopes.includes("global") && (
+            <p>
+              Across the product changes this shared design wherever it’s used.
+            </p>
+          )}
+          <button disabled={busy || saving} onClick={clear}>
+            Cancel
+          </button>
+        </>
+      )}
+      {error && <p role="alert">{error}</p>}
+    </section>
+  );
+}
+type Mapper = (
+  instance: string,
+  property: Property,
+  review?: string,
+) => Task<MappingTrace>;
+function Source({ instance, map }: { instance: string; map: Mapper }) {
+  const [property, set] = useState<Property>("width");
+  const [result, show] = useState<MappingTrace | string>("");
+  async function run(review?: string) {
+    show("Checking…");
+    const r = await map(instance, property, review);
+    show(
+      r.ok
+        ? r.value
+        : r.error.code + " · " + r.error.message + " " + r.error.nextAction,
+    );
+  }
+  return (
+    <section className="inspect-source" aria-label="Source">
+      <select
+        aria-label="Inspect property"
+        disabled={result === "Checking…"}
+        value={property}
+        onChange={(e) => {
+          set(e.target.value as Property);
+          show("");
+        }}
+      >
+        {[
+          "width",
+          "height",
+          "padding",
+          "border-radius",
+          "justify-self",
+          "text",
+        ].map((p) => (
+          <option key={p}>{p}</option>
+        ))}
+      </select>
+      <button disabled={result === "Checking…"} onClick={() => void run()}>
+        Explain source
+      </button>
+      <div role="status" style={{ overflowWrap: "anywhere" }}>
+        {typeof result === "string" ? (
+          result
+        ) : (
+          <>
+            <p>
+              {result.affected} mounted · Read only. Other routes and future
+              data unknown.
+            </p>
+            {result.review ? (
+              <button onClick={() => void run(result.review)}>
+                Review shared source
+              </button>
+            ) : (
+              <>
+                <strong>{result.authored}</strong>{" "}
+                {result.computed && " → " + result.computed}
+                <p>
+                  {result.owner?.file} · line {result.line} [
+                  {result.span?.start}, {result.span?.end})
+                </p>
+                <p>
+                  Rendered by {result.jsx?.file} at {result.jsx?.span.start}
+                </p>
+                {result.jsx?.component && (
+                  <p>
+                    {result.jsx.component} · {result.jsx.callers.length}{" "}
+                    possible calls in this file
+                    {result.jsx.callers.length > 0 &&
+                      " at " +
+                        result.jsx.callers.map((c) => c.start).join(", ")}
+                  </p>
+                )}
+                <p>
+                  {[result.layer, ...result.conditions]
+                    .filter(Boolean)
+                    .join(" · ")}
+                </p>
+              </>
+            )}
+          </>
+        )}
+      </div>
+    </section>
+  );
+}
 export function Inspector({
+  visual,
+  saving,
+  map,
   value,
   lost,
   select,
 }: {
+  visual: Visual;
+  saving: boolean;
+  map: Mapper;
   value: Observation | null;
   lost: boolean;
   select: (id: string | null) => void;
@@ -105,15 +316,25 @@ export function Inspector({
             ))}
             <strong>{value.tag}</strong>
           </nav>
+          {value.target.site && (
+            <ChangeSize
+              key={"size" + value.target.instance}
+              value={value}
+              visual={visual}
+              saving={saving}
+            />
+          )}
+          <Source
+            key={"source" + value.target.instance}
+            instance={value.target.instance}
+            map={map}
+          />
           <div className="inspect-size">{dimensions(value.bounds)} px</div>
           <p>
             X {round(value.bounds.x)} &nbsp; Y {round(value.bounds.y)}
           </p>
           {value.text && <p>{value.text}</p>}
-          <p>
-            {value.target.site ? "Source marker present" : "No source marker"} ·
-            Read only
-          </p>
+
           {value.parentDisplay && (
             <p>
               Parent · {value.parentDisplay}{" "}

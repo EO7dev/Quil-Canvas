@@ -1,3 +1,4 @@
+import { previewProfile } from "../engine/project/frameworks";
 import { useEffect, useRef, useState } from "react";
 import { LivePreview } from "./LivePreview";
 import { FolderOpen } from "lucide-react";
@@ -28,6 +29,7 @@ export function ProjectPicker() {
     [server, setServer] = useState<LiveServer>(),
     [origin, setOrigin] = useState("");
   const runtime = api?.runtime;
+  const preview = current && previewProfile(current.framework);
   const [connectedPreview, setConnectedPreview] = useState<string | null>(null);
   const [uncertain, setUncertain] = useState(false);
   const changed = useRef(new Set<string>());
@@ -152,7 +154,7 @@ export function ProjectPicker() {
         </header>
         <p>
           {runtime
-            ? "Choose a workspace to preview. Application source stays read-only."
+            ? "Choose a workspace to preview. Changes require an explicit scope choice."
             : "Read-only discovery. The canvas still shows the demo."}
         </p>
         {connection && (
@@ -205,80 +207,100 @@ export function ProjectPicker() {
                 Rescan
               </button>
             </div>
-            {runtime && (
-              <section>
-                <strong>Live preview</strong>
-                {(uncertain || connectedPreview === current.id) && (
-                  <button
-                    disabled={busy || !!connection}
-                    onClick={() =>
-                      void run(() => runtime.recover(current.id), open)
-                    }
-                  >
-                    {uncertain ? "Recover preview" : "Open connected preview"}
-                  </button>
-                )}
-                <p>
-                  Only start projects you trust. Vite runs project code and
-                  plugins with your local permissions.
-                </p>
-                {current.framework === "react-vite" &&
-                  current.scripts.map((name) => (
+            {runtime &&
+              (preview ||
+                current.framework === "other" ||
+                current.framework === "unknown") && (
+                <section>
+                  <strong>Live preview</strong>
+                  {(uncertain || connectedPreview === current.id) && (
                     <button
-                      key={name}
-                      disabled={busy || stale || !!connection}
-                      onClick={() => {
-                        setReview(undefined);
-                        void run(
-                          () => runtime.review(current.id, name),
-                          setReview,
-                        );
-                      }}
+                      disabled={busy || !!connection}
+                      onClick={() =>
+                        void run(() => runtime.recover(current.id), open)
+                      }
                     >
-                      Review {name}
+                      {uncertain ? "Recover preview" : "Open connected preview"}
                     </button>
-                  ))}
-                {review && (
-                  <div>
+                  )}
+                  {preview && (
                     <p>
-                      {review.label} · {review.manager} · {review.script} ·{" "}
-                      {review.manifest.slice(0, 10)}
+                      Only start projects you trust. {preview.label} runs
+                      project code and plugins with your local permissions.
                     </p>
-                    <button
-                      disabled={busy || stale || !!connection}
-                      onClick={() => {
-                        setReview(undefined);
-                        void run(
-                          () => runtime.launch(current.id, review.grant),
-                          open,
-                        );
-                      }}
-                    >
-                      Approve and start
-                    </button>
-                  </div>
-                )}
-                <p>
-                  Connect a local server. Without the Quil plugin, you can only
-                  interact with the app.
-                </p>
-                <input
-                  aria-label="Server origin"
-                  placeholder="http://127.0.0.1:5173"
-                  value={origin}
-                  onChange={(e) => setOrigin(e.target.value)}
-                />
-                <button
-                  disabled={!origin || busy || stale || !!connection}
-                  onClick={() => {
-                    setReview(undefined);
-                    void run(() => runtime.attach(current.id, origin), open);
-                  }}
-                >
-                  Attach server
-                </button>
-              </section>
-            )}
+                  )}
+                  {preview &&
+                    current.scripts.map((name) => (
+                      <button
+                        key={name}
+                        disabled={busy || stale || !!connection}
+                        onClick={() => {
+                          setReview(undefined);
+                          void run(
+                            () => runtime.review(current.id, name),
+                            setReview,
+                          );
+                        }}
+                      >
+                        Review {name}
+                      </button>
+                    ))}
+                  {review && (
+                    <div>
+                      <p>
+                        {review.label} · {review.manager} · {review.script} ·{" "}
+                        {review.manifest.slice(0, 10)}
+                      </p>
+                      <button
+                        disabled={busy || stale || !!connection}
+                        onClick={() => {
+                          setReview(undefined);
+                          void run(
+                            () => runtime.launch(current.id, review.grant),
+                            open,
+                          );
+                        }}
+                      >
+                        Approve and start
+                      </button>
+                    </div>
+                  )}
+                  {current.framework === "next" ? (
+                    <p>
+                      The Next.js preview uses a temporary copy of indexed code
+                      and webpack. It excludes local environment files and
+                      unindexed assets.
+                    </p>
+                  ) : (
+                    <>
+                      <p>
+                        Connect a local server. Without the Quil plugin, you can
+                        only interact with the app.
+                      </p>
+                      <input
+                        aria-label="Server origin"
+                        placeholder={
+                          preview?.exampleOrigin ?? "http://127.0.0.1:5173"
+                        }
+                        value={origin}
+                        onChange={(e) => setOrigin(e.target.value)}
+                      />
+                      <button
+                        disabled={!origin || busy || stale || !!connection}
+                        onClick={() => {
+                          setReview(undefined);
+                          void run(
+                            () => runtime.attach(current.id, origin),
+                            open,
+                          );
+                        }}
+                      >
+                        Attach server
+                      </button>
+                    </>
+                  )}
+                </section>
+              )}
             {stale && (
               <p role="status">
                 Files changed. Rescan to refresh this snapshot.

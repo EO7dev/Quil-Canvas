@@ -49,3 +49,13 @@ await build({
   bundle: true,
   outfile: "dist/sites.mjs",
 });
+
+await build({
+  entryPoints: ["src/engine/inspection/browser.ts"],
+  platform: "browser",
+  format: "iife",
+  globalName: "quilEvidence",
+  bundle: true,
+  target: "es2022",
+  outfile: "dist/live-probe.js",
+});

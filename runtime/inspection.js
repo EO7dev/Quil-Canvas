@@ -1,5 +1,5 @@
 // Lives inside the guest module. No DOM markers or source authority are added.
-function createInspection(send, live) {
+function createInspection(send, live, excluded = "#root,#app") {
   let ids = new WeakMap(),
     refs = new Map(),
     history = new WeakMap();
@@ -10,6 +10,7 @@ function createInspection(send, live) {
     hover = null,
     flash = null,
     flashTimer;
+  let selectionEpoch = 0;
   let previous = "",
     previousBox = "",
     previousState = "",
@@ -102,10 +103,7 @@ function createInspection(send, live) {
   function hit(x, y) {
     if (x < 0 || y < 0 || x >= innerWidth || y >= innerHeight) return null;
     const el = document.elementFromPoint(x, y);
-    return el &&
-      !el.matches("html,body,#root,#app,vite-error-overlay,script,style")
-      ? el
-      : null;
+    return el && !el.matches("html,body,script,style," + excluded) ? el : null;
   }
   function target(el) {
     return { instance: identify(el), site: site(el) };
@@ -306,6 +304,7 @@ function createInspection(send, live) {
     refresh();
   }
   function choose(el) {
+    selectionEpoch++;
     playback.resume();
     lost = false;
     selection = el ? identify(el) : null;
@@ -318,6 +317,7 @@ function createInspection(send, live) {
     force();
   }
   function reset() {
+    selectionEpoch++;
     playback.reset();
     mode = "interact";
     lost = false;
@@ -449,7 +449,9 @@ function createInspection(send, live) {
     }
     if (e.type === "keydown" && e.key === "Escape") {
       const parent = lookup(selection)?.parentElement;
-      choose(parent && !parent.matches("html,body,#root,#app") ? parent : null);
+      choose(
+        parent && !parent.matches("html,body," + excluded) ? parent : null,
+      );
     }
   }
   for (const type of [
@@ -536,6 +538,92 @@ function createInspection(send, live) {
       }
       case "context":
         return { value: context() };
+      case "visual": {
+        const node = lookup(selection);
+        if (
+          !node ||
+          m.instance !== selection ||
+          mode !== "edit" ||
+          !live() ||
+          location.href !== locationKey
+        )
+          return { error: "STALE_TARGET" };
+        const view = observe(node),
+          status = playback.status();
+        if (
+          (status && status !== "verified") ||
+          (view.context.scenario && !playback.mappingState())
+        )
+          return { error: "UNVERIFIED" };
+        if (
+          view.identity === "uncertain" ||
+          view.animated.length ||
+          view.confidence === "unstable" ||
+          !node.parentElement ||
+          node.closest(
+            "input,textarea,select,[contenteditable],[data-quil-private]",
+          )
+        )
+          return { error: "AMBIGUOUS_SOURCE" };
+        const modules = Array.from(previewDriver.modules() ?? []);
+        const ref = (el) => {
+          const key = site(el);
+          if (!key) return null;
+          const hits = modules.filter(([, mod]) => mod.sites?.includes(key));
+          if (hits.length !== 1) return null;
+          return { site: key, file: hits[0][0], revision: hits[0][1].revision };
+        };
+        const target = ref(node),
+          parent = ref(node.parentElement);
+        if (!target) return { error: "UNMAPPED" };
+        const count = (s) =>
+          document.querySelectorAll('[data-quil-site="' + s + '"]').length;
+        const siblings = [...node.parentElement.children].filter(
+          (n) => site(n) === target.site,
+        );
+        return {
+          value: {
+            compiled: m.property === "width" ? compiledWidth(node) : null,
+            instance: selection,
+            target,
+            parent,
+            parentCount: parent ? count(parent.site) : 0,
+            tag: node.localName,
+            count: count(target.site),
+            siblings: siblings.length,
+            index: siblings.indexOf(node),
+            current: view.computed[m.property],
+            viewport: innerWidth,
+            routeInstance,
+            layout,
+            state,
+            epoch: selectionEpoch,
+            activation: playback.mappingState(),
+          },
+        };
+      }
+      case "mapping": {
+        const node = lookup(selection);
+        if (!node || m.instance !== selection || mode !== "edit")
+          return { error: "STALE_TARGET" };
+        const epoch = selectionEpoch;
+        const valid = () =>
+          epoch === selectionEpoch &&
+          lookup(selection) === node &&
+          location.href === locationKey &&
+          live();
+        const snapshot = observe(node);
+        return mappingEvidence(
+          node,
+          snapshot,
+          identify,
+          epoch,
+          playback.status(),
+          playback.mappingState(),
+          m.property,
+          valid,
+        );
+      }
       case "selected":
         return { value: lookup(selection) ? observe(lookup(selection)) : null };
       case "inspect":
@@ -561,7 +649,12 @@ function createInspection(send, live) {
   }
   return {
     request,
-    rollback: playback.reset,
+    rollback() {
+      // A rebuild can replace a declaration without changing a single pixel.
+      selectionEpoch++;
+      state++;
+      return playback.reset();
+    },
     lookup,
     navigation,
     context,
