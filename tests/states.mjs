@@ -129,10 +129,26 @@ for (const external of [false, true])
         dependencies,
       });
       assert.equal((await ask("get_state_context")).cases.length, 5);
+      const checkStarted = Promise.withResolvers();
+      let delayCheck = false;
       if (external) {
         const server = await createServer({
           root,
-          plugins: [quilVite(options)],
+          plugins: [
+            {
+              name: "test-health-race",
+              configureServer(server) {
+                server.middlewares.use((req, res, next) => {
+                  if (delayCheck && req.url === "/") {
+                    delayCheck = false;
+                    checkStarted.resolve();
+                    setTimeout(next, 150);
+                  } else next();
+                });
+              },
+            },
+            quilVite(options),
+          ],
           server: { host: "127.0.0.1", port: 0 },
           logLevel: "silent",
         });
@@ -220,6 +236,15 @@ for (const external of [false, true])
       await frame.getByText("empty", { exact: true }).waitFor();
       await click("Reset scenario");
       await frame.getByText("Ready").waitFor();
+      if (external) {
+        delayCheck = true;
+        await Promise.race([
+          checkStarted.promise,
+          new Promise((_, reject) =>
+            setTimeout(() => reject(Error("no health probe")), 4500).unref(),
+          ),
+        ]);
+      }
       await ask("connect");
       assert.equal(await play("broken"), "verified");
       await assert.rejects(reset("broken"), /RESET_FAILED/);

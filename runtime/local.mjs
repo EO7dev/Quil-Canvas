@@ -67,7 +67,7 @@ export async function startLocal(
   let pairing = secret(),
     token,
     deadline = now() + 5 * minute;
-  let closing, timer, host, origin;
+  let closing, timer, host, origin, healthCheck;
   let agent,
     app,
     pending = false;
@@ -156,6 +156,10 @@ export async function startLocal(
         preview: app.running ? session.selected() : null,
       });
     if (args[0] === "select" && args[2] === null) args[2] = undefined;
+    if (healthCheck && ["stop", "authorize_case"].includes(args[0])) {
+      await healthCheck.promise;
+      if (closing || now() >= deadline) return send(401);
+    }
     if (pending)
       return send(200, {
         ok: false,
@@ -167,6 +171,9 @@ export async function startLocal(
           retryable: true,
         },
       });
+    // A bounded read-only external health probe must not randomly reject
+    // agent reconnection or playback. Never queue behind an in-flight write.
+    if (args[0] === "status") healthCheck = Promise.withResolvers();
     const before = cursor;
     let result;
     pending = true;
@@ -237,6 +244,8 @@ export async function startLocal(
         },
       };
     } finally {
+      healthCheck?.resolve();
+      healthCheck = undefined;
       pending = false;
     }
 
@@ -281,6 +290,7 @@ export async function startLocal(
   }, 5000);
   return {
     async agent(name, args = {}) {
+      if (healthCheck) await healthCheck.promise;
       if (closing || now() >= deadline)
         throw Object.assign(Error(), { reason: "SESSION_ENDED" });
       if (
