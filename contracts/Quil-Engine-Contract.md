@@ -1,6 +1,6 @@
 # Quil Canvas · Ten-module engine contract
 
-**Version 0.10 · Scoped studio edits · 22 December 2026**
+**Version 0.11 · Browser layout assessment · 22 December 2026**
 
 **Product promise.** Open a trusted local React application, select a rendered element, edit its appearance and see the real source change during the gesture. Release to save. Reopen the project outside Quil and see the same result.
 
@@ -8,9 +8,18 @@
 
 **Baseline.** [Quil-Canvas at 14e7673](https://github.com/EO7dev/Quil-Canvas/tree/14e7673a69be002b9899a3bbae1ef632c14c65d7) edits two known cards inside a bundled preview. It already demonstrates live width, radius, alignment, history and a checked file write. External projects, general source mapping and verified rebuilds are targets for this contract. The demo’s two IDs, 360px track and sizing limits belong to that example.
 
+## 0.11 · Browser layout assessment
+
+Rebuild the local host, browser studio, preview drivers and MCP process together. See the [M05 plan](../docs/M05-Plan.md). The current protocol is 0.11.
+
+- Inspection captures bounded, mounted-only geometry in CSS pixels. Geometry capabilities and verified source editability are distinct. Assessments return restrictions and warnings without granting file access.
+- The studio binds the proposed value, layout snapshot, simulation outcome, context and source dependencies to the scope ticket. Reassess before writing. Discard stale requests. Inactive conditional rules cannot establish a rendered match.
+- MCP layout operations are read-only. Return typed measurements and issue codes only. No DOM content, selectors, source paths, approval tokens or arbitrary styles. External agent writes retain their existing coordination requirements.
+- Simulations restore the previous appearance before returning. Refuse unstable geometry, ambiguous identity, non-finite data and restoration conflicts. Report reflow, overflow and missing coverage separately.
+
 ## 0.10 · Scoped studio edits
 
-Rebuild the host, browser and MCP process together. RPC and the Quil capability version are 0.10. See [Scoped editing](../docs/Scoped-Editing.md) for the supported source shapes.
+Rebuild the host, browser and MCP process together. At this milestone RPC and the Quil capability version were 0.10. See [Scoped editing](../docs/Scoped-Editing.md) for the supported source shapes.
 
 - A visual request carries a current selected mount, property and whole-pixel value. Resolve eligible changes on the host. No agent or preview-supplied filesystem paths, replacement text or offsets are accepted.
 - Return a short-lived ticket with eligible instance, page and global choices. Require a fresh capture and explicit studio choice before a write. Consume the ticket on use and refuse wider substitutions or expired evidence.
@@ -182,7 +191,7 @@ Calculate legal changes from the owning declaration and actual layout constraint
 | Percentage, intrinsic size, flex growth, dynamic expression or coupled grid track | Preserve the existing declaration. Disable unsupported resizing and explain the constraint. |
 | Uniform pixel padding or corner radius | Edit only when one declaration controls the intended property. Preserve asymmetric values. |
 | Existing independent grid cell | Permit supported `justify-self` values for an item that fits. Disable alignment when there is no spare space or position is ambiguous. |
-| Existing positioning offsets | Inspect only. Never introduce offsets, transforms, sibling order or parent layout edits. |
+| Existing positioning offsets | Inspect only. Never introduce arbitrary offsets or transforms. Assess explicit parent layout changes and constrained order independently. Persist only supported source strategies. |
 
 **Acceptance.** In a 360px left-to-right cell a 302px item starts at 0, 29 or 58px. Its sibling stays fixed. A width of 50% remains 50% when no relative-size adapter exists. Viewport resize and canvas zoom never patch source.
 

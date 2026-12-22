@@ -79,7 +79,7 @@ export async function connectLocal(): Promise<StudioProjects | undefined> {
       headers: {
         "Content-Type": "application/json",
         Authorization: "Bearer " + credential,
-        "X-Quil-Version": "0.10",
+        "X-Quil-Version": "0.11",
       },
       body: JSON.stringify(args),
     });

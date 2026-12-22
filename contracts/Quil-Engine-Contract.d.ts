@@ -1,4 +1,4 @@
-/** Quil Canvas • MVP engine contract 0.10 • Scoped studio edits.
+/** Quil Canvas • MVP engine contract 0.11 • Browser layout assessment.
  * Public application surface: QuilEngine. Everything else is a data type or
  * an internal port. Use runtime validation at every process boundary.
  */
@@ -250,6 +250,13 @@ export interface MappingPort {
 }
 
 // M05 • Layout
+export type LayoutTool = "get_layout_context" | "get_layout_constraints" | "get_editable_properties" | "assess_layout_change" | "get_layout_impact" | "verify_layout" | "get_layout_issues";
+export type LayoutIssue = "overflow-x" | "overflow-y" | "siblings-moved" | "reflow" | "inactive" | "clamped" | "incomplete" | "unverified";
+export type LayoutProposal = { property: SizeProperty; value:number };
+export interface LayoutAssessment {
+  min:number; max:number; issues:LayoutIssue[];
+  coverage:"mounted-only"; moved:number; measured:number|null;
+}
 export type Constraint =
   | { readonly kind: "pixels"; readonly min: number; readonly max: number }
   | { readonly kind: "alignment"; readonly options: readonly Alignment[] }
@@ -257,7 +264,7 @@ export type Constraint =
 export interface Permit {
   readonly capability: CapabilityId;
   readonly property: Property;
-  readonly scope: Scope;
+  readonly scope: EditScope;
   readonly constraint: Constraint;
   readonly impactSummary: string;
 }
@@ -265,8 +272,8 @@ export type Availability =
   | { readonly editable: true; readonly permit: Permit }
   | { readonly editable: false; readonly reason: Fault };
 export interface LayoutPort {
-  assess(binding: Binding, observation: Observation): Result<Permit>;
-  check(permit: Permit, change: Change, observation: Observation): Result<void>;
+  assess(binding: Binding, observation: LiveObservation): Result<Availability>;
+  check(permit: Permit, change: Change, observation: LiveObservation): Result<void>;
 }
 
 // M06 • Commands. The producer supplies intent, never a patch or file path.
@@ -528,7 +535,7 @@ export interface RenderCheck {
   property:SizeProperty;
   value:number;
 }
-export type VisualResult = {status:"ready";ticket:string;scopes:EditScope[]}|{status:"saved";undo:string;check?:RenderCheck}|{status:"undone"};
+export type VisualResult = {status:"ready";ticket:string;scopes:EditScope[];assessment:LayoutAssessment}|{status:"saved";undo:string;check?:RenderCheck}|{status:"undone"};
 export type StyleContext = {kind:"base"|"hover"|"focus"|"focus-visible"|"active"|"disabled"} | {kind:"media";edge:"min"|"max";px:number};
 export type VisualRequest = {context?:StyleContext;instance:string;property:SizeProperty;value:number;commit?:{ticket:string;scope:EditScope}};
 export type StudioRequest =
@@ -584,7 +591,8 @@ export interface InspectionQuery {
   scenario?:RegisteredCase;
   request: string;
   mapping?:{property:Property;trace?:string};
-  tool: "explain_property"|"get_edit_scopes"|"get_impact"|ScenarioAction | "get_selection" | "inspect_element" | "get_view_context" | "highlight_element";
+  layout?: LayoutProposal;
+  tool: LayoutTool | "explain_property"|"get_edit_scopes"|"get_impact"|ScenarioAction | "get_selection" | "inspect_element" | "get_view_context" | "highlight_element";
   instance?: string;
 }
 export interface StudioRuntime {

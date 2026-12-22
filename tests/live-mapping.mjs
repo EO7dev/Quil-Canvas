@@ -72,7 +72,7 @@ for (const external of [true, false])
               method: "POST",
               headers: {
                 "Content-Type": "application/json",
-                "X-Quil-Version": "0.10",
+                "X-Quil-Version": "0.11",
                 Authorization: authorization,
               },
               body: JSON.stringify(tuple),

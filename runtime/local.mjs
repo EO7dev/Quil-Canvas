@@ -110,7 +110,7 @@ export async function startLocal(
       );
       return send(204);
     }
-    if (req.method !== "POST" || h["x-quil-version"] !== "0.10")
+    if (req.method !== "POST" || h["x-quil-version"] !== "0.11")
       return send(400);
     const args = await body(req);
     if (!args) return send(400);

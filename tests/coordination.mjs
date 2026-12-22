@@ -195,7 +195,7 @@ for (const write of [false, true])
             method: "POST",
             headers: {
               Origin: origin,
-              "X-Quil-Version": "0.10",
+              "X-Quil-Version": "0.11",
               Authorization: "Bearer " + token,
               "Content-Type": "application/json",
             },

@@ -179,7 +179,7 @@ test("a scope ticket cannot be widened, replayed or used after expiry and undo r
           method: "POST",
           headers: {
             "Content-Type": "application/json",
-            "X-Quil-Version": "0.10",
+            "X-Quil-Version": "0.11",
             Authorization: token,
           },
           body: JSON.stringify(tuple),
