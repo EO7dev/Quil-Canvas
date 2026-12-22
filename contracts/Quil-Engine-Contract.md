@@ -1,6 +1,6 @@
 # Quil Canvas · Ten-module engine contract
 
-**Version 0.6 · Shared local runtime · 22 December 2026**
+**Version 0.7 · Live inspection · 22 December 2026**
 
 **Product promise.** Open a trusted local React application, select a rendered element, edit its appearance and see the real source change during the gesture. Release to save. Reopen the project outside Quil and see the same result.
 
@@ -8,7 +8,16 @@
 
 **Baseline.** [Quil-Canvas at 14e7673](https://github.com/EO7dev/Quil-Canvas/tree/14e7673a69be002b9899a3bbae1ef632c14c65d7) edits two known cards inside a bundled preview. It already demonstrates live width, radius, alignment, history and a checked file write. External projects, general source mapping and verified rebuilds are targets for this contract. The demo’s two IDs, 360px track and sizing limits belong to that example.
 
-## 0.6 · Shared local runtime
+## 0.7 · Live inspection
+
+[Delivery plan](../docs/M03-Plan.md). Both browser and local host require X-Quil-Version 0.7. Rebuild them together. An instrumented guest advertises inspection in the private handshake. An absent capability leaves interaction available. Only a current session may change mode. Edit intercepts selection gestures without source mutation. Interact restores application input. Neither transition reloads the document.
+
+- Source site is optional and can repeat. Instance denotes one mounted element in one document. A target carries the current Frame. Revalidate the exact node after rebuilds. Revoke it after removal, changed reported row identity or navigation. Never use its old selector, text, index or coordinates to pick a replacement.
+- The guest measures viewport CSS pixels. The studio scales the viewport and overlay together. Scroll and geometry update layout evidence. Route, state and motion update context independently. The project registry remains authoritative for source revisions. Static hints never confirm an active scenario.
+- Report bounded computed values and parent geometry. Missing evidence stays unknown. A moving property cannot prove a stable value. Inspection must work without mapping, mutation or Playwright. Stale requests return STALE_TARGET, invalid inputs INVALID_INPUT, and missing capabilities UNSUPPORTED or BRIDGE_UNAVAILABLE. Discard late replies.
+- Four inspection tools use the existing trusted agent session. Expose bounded, redacted observations of the current selection only. A highlight is temporary and cannot select or activate an element. Do not grant browser script execution, form reads, arbitrary DOM access or writes. Reject pending queries when the selected session changes.
+
+## 0.6 · Shared local runtime (historical)
 
 [Delivery plan](../docs/M02.5-Plan.md). Browser requests use X-Quil-Version 0.6. Preserve the v0.5 discovery and launch checks. Ownership controls shutdown. Instrumentation controls eligibility for a project/session-bound frame handshake. An attached server without evidence stays interaction-only. No guest can grant write authority.
 

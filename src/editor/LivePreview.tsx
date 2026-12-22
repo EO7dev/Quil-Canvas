@@ -1,3 +1,6 @@
+import { Inspector, Outlines } from "./LiveInspector";
+import { emptySelection } from "../engine/inspection/live";
+import { share } from "../engine/inspection/share";
 import { useEffect, useRef, useState } from "react";
 import type {
   LiveServer,
@@ -27,9 +30,73 @@ export function LivePreview({
     frame = useRef<HTMLIFrameElement>(null);
   const observed = useRef("unavailable");
   const bridge = useRef<ReturnType<typeof connectFrame> | null>(null);
+  const [selection, setSelection] = useState(emptySelection),
+    [zoom, setZoom] = useState(1),
+    [switching, setSwitching] = useState(false);
+  const editing = selection.mode === "edit";
+  async function point(x: number, y: number) {
+    const active = bridge.current;
+    if (!active) return;
+    const current = await active.current(server.session);
+    if (!current.ok) return;
+    const hit = await active.inspection.hitTest(current.value, { x, y });
+    if (active === bridge.current && hit.ok)
+      await inspect("select", hit.value?.instance ?? null);
+  }
+  async function inspect(action: "mode" | "select", id: string | null = null) {
+    const active = bridge.current;
+    if (!active) return;
+    setSwitching(true);
+    const result =
+      action === "mode"
+        ? await active.inspection.mode(
+            server.session,
+            editing ? "interact" : "edit",
+          )
+        : await active.inspection.select(id);
+    if (active === bridge.current)
+      fail(
+        result.ok ? "" : result.error.message + " " + result.error.nextAction,
+      );
+    setSwitching(false);
+  }
+  useEffect(() => {
+    if (!server.instrumented || !api.inspection) return;
+    const exchange = api.inspection;
+    let stopped = false;
+    async function listen() {
+      while (!stopped) {
+        const res = await exchange(server.session, "poll");
+        if (stopped) return;
+        if (!res.ok) {
+          await new Promise((r) => setTimeout(r, 800));
+          continue;
+        }
+        if (!res.value) continue;
+        const active = bridge.current;
+        const reply = await share(active, server.session, res.value);
+        if (stopped) return;
+        await exchange(
+          server.session,
+          JSON.stringify(
+            active === bridge.current
+              ? reply
+              : { request: reply.request, error: "STALE_TARGET" },
+          ),
+        );
+      }
+    }
+    void listen().catch(() => {
+      if (!stopped) fail("Inspection connection lost. Reopen the preview.");
+    });
+    return () => {
+      stopped = true;
+    };
+  }, [api, server]);
   const [route, setRoute] = useState("/"),
     [input, setInput] = useState("/"),
     [width, setWidth] = useState(1280);
+  const viewportWidth = Math.min(3840, Math.max(240, width));
   const [view, setView] = useState<View>(),
     [version, reload] = useState(0);
   const [blank, setBlank] = useState(false);
@@ -71,15 +138,20 @@ export function LivePreview({
     expire(false);
     const target = frame.current?.contentWindow;
     if (!target || !server.instrumented) return;
-    bridge.current = connectFrame(server, target, (next) => {
-      observed.current = next.state;
-      setView(next);
-      expire(false);
-      if (lastRoute.current !== next.route) {
-        lastRoute.current = next.route;
-        setInput(next.route);
-      }
-    });
+    bridge.current = connectFrame(
+      server,
+      target,
+      (next) => {
+        observed.current = next.state;
+        setView(next);
+        expire(false);
+        if (lastRoute.current !== next.route) {
+          lastRoute.current = next.route;
+          setInput(next.route);
+        }
+      },
+      setSelection,
+    );
   }
   useEffect(() => {
     const el = dialog.current!;
@@ -157,7 +229,15 @@ export function LivePreview({
   }, [stale, connection, indexError, catalog]);
   async function stop() {
     setBusy(true);
-    const result = await api.stop(server.session);
+    let result = await api.stop(server.session);
+    // BUSY means the operation was refused before dispatch. Never replay a
+    // stop whose outcome is unknown, including a lost network response.
+    for (const delay of [60, 140, 300, 600]) {
+      if (result.ok || result.error.code !== "BUSY" || !result.error.retryable)
+        break;
+      await new Promise((resolve) => setTimeout(resolve, delay));
+      result = await api.stop(server.session);
+    }
     if (result.ok) onStop();
     else {
       fail(result.error.message + " " + result.error.nextAction);
@@ -192,17 +272,49 @@ export function LivePreview({
       ref={dialog}
       className="runtime"
       aria-label="Application preview"
-      onCancel={(e) => e.preventDefault()}
+      onCancel={(e) => {
+        e.preventDefault();
+        if (editing && selection.observation)
+          void inspect("select", selection.observation.parent);
+      }}
     >
       <header>
         <strong>{catalog.label}</strong>
         <span role="status">{status}</span>
+        {server.instrumented && (
+          <button
+            disabled={
+              switching ||
+              status !== "Live" ||
+              !bridge.current?.inspection.available
+            }
+            aria-pressed={editing}
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={() => void inspect("mode")}
+          >
+            {editing ? "Interact" : "Edit"}
+          </button>
+        )}
+        <label>
+          Zoom{" "}
+          <select
+            aria-label="Canvas zoom"
+            value={zoom}
+            onChange={(event) => setZoom(Number(event.target.value))}
+          >
+            {[0.25, 0.5, 0.75, 1, 1.25, 1.5, 2].map((z) => (
+              <option value={z} key={z}>
+                {z * 100}%
+              </option>
+            ))}
+          </select>
+        </label>
         <button onClick={() => navigate(lastRoute.current)}>Refresh</button>
         <button disabled={busy} onClick={stop}>
           {server.owned ? "Stop preview" : "Disconnect"}
         </button>
       </header>
-      <section>
+      <section className={editing ? "inspecting" : ""}>
         <div className="routes">
           <b>Pages</b>
           {catalog.pages.map((p) => (
@@ -280,18 +392,36 @@ export function LivePreview({
           </form>
           {reason && <div role="alert">{reason}</div>}
           <div className="viewport">
-            <iframe
-              title="Imported application"
-              key={version}
-              ref={frame}
-              style={{ width: Math.min(3840, Math.max(240, width)) }}
-              sandbox="allow-scripts allow-same-origin allow-forms"
-              referrerPolicy="no-referrer"
-              src={server.origin + route}
-              onLoad={loaded}
-            />
+            <div
+              className="inspect-stage"
+              style={{ width: viewportWidth * zoom }}
+            >
+              <iframe
+                title="Imported application"
+                key={version}
+                ref={frame}
+                style={{
+                  width: viewportWidth,
+                  transform: "scale(" + zoom + ")",
+                }}
+                sandbox="allow-scripts allow-same-origin allow-forms"
+                referrerPolicy="no-referrer"
+                src={server.origin + route}
+                onLoad={loaded}
+              />
+              {editing && status === "Live" && (
+                <Outlines value={selection} zoom={zoom} onPoint={point} />
+              )}
+            </div>
           </div>
         </div>
+        {editing && (
+          <Inspector
+            value={status === "Live" ? selection.observation : null}
+            lost={selection.lost || status !== "Live"}
+            select={(id) => void inspect("select", id)}
+          />
+        )}
       </section>
     </dialog>
   );

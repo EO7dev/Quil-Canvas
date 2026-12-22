@@ -30,7 +30,8 @@
     "check:runtime": "node --test tests/runtime.mjs",
     "check:runtime-samples": "node --test tests/runtime-samples.mjs",
     "check:coordination": "node --test tests/coordination.mjs",
-    "check:ownership": "node --test tests/process-tree.mjs"
+    "check:ownership": "node --test tests/process-tree.mjs",
+    "check:inspection": "node --test tests/inspection.mjs"
   },
   "dependencies": {
     "@fontsource/inter": "5.3.2",

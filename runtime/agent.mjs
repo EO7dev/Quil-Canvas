@@ -1,3 +1,4 @@
+import { inspectionChannel } from "./inspection-channel.mjs";
 import { fileURLToPath } from "node:url";
 import { coordinator, reject } from "./coordination.mjs";
 import { bridgeOptions } from "./vite-bridge.mjs";
@@ -7,6 +8,7 @@ export function agentSession(registry, selected, app, studio, options) {
     connected = false,
     heartbeat,
     probe;
+  const inspections = inspectionChannel();
   const saved = new Map();
   const writes = options.writes === true;
   const changes = coordinator(registry, selected, options);
@@ -14,9 +16,10 @@ export function agentSession(registry, selected, app, studio, options) {
     mode: writes ? "cooperative" : "observe",
     framework: "react-vite",
     enforced: false,
-    protocol: "0.6",
+    protocol: "0.7",
   };
   function reset() {
+    inspections.reset();
     saved.clear();
     probe = undefined;
     connected = false;
@@ -37,6 +40,17 @@ export function agentSession(registry, selected, app, studio, options) {
     if (!connected || !project || project !== selected())
       reject("CONNECT_REQUIRED");
     switch (tool) {
+      case "get_selection":
+      case "inspect_element":
+      case "get_view_context":
+      case "highlight_element": {
+        if (!app.running) reject("BRIDGE_UNAVAILABLE");
+        const current = app.snapshot(project);
+        if (!current) reject("BRIDGE_UNAVAILABLE");
+        if (!current.instrumented) reject("UNSUPPORTED");
+        if (current.phase !== "running") reject("BRIDGE_UNAVAILABLE");
+        return inspections.ask(current.session, tool, args.instance);
+      }
       case "disconnect":
         reset();
         return { connected: false };
@@ -131,6 +145,7 @@ export function agentSession(registry, selected, app, studio, options) {
   }
   return {
     call,
+    inspections,
     reset,
     request(session) {
       if (
@@ -159,6 +174,7 @@ export function agentSession(registry, selected, app, studio, options) {
       heartbeat = { session, state, time: Date.now() };
     },
     invalidate() {
+      inspections.reset();
       heartbeat = probe = undefined;
     },
   };

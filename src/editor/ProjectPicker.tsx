@@ -161,7 +161,9 @@ export function ProjectPicker() {
             runtime to revoke access.
           </p>
         )}
-        {error && <p role="alert">{error}</p>}
+        {error && !(connection && error.startsWith(connection)) && (
+          <p role="alert">{error}</p>
+        )}
         {busy && <p role="status">Checking workspace…</p>}
         {!current &&
           projects.map((p) => (

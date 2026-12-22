@@ -383,3 +383,33 @@ pre strong {
 .runtime .viewport {overflow:auto;flex:1;padding:16px;background:#f1f3f7}
 .runtime .viewport iframe {position:static;display:block;margin:auto;background:white;height:100%}
 .runtime [role=alert] {position:static;margin:0;padding:10px 16px;background:#fff3ed;color:#832b1c}
+
+.runtime .inspecting {grid-template-columns:180px minmax(0,1fr) 256px}
+.runtime .inspect-stage {position:relative;margin:auto;height:100%;isolation:isolate}
+.runtime .viewport .inspect-stage iframe {position:absolute;left:0;top:0;margin:0;transform-origin:top left}
+.runtime header select {font:inherit;border:1px solid #c6cddd;padding:6px;border-radius:6px;background:white}
+.runtime header label {font-size:13px}
+.runtime button[aria-pressed=true] {background:#e2eaff;color:#1840bb}
+.runtime .inspect-layers {position:absolute;inset:0;pointer-events:none;z-index:1}
+.inspect-layers > div {position:absolute;pointer-events:none}
+.inspect-parent {outline:1px dashed #516ab988}
+.inspect-hover {outline:1px solid #366bff;background:#366bff0c}
+.inspect-outline {outline:2px solid #2459ed}
+.inspect-outline span {position:absolute;inset:0;border:solid #43be8e42}
+.inspect-outline span.inspect-margin {border-color:#ffb34152}
+.inspect-outline b {position:absolute;left:-2px;background:#2459ed;color:white;font:500 11px/18px Inter,sans-serif;white-space:nowrap;padding:1px 5px}
+.inspect-flash {outline:3px solid #bb54ee;box-shadow:0 0 0 6px #bb54ee38}
+.runtime .inspect-panel {position:static;min-width:0;overflow:auto;border-left:1px solid #dddfe7;padding:16px;background:white;font-size:12px;overflow-wrap:anywhere}
+.inspect-panel h3 {font-size:14px;margin:0 0 14px}
+.inspect-panel nav {height:auto;padding:0 0 8px;justify-content:start;display:flex;gap:4px;align-items:center;flex-wrap:wrap}
+.runtime .inspect-panel nav button {font-size:11px;height:24px;padding:0 5px}
+.inspect-panel p {color:#535f76;line-height:1.5;margin:6px 0}
+.inspect-size {font-size:18px;letter-spacing:-.4px;margin-top:16px}
+.inspect-panel details {border-top:1px solid #e2e6ed;margin-top:14px}
+.inspect-panel summary {padding:12px 0 4px;font-weight:600;cursor:pointer}
+.inspect-panel dl>div {display:grid;grid-template-columns:42% 1fr;gap:8px;margin:8px 0;line-height:1.5}
+.inspect-panel dt {color:#58657b}
+.inspect-panel dd {margin:0;font-variant-numeric:tabular-nums}
+.inspect-panel small {display:block;color:#254dbe}
+
+.inspect-layers .inspect-shield {pointer-events:auto;cursor:crosshair}

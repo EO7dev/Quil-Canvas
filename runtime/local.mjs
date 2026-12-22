@@ -105,7 +105,7 @@ export async function startLocal(
       );
       return send(204);
     }
-    if (req.method !== "POST" || h["x-quil-version"] !== "0.6")
+    if (req.method !== "POST" || h["x-quil-version"] !== "0.7")
       return send(400);
     const args = await body(req);
     if (!args) return send(400);
@@ -125,6 +125,30 @@ export async function startLocal(
     }
     if (!token || h.authorization !== "Bearer " + token) return send(401);
     deadline = now() + 15 * minute;
+    if (
+      args[0] === "inspection" &&
+      args.length === 3 &&
+      typeof args[2] === "string"
+    ) {
+      try {
+        const current = app.snapshot(session.selected());
+        if (
+          !current ||
+          current.session !== args[1] ||
+          !current.instrumented ||
+          current.phase !== "running"
+        )
+          return send(400);
+        const value = await agent.inspections.exchange(
+          current.session,
+          args[2],
+        );
+        if (closing) return send(401);
+        return send(200, { ok: true, value });
+      } catch {
+        return send(400);
+      }
+    }
     if (args[0] === "changes" && args.length === 1)
       return send(200, {
         cursor,
@@ -203,6 +227,7 @@ export async function startLocal(
     }
 
     if (closing) return send(401);
+    if (result.ok && args[0] === "stop") agent.invalidate();
     if (result.ok && args[0] === "status")
       result.value = { ...result.value, probe: agent.request(args[1]) };
     if (result.ok && ["close", "choose", "select"].includes(args[0]))
@@ -240,6 +265,15 @@ export async function startLocal(
     async agent(name, args = {}) {
       if (closing || now() >= deadline)
         throw Object.assign(Error(), { reason: "SESSION_ENDED" });
+      if (
+        [
+          "get_selection",
+          "inspect_element",
+          "get_view_context",
+          "highlight_element",
+        ].includes(name)
+      )
+        return agent.call(name, args);
       if (pending) throw Object.assign(Error(), { reason: "BUSY" });
       pending = true;
       try {

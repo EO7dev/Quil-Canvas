@@ -1,0 +1,289 @@
+import type {
+  Frame,
+  Target,
+  LiveObservation as Observation,
+  InspectionMode,
+  InspectionPort,
+  LiveContext,
+  Box,
+  Result,
+  Task,
+  Code,
+} from "../../../contracts/Quil-Engine-Contract";
+
+export interface Selection {
+  mode: InspectionMode;
+  observation: Observation | null;
+  outline: Box | null;
+  hover: Box | null;
+  highlight: Box | null;
+  shields: Box[];
+  lost: boolean;
+}
+export const emptySelection: Selection = {
+  mode: "interact",
+  observation: null,
+  outline: null,
+  hover: null,
+  highlight: null,
+  shields: [],
+  lost: false,
+};
+const id = (x: unknown): x is string =>
+  typeof x === "string" &&
+  /^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(x);
+const string = (x: unknown) => typeof x === "string" && x.length <= 256;
+const list = (x: unknown) =>
+  Array.isArray(x) && x.length <= 64 && x.every(string);
+const number = (n: unknown) =>
+  typeof n === "number" && Number.isFinite(n) && Math.abs(n) < 1e9;
+const box = (b: Box) =>
+  b &&
+  [b.x, b.y, b.width, b.height].every(number) &&
+  b.width >= 0 &&
+  b.height >= 0;
+const optionalBox = (b: Box | null) => b === null || box(b);
+const target = (t: Target) =>
+  t && id(t.instance) && (t.site === null || id(t.site));
+function context(c: LiveContext, route: string) {
+  return (
+    c &&
+    c.routeInstance === route &&
+    Number.isSafeInteger(c.layout) &&
+    Number.isSafeInteger(c.state) &&
+    c.layout >= 0 &&
+    c.state >= 0 &&
+    number(c.viewport?.width) &&
+    c.viewport.width >= 0 &&
+    number(c.viewport.height) &&
+    c.viewport.height >= 0 &&
+    (c.scenario === null || string(c.scenario))
+  );
+}
+function observed(v: Observation, route: string) {
+  return (
+    v &&
+    target(v.target) &&
+    box(v.bounds) &&
+    optionalBox(v.cell) &&
+    optionalBox(v.parentBounds) &&
+    string(v.tag) &&
+    (v.text === null || string(v.text)) &&
+    (v.parentDisplay === null || string(v.parentDisplay)) &&
+    (v.parent === null || id(v.parent)) &&
+    context(v.context, route) &&
+    list(v.states) &&
+    list(v.animated) &&
+    list(v.dynamic) &&
+    Array.isArray(v.ancestors) &&
+    v.ancestors.length <= 24 &&
+    v.ancestors.every((a) => a && id(a.instance) && string(a.tag)) &&
+    v.computed &&
+    typeof v.computed === "object" &&
+    !Array.isArray(v.computed) &&
+    Object.keys(v.computed).length <= 80 &&
+    Object.entries(v.computed).every(
+      ([k, value]) => /^[a-z-]{1,48}$/.test(k) && string(value),
+    )
+  );
+}
+function failure(code: Code): Result<never> {
+  return {
+    ok: false,
+    error: {
+      module: "inspection",
+      code,
+      retryable: code !== "INVALID_INPUT",
+      message:
+        code === "STALE_TARGET"
+          ? "The selected element changed."
+          : "Inspection failed (" + code + ").",
+      nextAction:
+        code === "STALE_TARGET"
+          ? "Select a current element."
+          : code === "INVALID_INPUT"
+            ? "Check the mode and viewport coordinates."
+            : "Reconnect the instrumented preview and try again.",
+    },
+  };
+}
+export function liveInspection(
+  port: MessagePort,
+  current: () => Frame | undefined,
+  route: () => string | undefined,
+  notify: (value: Selection) => void,
+) {
+  let enabled = false,
+    epoch = "",
+    sequence = 0;
+  const pending = new Map<
+    string,
+    { cancel: () => void; receive: (m: MessageEvent["data"]) => void }
+  >();
+  function bind(v: Observation, frame: Frame): Observation {
+    return { ...v, target: { ...v.target, frame: { ...frame } } };
+  }
+  function valid(f: Frame | undefined): f is Frame {
+    const a = current();
+    return (
+      !!a &&
+      !!f &&
+      a.document === f.document &&
+      a.session === f.session &&
+      a.project === f.project &&
+      a.viewport === f.viewport &&
+      a.generation === f.generation
+    );
+  }
+  function request<T>(
+    action: string,
+    fields: Record<string, unknown> = {},
+  ): Task<T> {
+    const frame = current();
+    if (!enabled) return Promise.resolve(failure("UNSUPPORTED"));
+    if (!frame || !epoch) return Promise.resolve(failure("STALE_TARGET"));
+    if (pending.size >= 16) return Promise.resolve(failure("BUSY"));
+    const request = crypto.randomUUID();
+    return new Promise((resolve) => {
+      const finish = (r: Result<T>) => {
+        pending.delete(request);
+        clearTimeout(timer);
+        resolve(r);
+      };
+      const timer = setTimeout(() => finish(failure("TIMEOUT")), 1000);
+      pending.set(request, {
+        cancel: () => finish(failure("STALE_TARGET")),
+        receive(m) {
+          if (
+            !valid(frame) ||
+            m.generation !== frame.generation ||
+            m.routeInstance !== epoch
+          )
+            return finish(failure("STALE_TARGET"));
+          if (m.error)
+            return finish(
+              failure(
+                m.error === "UNSUPPORTED"
+                  ? "UNSUPPORTED"
+                  : m.error === "INVALID_INPUT"
+                    ? "INVALID_INPUT"
+                    : "STALE_TARGET",
+              ),
+            );
+          const v = m.value;
+          const ok = (value: unknown) =>
+            finish({ ok: true, value: value as T });
+          if (action === "point" && target(v))
+            return ok({ ...v, frame: { ...frame } });
+          if (action === "context" && context(v, epoch)) return ok(v);
+          if (
+            (action === "selected" || action === "inspect") &&
+            observed(v, epoch) &&
+            (action === "selected" ||
+              (v.target.instance === fields.instance &&
+                v.target.site === fields.site))
+          )
+            return ok(bind(v, frame));
+          if (v === null && action !== "context" && action !== "inspect")
+            return ok(
+              action === "point" || action === "selected" ? null : undefined,
+            );
+          finish(failure("BRIDGE_UNAVAILABLE"));
+        },
+      });
+      port.postMessage({
+        kind: "inspection",
+        request,
+        action,
+        ...fields,
+        doc: frame.document,
+        generation: frame.generation,
+        route: route(),
+        routeInstance: epoch,
+      });
+    });
+  }
+  const api: InspectionPort = {
+    mode(session, mode) {
+      if (mode !== "edit" && mode !== "interact")
+        return Promise.resolve(failure("INVALID_INPUT"));
+      if (!session || current()?.session !== session)
+        return Promise.resolve(failure("STALE_TARGET"));
+      return request("mode", { mode });
+    },
+    hitTest(frame, point) {
+      if (!number(point?.x) || !number(point?.y))
+        return Promise.resolve(failure("INVALID_INPUT"));
+      if (!valid(frame)) return Promise.resolve(failure("STALE_TARGET"));
+      return request("point", { x: point.x, y: point.y });
+    },
+    inspect(t) {
+      if (!target(t) || !valid(t.frame))
+        return Promise.resolve(failure("STALE_TARGET"));
+      return request("inspect", { instance: t.instance, site: t.site });
+    },
+  };
+  return {
+    ...api,
+    select: (instance: string | null) => request<void>("select", { instance }),
+    highlight: (instance: string) => request<void>("highlight", { instance }),
+    selected: () => request<Observation | null>("selected"),
+    context: () => request<LiveContext>("context"),
+    enable(value: boolean) {
+      enabled = value;
+    },
+    get available() {
+      return enabled && !!epoch && !!current();
+    },
+    sync(frame: Frame, location: string, instance: string) {
+      if (!enabled || !id(instance)) return;
+      epoch = instance;
+      port.postMessage({
+        kind: "sync",
+        doc: frame.document,
+        generation: frame.generation,
+        route: location,
+      });
+    },
+    invalidate() {
+      epoch = "";
+      for (const job of pending.values()) job.cancel();
+      notify(emptySelection);
+    },
+    receive(m: MessageEvent["data"]) {
+      if (!enabled) return;
+      if (m.kind === "inspected") {
+        pending.get(m.request)?.receive(m);
+        return;
+      }
+      const frame = current();
+      if (
+        !frame ||
+        m.kind !== "selection" ||
+        m.generation !== frame.generation ||
+        m.routeInstance !== epoch ||
+        !Number.isSafeInteger(m.sequence) ||
+        m.sequence <= sequence ||
+        !["edit", "interact"].includes(m.mode) ||
+        (m.shields !== undefined &&
+          (!Array.isArray(m.shields) ||
+            m.shields.length > 64 ||
+            !m.shields.every(box))) ||
+        typeof m.lost !== "boolean" ||
+        ![m.outline, m.hover, m.highlight].every(optionalBox) ||
+        (m.observation !== null && !observed(m.observation, epoch))
+      )
+        return;
+      sequence = m.sequence;
+      notify({
+        mode: m.mode,
+        shields: m.shields ?? [],
+        observation: m.observation ? bind(m.observation, frame) : null,
+        outline: m.outline,
+        hover: m.hover,
+        highlight: m.highlight,
+        lost: m.lost,
+      });
+    },
+  };
+}

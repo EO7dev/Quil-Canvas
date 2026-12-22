@@ -1,8 +1,10 @@
 # Quil Canvas
 
-Open Quil in a desktop browser and inspect a local project through a Node process on the same machine. Launch a trusted React/Vite application or attach to a matching development server. Navigate one live page while another editor or coding agent changes the files. Imported apps support interaction and preview. Source editing controls still apply only to the two sample cards.
+Open Quil in a desktop browser and inspect a local project through a Node process on the same machine. Launch a trusted React/Vite application or attach to a matching development server. Navigate one live page while another editor or coding agent changes the files. Instrumented React/Vite previews also support live inspection. Source editing controls still apply only to the two sample cards.
 
-For **M02.5**, [connect an MCP agent](docs/M02.5-Verification.md) to the same local browser workspace. The host defaults to observation. Cooperative mode supports single-file source changes and mounted width checks. A separate offline worker provides limited Linux confinement.
+For **M03**, see the [inspection plan](docs/M03-Plan.md), [engine v0.7](contracts/Quil-Engine-Contract.md) and [verification notes](docs/M03-Verification.md). Open a dialog or choose a tab, then switch to **Edit** to inspect the current state. Click an element, use Escape or the hierarchy to move up, then choose **Interact** to resume. The inspector is read-only.
+
+To work with an agent, [connect an MCP agent](docs/M02.5-Verification.md) to the same local browser workspace. The host defaults to observation. Cooperative mode supports single-file source changes and mounted width checks. A separate offline worker provides limited Linux confinement.
 
 ## Run the browser workspace
 

@@ -7,13 +7,33 @@ let channel,
   timer,
   fault = false,
   draft;
+let liveState = "loading",
+  generation = 1;
+const inspection = createInspection(
+  (packet) =>
+    channel?.postMessage({
+      ...packet,
+      doc,
+      routeInstance: inspection.context().routeInstance,
+      generation,
+    }),
+  () =>
+    liveState === "live" &&
+    !fault &&
+    !document.querySelector("vite-error-overlay"),
+);
 const finished = new Set();
 const route = () =>
   location.pathname +
   (location.hash.startsWith("#/") ? location.hash.split("?")[0] : "");
 let previousRoute = route();
 function report() {
-  if (previousRoute !== route()) {
+  const before = inspection.context().routeInstance;
+  inspection.navigation();
+  if (
+    previousRoute !== route() ||
+    before !== inspection.context().routeInstance
+  ) {
     clear();
     previousRoute = route();
   }
@@ -33,8 +53,11 @@ function report() {
         : rendered
           ? "live"
           : "loading";
+  liveState = state;
+  if (state === "failed") inspection.reset();
   channel?.postMessage({
     kind: "state",
+    routeInstance: inspection.context().routeInstance,
     doc,
     route: route(),
     state,
@@ -43,6 +66,7 @@ function report() {
       .slice(0, 24)
       .map((m) => m.content),
   });
+  inspection.schedule();
 }
 function failed() {
   fault = true;
@@ -69,6 +93,22 @@ function clear() {
   finished.add(command);
   draft = undefined;
 }
+// Legacy v0.6 evidence is allowed only for an unambiguous emitted site.
+// Selection, hit testing and inspection exclusively use mounted handles.
+function resolveNode(id) {
+  const mounted = inspection.lookup(id);
+  if (mounted) return mounted;
+  if (
+    ![...(globalThis.__quilLoaded?.values() ?? [])].some((entry) =>
+      entry.sites?.includes(id),
+    )
+  )
+    return null;
+  const nodes = document.querySelectorAll(
+    '[data-quil-site="' + CSS.escape(id) + '"]',
+  );
+  return nodes.length === 1 ? nodes[0] : null;
+}
 function measure(check) {
   if (
     !check ||
@@ -79,12 +119,9 @@ function measure(check) {
     check.width > 10000
   )
     return;
-  const nodes = document.querySelectorAll(
-    '[data-quil-site="' + CSS.escape(check.instance) + '"]',
-  );
-  if (nodes.length !== 1) return;
-  const node = nodes[0],
-    style = getComputedStyle(node),
+  const node = resolveNode(check.instance);
+  if (!node) return;
+  const style = getComputedStyle(node),
     px = check.width + "px";
   if (
     style.width !== px ||
@@ -152,7 +189,11 @@ async function appearanceProof(data, port) {
           !entry.style.sheet ||
           entry.style.sheet.disabled ||
           entry.style.textContent !== entry.text)) ||
-      document.getAnimations().some((a) => a.playState === "running") ||
+      nodes.some((node) =>
+        motionOf(node).some(
+          (key) => !["color", "background-color"].includes(key),
+        ),
+      ) ||
       checks.some((check, index) => measure(check) !== nodes[index])
     )
       return;
@@ -171,6 +212,31 @@ async function appearanceProof(data, port) {
 }
 async function receive(data, port) {
   if (port !== channel || data?.doc !== doc || data.route !== route()) return;
+  if (data.kind === "sync") {
+    if (
+      Number.isSafeInteger(data.generation) &&
+      data.generation >= generation
+    ) {
+      generation = data.generation;
+      inspection.force();
+    }
+    return;
+  }
+  if (data.kind === "inspection") {
+    const response =
+      data.generation === generation
+        ? inspection.request(data)
+        : { error: "STALE_TARGET" };
+    port.postMessage({
+      kind: "inspected",
+      doc,
+      request: data.request,
+      generation,
+      routeInstance: inspection.context().routeInstance,
+      ...response,
+    });
+    return;
+  }
   const { kind, command, sequence, instance, property, value } = data;
   if (kind === "draft") {
     if (
@@ -185,11 +251,8 @@ async function receive(data, port) {
       value > 10000
     )
       return;
-    const nodes = document.querySelectorAll(
-      '[data-quil-site="' + CSS.escape(instance) + '"]',
-    );
-    if (nodes.length !== 1) return;
-    const node = nodes[0];
+    const node = resolveNode(instance);
+    if (!node) return;
     if (
       draft &&
       (draft.command !== command ||
@@ -286,17 +349,21 @@ addEventListener("message", (event) => {
   )
     return;
   clear();
+  inspection.stop();
+  generation = 1;
   channel?.close();
   clearInterval(timer);
   const port = (channel = event.ports[0]);
   port.onmessage = (e) => receive(e.data, port).catch(failed);
   port.postMessage({
     kind: "hello",
+    inspection: true,
     challenge: m.challenge,
     session: m.session,
     project: settings.project,
     doc,
   });
   report();
+  inspection.start();
   timer = setInterval(report, 400);
 });

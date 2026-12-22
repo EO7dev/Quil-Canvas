@@ -1,3 +1,4 @@
+import { liveInspection, type Selection } from "../inspection/live.ts";
 import type {
   LiveServer,
   Frame,
@@ -22,6 +23,7 @@ export function localRoute(input: unknown): input is string {
   );
 }
 export interface View {
+  routeInstance?: string;
   state: "loading" | "live" | "failed" | "rebuilding";
   route: string;
   moving: boolean;
@@ -52,6 +54,7 @@ export function connectFrame(
   server: LiveServer,
   target: Window,
   notify: (view: View) => void,
+  select: (s: Selection) => void = () => {},
 ) {
   const { port1: port, port2 } = new MessageChannel(),
     challenge = uid();
@@ -119,7 +122,14 @@ export function connectFrame(
     if (ack) return update(message, "cleared");
     port.postMessage(message);
   }
-  function invalidate() {
+  const inspection = liveInspection(
+    port,
+    () => (ready() ? frame : undefined),
+    () => view?.route,
+    select,
+  );
+  function invalidate(sync = true) {
+    inspection.invalidate();
     if (draft) interrupted = structuredClone(draft);
     clear();
     proof?.cancel();
@@ -130,6 +140,8 @@ export function connectFrame(
         generation: frame.generation + 1,
         viewport: uid() as Frame["viewport"],
       };
+    if (sync && frame && view?.routeInstance)
+      inspection.sync(frame, view.route, view.routeInstance);
   }
   port.onmessage = ({ data: m }) => {
     if (
@@ -148,6 +160,7 @@ export function connectFrame(
         m.session !== server.session
       )
         return;
+      inspection.enable(m.inspection === true);
       frame = {
         project: server.project,
         session: server.session,
@@ -158,6 +171,10 @@ export function connectFrame(
       return;
     }
     if (m.doc !== frame.document) return;
+    if (m.kind === "selection" || m.kind === "inspected") {
+      inspection.receive(m);
+      return;
+    }
     const item = pending.get(m.request);
     if (
       item &&
@@ -182,20 +199,22 @@ export function connectFrame(
       !m.scenarios.every(localRoute)
     )
       return;
-    if (
-      view &&
-      (view.route !== m.route ||
-        view.state !== m.state ||
-        Date.now() - last > 2600)
-    )
-      invalidate();
+    const changed =
+      !view ||
+      view.routeInstance !== m.routeInstance ||
+      view.route !== m.route ||
+      view.state !== m.state ||
+      Date.now() - last > 2600;
+    if (view && changed) invalidate(false);
     last = Date.now();
     view = {
       route: m.route,
+      routeInstance: m.routeInstance,
       state: m.state,
       moving: m.moving,
       scenarios: m.scenarios,
     };
+    if (changed) inspection.sync(frame, m.route, m.routeInstance);
     notify(view);
   };
   target.postMessage(
@@ -346,12 +365,13 @@ export function connectFrame(
   };
   return {
     ...operations,
+    inspection,
     interruptedDraft: () => structuredClone(interrupted),
     invalidate,
     expired: () => Date.now() - last > 2600,
     dispose() {
       disposed = true;
-      invalidate();
+      invalidate(false);
       port.close();
     },
   };

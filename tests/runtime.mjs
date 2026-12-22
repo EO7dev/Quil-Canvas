@@ -1,59 +1,14 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, writeFile, readFile, rm, symlink } from "node:fs/promises";
+import { mkdtemp, writeFile, readFile, rm } from "node:fs/promises";
 import { resolve, join } from "node:path";
 import { createServer } from "vite";
 import { chromium } from "playwright-core";
-import { createRegistry } from "../dist/project.cjs";
-import { supervisor } from "../runtime/supervisor.mjs";
+
 import { startLocal } from "../runtime/local.mjs";
 import { hash } from "../src/engine/project/disk.ts";
 
-const ok = (r) => {
-  assert.equal(r.ok, true, JSON.stringify(r.error));
-  return r.value;
-};
-const fault = (code) => (e) =>
-  e.fault?.code === code && Boolean(e.fault.nextAction);
-const jsx =
-  'import React from "react";import {createRoot} from "react-dom/client";import "./app.css";createRoot(document.getElementById("root")).render(<article>Hello Quil</article>)';
-const css = "article { width: 200px; }";
-async function fixture(t, opts = {}) {
-  const root = await mkdtemp(resolve(".test-runtime-"));
-  t.after(() => rm(root, { recursive: true, force: true }));
-  const write = (name, data) => writeFile(join(root, name), data);
-  const pkg = JSON.stringify({
-    name: "invoice",
-    scripts: { dev: opts.dev ?? "vite", other: "exit 1" },
-    packageManager: "npm@11",
-    dependencies: { vite: "*", react: "*", "react-dom": "*" },
-  });
-  await write("package.json", pkg);
-  await write(
-    "index.html",
-    '<meta name="quil-scenario" content="/empty"><div id="root"></div><script type="module" src="/main.jsx"></script>',
-  );
-  await write("main.jsx", jsx);
-  await write("app.css", css);
-  if (!opts.missing)
-    await symlink(
-      resolve("node_modules"),
-      join(root, "node_modules"),
-      process.platform === "win32" ? "junction" : "dir",
-    );
-  const registry = createRegistry();
-  t.after(() => registry.shutdown());
-  const [{ id }] = ok(
-    await registry.port.discover(ok(await registry.grant(root))),
-  );
-  ok(await registry.port.selectWorkspace(id, "npm"));
-  const host = supervisor(registry, () => id, "http://127.0.0.1:4200", opts);
-  t.after(() => host.close());
-  const run = host.handle;
-  const review = () => run("review", id, "dev");
-  const launch = async () => run("launch", id, (await review()).grant);
-  return { root, id, write, pkg, run, review, launch, registry, host };
-}
+import { fixture, studio, ok, fault, jsx, css } from "./live-support.mjs";
 test("bind one consent to the exact manifest and reject unknown operations", async (t) => {
   let at = 0;
   const { run, review, id, pkg, write } = await fixture(t, { now: () => at });
@@ -124,37 +79,6 @@ test("owned server renders instrumented code, closes and revokes session", async
     await assert.rejects(run("status", a.session), fault("STALE_TARGET"));
   }
 });
-async function studio(t, root) {
-  const runtime = await startLocal(root);
-  t.after(() => runtime.stop());
-  const browser = await chromium.launch({
-    executablePath: process.env.CHROMIUM || "/usr/bin/chromium",
-  });
-  t.after(() => browser.close());
-  const page = await browser.newPage();
-  page.setDefaultTimeout(9000);
-  const errors = [];
-  page.on("pageerror", (e) => errors.push(e.message));
-  page.on("console", (m) => {
-    if (m.type() === "error") console.log("console", m.text().slice(0, 180));
-  });
-  const button = (name) => page.getByRole("button", { name, exact: true });
-  const click = (name) => button(name).click();
-  await page.goto(runtime.url);
-  await click("Open project");
-  await click("Inspect npm");
-  const live = page.getByRole("dialog", { name: "Application preview" });
-  const frame = page.frameLocator('iframe[title="Imported application"]');
-  const launch = async () => {
-    await click("Review dev");
-    const start = Date.now();
-    await click("Approve and start");
-    await live.waitFor();
-    await live.getByText("Live", { exact: true }).waitFor();
-    console.log("approval to content ms", Date.now() - start);
-  };
-  return { page, button, click, live, frame, launch, errors };
-}
 test("live studio handles navigation, resizing, external edits, degraded builds, recovery and stop", async (t) => {
   const { root, write, pkg } = await fixture(t);
   const { page, click, live, frame, launch, errors } = await studio(t, root);
@@ -209,8 +133,26 @@ test("live studio handles navigation, resizing, external edits, degraded builds,
   await write("main.jsx", jsx.replace("Hello Quil", "Restored"));
   await frame.getByText("Restored").waitFor();
   await live.getByText("Live", { exact: true }).waitFor();
+  let attempts = 0;
+  await page.route("**/rpc", (route) => {
+    if (route.request().postDataJSON()[0] === "stop" && ++attempts === 1)
+      return route.fulfill({
+        json: {
+          ok: false,
+          error: {
+            module: "runtime",
+            code: "BUSY",
+            retryable: true,
+            message: "An operation is in progress.",
+            nextAction: "Try again.",
+          },
+        },
+      });
+    return route.continue();
+  });
   await click("Stop preview");
   await page.getByRole("dialog", { name: "Project discovery" }).waitFor();
+  assert.ok(attempts >= 2 && attempts <= 5);
   assert.equal(await readFile(join(root, "package.json"), "utf8"), pkg);
   assert.deepEqual(errors, []);
 });

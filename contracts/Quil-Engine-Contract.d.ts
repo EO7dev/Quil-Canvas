@@ -1,4 +1,4 @@
-/** Quil Canvas • MVP engine contract 0.6 • Shared local runtime.
+/** Quil Canvas • MVP engine contract 0.7 • Live inspection.
  * Public application surface: QuilEngine. Everything else is a data type or
  * an internal port. Use runtime validation at every process boundary.
  */
@@ -178,6 +178,24 @@ export interface Target {
   readonly instance: InstanceId;
   readonly site: Id<"source-site"> | null;
 }
+export type InspectionMode = "edit" | "interact";
+export interface LiveContext {
+  readonly layout: number;
+  readonly state: number;
+  readonly routeInstance: string;
+  readonly viewport: { width: number; height: number };
+  readonly scenario: string | null;
+}
+export interface LiveObservation extends Observation {
+  readonly tag: string;
+  readonly context: LiveContext;
+  readonly ancestors: readonly { instance: InstanceId; tag: string }[];
+  readonly states: readonly string[];
+  readonly animated: readonly string[];
+  readonly dynamic: readonly string[];
+  readonly parentBounds: Box | null;
+  readonly parentDisplay: string | null;
+}
 export interface Observation {
   readonly target: Target;
   readonly bounds: Box;
@@ -188,7 +206,7 @@ export interface Observation {
 }
 export interface InspectionPort {
   hitTest(frame: Frame, point: Point): Task<Target | null>;
-  inspect(target: Target): Task<Observation>;
+  inspect(target: Target): Task<LiveObservation>;
   mode(session: SessionId, mode: "edit" | "interact"): Task<void>;
 }
 
@@ -474,6 +492,7 @@ export interface StudioProjects {
   listen(changed: (id: ProjectId) => void, offline: (message: string) => void, preview?: (project: ProjectId | null) => void): Unsubscribe;
 }
 export type StudioRequest =
+  | ["inspection", SessionId, string]
   | ["evidence", SessionId, string]
   | ["frame", SessionId, string]
   | ["review", ProjectId, string] | ["launch", ProjectId, Id<"launch-grant">]
@@ -503,7 +522,13 @@ export interface LiveServer {
   origin: string;
   phase: "running" | "failed";
 }
+export interface InspectionQuery {
+  request: string;
+  tool: "get_selection" | "inspect_element" | "get_view_context" | "highlight_element";
+  instance?: string;
+}
 export interface StudioRuntime {
+  inspection?(session: SessionId, payload: string): Task<InspectionQuery | null>;
   evidence?(session: SessionId, value: string): Task<void>;
   report?(session: SessionId, state: string): Task<void>;
   review(id: ProjectId, script: string): Task<LaunchReview>;

@@ -1,3 +1,4 @@
+import { quilVite } from "../runtime/vite-bridge.mjs";
 // Use the source snapshots in M02-Verification.md. Never run their install scripts.
 import { test } from "node:test";
 import { chromium } from "playwright-core";
@@ -103,6 +104,20 @@ for (const [folder, title, ext] of [
       .first()
       .waitFor();
     console.log(title, "approved to rendered", Date.now() - started);
+    const inspectHeading = async () => {
+      await live.getByRole("button", { name: "Edit", exact: true }).click();
+      await live
+        .getByRole("button", { name: "Interact", exact: true })
+        .waitFor();
+      await heading.first().click();
+      await live.locator(".inspect-outline").waitFor();
+      const selected = await runtime.agent("get_selection");
+      assert.ok(selected?.bounds.width > 0);
+      assert.equal(selected.tag, folder === 7 ? "h2" : "h1");
+      await live.getByRole("button", { name: "Interact", exact: true }).click();
+    };
+    await runtime.agent("connect");
+    await inspectHeading();
     const css = join(root, "src/index.css"),
       before = await readFile(css, "utf8");
     const changed = (changedAt = Date.now());
@@ -144,6 +159,14 @@ for (const [folder, title, ext] of [
     const startAttach = Date.now();
     await click("Attach server");
     await live.waitFor();
+    assert.equal(
+      await live.getByRole("button", { name: "Edit", exact: true }).count(),
+      0,
+    );
+    await assert.rejects(
+      runtime.agent("get_selection"),
+      (e) => e.reason === "UNSUPPORTED",
+    );
     console.log(title, "attachment", Date.now() - startAttach);
     await frame.getByRole("heading", { name: title, exact: true }).waitFor();
     await click("Disconnect");
@@ -162,6 +185,23 @@ for (const [folder, title, ext] of [
       await frame.getByRole("heading", { name: title, exact: true }).waitFor();
       await click("Stop preview");
     }
+    await live.waitFor({ state: "detached" });
+    const { options } = await runtime.agent("get_context");
+    const instrumented = await createServer({
+      root,
+      plugins: [quilVite(options)],
+      server: { host: "127.0.0.1", port: 0 },
+      logLevel: "silent",
+    });
+    t.after(() => instrumented.close());
+    await instrumented.listen();
+    const remote = "http://127.0.0.1:" + instrumented.httpServer.address().port;
+    await runtime.agent("register_runtime", { origin: remote });
+    await click("Open connected preview");
+    await live.getByText("Live", { exact: true }).waitFor();
+    await inspectHeading();
+    await click("Disconnect");
+    assert.ok((await fetch(remote)).ok);
     assert.deepEqual(errors, []);
   });
 }
