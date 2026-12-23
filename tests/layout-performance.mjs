@@ -10,7 +10,9 @@ test("M05 actual browser and full host assessment benchmark on 10,000 elements",
   await f.write("main.jsx",`import React from "react";import {createRoot} from "react-dom/client";import "./app.css";
 createRoot(document.getElementById("root")).render(<main><section><article style={{width:100}}>Card</article><aside>Peer</aside></section><div aria-label="Large content">{Array.from({length:10000},(_,i)=><span key={i}>{i}</span>)}</div></main>)`);
   await f.write("app.css","section{display:flex;width:400px;gap:8px}article,aside{flex:none}aside{width:80px}span{display:inline-block;width:40px;height:20px}");
-  const app=await studio(t,f.root);await app.runtime.agent("connect");await app.launch();
+  const app=await studio(t,f.root);
+  await app.button("Review dev").waitFor();
+  await app.runtime.agent("connect");await app.launch();
   await app.live.getByRole("button",{name:"Edit",exact:true}).click();
   await app.frame.locator("article").click();
   const {instance}=await app.runtime.agent("get_selection");

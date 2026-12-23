@@ -35,7 +35,9 @@ test("layout probes simulate and restore actual rendered geometry without source
   const f=await fixture(t);
   await f.write("main.jsx",'import React from "react";import {createRoot} from "react-dom/client";import "./app.css";createRoot(document.getElementById("root")).render(<main><article style={{width:100}}>Card</article><aside>Peer</aside></main>)');
   await f.write("app.css","main{display:flex;width:360px;gap:10px}article{box-sizing:border-box;max-width:160px;flex:none;padding:4px}aside{width:80px;flex:none}");
-  const { runtime, frame, live, launch, errors }=await studio(t,f.root);
+  const { runtime, frame, live, launch, errors, button }=await studio(t,f.root);
+  // The review button is rendered only after the project selection RPC settles.
+  await button("Review dev").waitFor();
   await runtime.agent("connect");
   await launch();
   await live.getByRole("button",{name:"Edit",exact:true}).click();

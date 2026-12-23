@@ -105,7 +105,11 @@ test("numeric-only component props, tokens and implicit pixel conversions remain
   await plan(app,"existing",120);
   await app.live.locator(".visual-size [role=alert]").waitFor();
   assert.equal(await readFile(join(f.root,"main.jsx"),"utf8"),source);
+  const previous=await app.live.locator(".visual-size").elementHandle();
   await app.frame.getByText("Token").click();
+  // Selection crosses the frame asynchronously and remounts the inspector.
+  // Never fill controls belonging to the previous selected element.
+  await previous.waitForElementState("hidden");
   await plan(app,"relative",50);
   await app.live.locator(".visual-size [role=alert]").waitFor();
   assert.equal(await readFile(join(f.root,"main.jsx"),"utf8"),source);

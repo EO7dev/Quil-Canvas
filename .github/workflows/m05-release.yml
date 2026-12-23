@@ -21,21 +21,33 @@ jobs:
         run: |
           npx playwright-core install --with-deps chromium
           echo "CHROMIUM=$(node --input-type=module -e 'import {chromium} from "playwright-core";console.log(chromium.executablePath())')" >> "$GITHUB_ENV"
-      - run: npm run build
-      - run: npm test
-      - run: npm run check:layout-release
-      - run: npm run check:visual
-      - run: npm run check:inspection
-      - run: npm run check:states
-      - run: npm run check:live-mapping
-      - run: npm run check:coordination
-      - run: npm run check:runtime
+      - id: build
+        run: npm run build
+      - if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: npm test
+      - if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: npm run check:layout-release
+      - if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: npm run check:visual
+      - if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: npm run check:inspection
+      - if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: npm run check:states
+      - if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: npm run check:live-mapping
+      - if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: npm run check:coordination
+      - if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: npm run check:runtime
       - name: Install supported Next 16 profile
+        id: next
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: |
           npm install --no-save --package-lock=false --ignore-scripts --no-audit --no-fund next@16
           node -p 'require("next/package.json").version'
           node -p 'require("react/package.json").version'
-      - run: npm run check:next
+      - if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.next.outcome == 'success' }}
+        run: npm run check:next
   performance:
     runs-on: ubuntu-latest
     timeout-minutes: 20
