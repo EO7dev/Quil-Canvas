@@ -2,6 +2,7 @@
 // render path. Never persist a DOM position, generated CSS class or route guess.
 import { modulePatch } from "./module-edit.mjs";
 import { compiledOwner, compiledSchema } from "./compiled.mjs";
+import { layoutReport, matchesLayout } from "./layout-tools.mjs";
 import { parse } from "@babel/parser";
 import traverse from "@babel/traverse";
 import { z } from "zod";
@@ -44,7 +45,42 @@ const evidence = z.strictObject({
   tag: z.string().max(64),
   current: z.string().max(64),
   viewport: z.int().positive(),
+  viewportHeight:z.int().positive(),
+  activeStates:z.array(z.enum(["hover","focus","focus-visible","active","disabled"])).max(5),
 });
+export const visualPreflightSchema=z.strictObject({
+  proof:evidence,
+  report:layoutReport,
+  snapshot:z.string().min(1).max(120000),
+  dependencies:z.array(z.strictObject({file:id,revision:digest})).min(1).max(512)
+    .refine(d=>new Set(d.map(x=>x.file)).size===d.length),
+});
+export function matchesVisualPreflight(result,query){
+  const proof=result.proof,report=result.report;
+  return proof.instance===query.instance &&
+    matchesLayout(report,{...query,tool:"assess_layout_change"}) &&
+    report.routeInstance===proof.routeInstance && report.state===proof.state &&
+    report.layout===proof.layout && report.viewport.width===proof.viewport &&
+    report.viewport.height===proof.viewportHeight;
+}
+export function layoutWriteRefusal(report,proof,property,value) {
+  const c=report.constraints[0], a=report.assessment;
+  if(report.instance!==proof.instance||report.routeInstance!==proof.routeInstance||
+     report.layout!==proof.layout||report.state!==proof.state||
+     report.viewport.width!==proof.viewport||report.viewport.height!==proof.viewportHeight||
+     report.proposal?.property!==property||report.proposal?.value!==value||
+     report.proposal?.strategy!=="fixed") return "STALE_TARGET";
+  if(a?.issues.includes("inactive"))return "UNVERIFIED";
+  if(c?.basis==="unsupported"||report.confidence==="unstable"||report.confidence==="approximate"||
+     report.identity==="uncertain"||a?.measurement!=="simulated"||a.measured===null||
+     a.issues.includes("unverified"))return "UNVERIFIED";
+  if(c.basis==="bounded"&&(value<c.min||value>c.max)||
+     Math.abs(a.measured-value)>0.5||a.issues.some(i=>["clamped","overflow-x","overflow-y"].includes(i)))
+    return "UNSAFE_LAYOUT";
+  if(a.issues.includes("incomplete")&&c.basis!=="dynamic")return "UNVERIFIED";
+  return null;
+}
+
 const fields = {
   width: "width",
   height: "height",
@@ -153,7 +189,8 @@ function style(node, key) {
     )
   )
     return;
-  return { start: value.start, end: value.end, render: (v) => String(v) };
+  return { start: value.start, end: value.end,
+    render: (v) => value.type==="StringLiteral"?JSON.stringify(v+"px"):String(v) };
 }
 function root(path, source, depth = 0) {
   if (depth > 8) return false;
@@ -497,7 +534,7 @@ function choices(lease, project, proof, property, value, context) {
         s.file.endsWith(".module.css") &&
         lease.resolve(s.file).file === sheet.file,
     );
-    const text = modulePatch(owner, path, source, property, context, value);
+    const text = modulePatch(owner, path, source, property, context, value, proof);
     if (text !== source.text) options.set("global", { source, text });
     return options;
   }
@@ -644,10 +681,10 @@ function choices(lease, project, proof, property, value, context) {
 export function visualSession(now) {
   const tickets = new Map();
   let undo;
-  return async function visual(lease, session, input, cases, changes) {
-    const save = async (file, revision, text) => {
+  return async function visual(lease, session, input, cases, changes, inspect) {
+    const save = async (file, revision, text, guard) => {
       const slot = changes.begin(file, revision);
-      return changes.submit(slot.change, text);
+      return changes.submit(slot.change, text, guard);
     };
     if (input?.undo && Object.keys(input).length === 1) {
       if (
@@ -677,8 +714,9 @@ export function visualSession(now) {
         value,
       ]),
     );
+    let grant;
     if (commit) {
-      const grant = tickets.get(commit.ticket);
+      grant = tickets.get(commit.ticket);
       tickets.delete(commit.ticket);
       if (!grant || grant.until <= now() || grant.fingerprint !== fingerprint)
         stale();
@@ -716,22 +754,67 @@ export function visualSession(now) {
         stale();
       files.push(name);
     }
+    if(typeof inspect!=="function")
+      refuse("UNVERIFIED","Layout evidence is unavailable. No changes were made.","Reconnect the live preview.","layout");
+    const layoutFault=(code,report)=>{
+      const issues=report.assessment?.issues??[];
+      const message=issues.includes("inactive")
+        ?"Activate this breakpoint or interaction state before editing it."
+        :issues.includes("clamped")
+          ?"The requested size is constrained by this layout. Choose a value within its limits."
+          :issues.some(i=>i.startsWith("overflow-"))
+            ?"This change introduces overflow. Reduce the size or change the owning layout first."
+            :"Quil cannot verify this layout change safely in the current view.";
+      refuse(code,message,"Adjust the value or select a supported, stable view. No changes were made.","layout");
+    };
+    const query={property,value,context};
+    async function fresh(){
+      const captured=await inspect(proof.instance,query);
+      const parsed=visualPreflightSchema.safeParse(captured);
+      if(!parsed.success)refuse("UNVERIFIED","The preview returned incomplete layout evidence.","Reconnect the preview.","layout");
+      const data=parsed.data;
+      if(JSON.stringify(data.proof)!==JSON.stringify(proof))stale();
+      const refusal=layoutWriteRefusal(data.report,proof,property,value);
+      if(refusal==="STALE_TARGET")stale();
+      if(refusal)layoutFault(refusal,data.report);
+      return {...data,key:hash(JSON.stringify(data))};
+    }
+    async function verifyDependencies(dependencies){
+      // Verify actual authored bytes, not only the mounted record or a
+      // filesystem notification. No paths from the guest are accepted.
+      for(let offset=0;offset<dependencies.length;offset+=16)
+        await Promise.all(dependencies.slice(offset,offset+16).map(async d=>{
+          const name=names.get(d.file);
+          if(!name||lease.resolve(name).revision!==d.revision)stale();
+          await lease.verifyFile(name);
+        }));
+      if(!lease.inputsCurrent())stale();
+    }
     const project = openSources(lease.root, files, [], true, lease);
     try {
       const options = choices(lease, project, proof, property, value, context);
       project.check();
       if (!options.size) unsupported();
       if (!commit) {
+        const assessment=await fresh();
+        await verifyDependencies(assessment.dependencies);
+        project.check();
         const ticket = crypto.randomUUID();
         if (tickets.size >= 32) tickets.delete(tickets.keys().next().value);
-        tickets.set(ticket, { fingerprint, until: now() + 30000 });
-        return { status: "ready", ticket, scopes: [...options.keys()] };
+        tickets.set(ticket, { fingerprint, layoutKey:assessment.key, dependencies:assessment.dependencies,
+          scopes:[...options.keys()], until: now() + 30000 });
+        return { status: "ready", ticket, scopes: [...options.keys()],layoutPreview:assessment.report };
       }
       const patch = options.get(commit.scope);
-      if (!patch) unsupported();
+      if (!patch||!grant.scopes.includes(commit.scope)) unsupported();
       const { source, text } = patch;
       const file = lease.resolve(source.file).file;
-      const result = await save(source.file, source.revision, text);
+      const result = await save(source.file, source.revision, text,async()=>{
+        await verifyDependencies(grant.dependencies);
+        const current=await fresh();
+        if(grant.layoutKey!==current.key||grant.until<=now())stale();
+        project.check();
+      });
       undo = {
         session,
         id: lease.catalog.id,

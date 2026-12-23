@@ -19,7 +19,7 @@ function condition(at) {
   return match[1] + ":" + match[2];
 }
 
-export function modulePatch(owner, path, sheet, property, context, value) {
+export function modulePatch(owner, path, sheet, property, context, value, live) {
   const expr = path.node.attributes.find((a) => a.name?.name === "className")
     ?.value?.expression;
   if (
@@ -91,6 +91,20 @@ export function modulePatch(owner, path, sheet, property, context, value) {
   const slot =
     context.kind === "media" ? context.edge + ":" + context.px : context.kind;
   const target = slots.get(slot);
+  if(live){
+    const active=(key)=>{
+      if(key==="base")return true;
+      if(!key.includes(":"))return live.activeStates.includes(key);
+      const [edge,n]=key.split(":");
+      return edge==="min"?live.viewport>=+n:live.viewport<=+n;
+    };
+    if(!active(slot))refuse("UNVERIFIED","Activate this rule before changing it.","Preview the matching state or viewport.","layout");
+    // A different active conditional declaration can mask the intended
+    // source change. Do not use an unconditional temporary override to
+    // claim that a masked declaration would render.
+    for(const [other,entry] of slots)
+      if(other!==slot&&other!=="base"&&entry.decl&&active(other))ambiguous();
+  }
   // Appending a broader breakpoint after a narrower rule would hide
   // its intentional override. Reject competing ranges instead of reordering.
   for (const [other, entry] of slots) {

@@ -27,7 +27,8 @@ async function body(req) {
     const tuple = JSON.parse(Buffer.concat(chunks).toString());
     if (
       Array.isArray(tuple) &&
-      (bytes <= 4096 || tuple[0] === "mapping") &&
+      (bytes <= 4096 || tuple[0] === "mapping" ||
+        (tuple[0]==="inspection"&&bytes<=262144)) &&
       tuple.length >= 1 &&
       tuple.length <= 3 &&
       tuple.every((x) => typeof x === "string" || x === null)
@@ -245,6 +246,17 @@ export async function startLocal(
             JSON.parse(args[2]),
             agent.cases(),
             agent.changes,
+            async(instance,layout)=>{
+              const valid=()=>{
+                const active=app.snapshot(project);
+                return !closing&&project===session.selected()&&active?.session===args[1]&&
+                  active.instrumented&&active.phase==="running";
+              };
+              if(!valid())throw Object.assign(Error(),{reason:"STALE_TARGET"});
+              const evidence=await agent.inspections.ask(args[1],"visual_preflight",instance,undefined,undefined,layout);
+              if(!valid())throw Object.assign(Error(),{reason:"STALE_TARGET"});
+              return evidence;
+            },
           );
           result = { ok: true, value };
         } catch (e) {

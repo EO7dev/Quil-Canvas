@@ -182,6 +182,8 @@ export function liveInspection(
                 [
                   "RESET_FAILED",
                   "UNVERIFIED",
+                  "UNSAFE_LAYOUT",
+                  "STALE_REVISION",
                   "WRONG_ROUTE",
                   "BUSY",
                   "UNMAPPED",
@@ -223,6 +225,14 @@ export function liveInspection(
             v.coverage === "mounted-only" && Array.isArray(v.constraints) &&
             v.constraints.length <= 4 && v.constraints.length > 0
           ) return ok(v);
+          if (
+            action === "visual-preflight" &&
+            v?.proof?.instance===fields.instance &&
+            v.proof.routeInstance===epoch && id(v.proof.target?.site) &&
+            v.report?.instance===fields.instance && v.report.routeInstance===epoch &&
+            typeof v.snapshot==="string" && v.snapshot.length<=120000 &&
+            Array.isArray(v.dependencies)&&v.dependencies.length<=512
+          ) return ok({...v,proof:{...v.proof,generation:frame.generation,document:frame.document}});
           if (
             action === "visual" &&
             v?.instance === fields.instance &&
@@ -314,6 +324,8 @@ export function liveInspection(
       request<string>("render-check", { check }),
     layout: (instance: string, tool: LayoutTool, layout: LayoutQuery) =>
       request<LayoutProbeReport>("layout-probe", { instance, tool, layout }),
+    visualPreflight:(instance:string,layout:LayoutQuery)=>
+      request<unknown>("visual-preflight",{instance,layout}),
     visual: (instance: string, property: string) =>
       request<unknown>("visual", { instance, property }),
     mapping: (instance: string, property: string) =>

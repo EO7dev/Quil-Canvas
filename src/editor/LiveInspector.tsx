@@ -216,8 +216,7 @@ function ChangeSize({
       )}
       {kind !== "base" && (
         <small>
-          CSS Modules only. Preview the matching state or viewport to see this
-          change.
+          CSS Modules only. Activate the matching state or viewport before saving.
         </small>
       )}
       {!plan ? (
@@ -264,10 +263,9 @@ function ChangeSize({
                   unverified:"Layout result is unverified",
                 })[issue]).join(". ")}.</p>
               )}
-              <small>Advisory only. Other states and shared instances have not been checked.</small>
+              <small>Checked for this view. Shared instances and other states have not been verified. The layout will be checked again before saving.</small>
             </div>
           )}
-          {plan.layoutPreviewError && <p role="status">{plan.layoutPreviewError}</p>}
           {plan.scopes.includes("global") && (
             <p>
               Across the product changes this shared design wherever it’s used.

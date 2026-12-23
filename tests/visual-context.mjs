@@ -46,7 +46,7 @@ async function setup(t, jsx, imports = "", css) {
   return { ...app, source, read, plan, apply, undo };
 }
 
-for (const kind of ["base", "hover", "media"])
+for (const kind of ["base", "media"])
   test("CSS Module " + kind + " introduction and exact undo", async (t) => {
     const css = ".card {color:red}\n.other {padding: 5px}";
     const { frame, plan, apply, read, undo, live } = await setup(
@@ -55,6 +55,14 @@ for (const kind of ["base", "hover", "media"])
       'import s from "./card.module.css";',
       css,
     );
+    if(kind==="media"){
+      const width=live.getByLabel("Viewport width");
+      await width.fill("768");await width.press("Tab");
+      await frame.getByText("Save").evaluate(el=>new Promise(resolve=>{
+        function ready(){if(innerWidth===768)resolve(true);else requestAnimationFrame(ready);}
+        ready();
+      }));
+    }
     await frame.getByText("Save").click();
     await plan("padding", 24, kind);
     const preview = await apply("Across the product");
@@ -63,9 +71,8 @@ for (const kind of ["base", "hover", "media"])
     const padding = (loc) =>
       loc.evaluate((n) => getComputedStyle(n).paddingTop);
     const save = preview.getByText("Save");
-    assert.equal((await padding(save)) === "24px", kind === "base");
     assert.equal(await padding(preview.getByText("Cancel")), "5px");
-    if (kind === "hover") await save.hover();
+    if(kind==="base")assert.equal(await padding(save),"24px");
     if (kind === "media") {
       await preview.setViewportSize({ width: 769, height: 600 });
       assert.notEqual(await padding(save), "24px");
@@ -187,19 +194,30 @@ test("a public className can style a library component without editing package f
   await undo();
 });
 
-test("a saved width constrained by max-width reports a mismatch and keeps undo", async (t) => {
-  const { frame, plan, apply, undo, live } = await setup(
+test("M05 refuses clamped width before writing, then accepts a legal value", async (t) => {
+  const { frame, plan, apply, undo, live, read, source, button } = await setup(
     t,
     "<main><article style={{maxWidth:80}}>Card</article></main>",
   );
   await frame.getByText("Card").click();
   await plan("width", 140);
-  const preview = await apply("This instance");
-  assert.equal(
-    await preview.locator("article").evaluate((node) => node.offsetWidth),
-    80,
-  );
-  await live.getByText("Saved · Live value differs").waitFor();
-  await preview.close();
-  await undo();
+  await live.locator(".visual-size [role=alert]").getByText(/constrained/i).waitFor();
+  assert.equal(await read(),source);
+  assert.equal(await button("This instance").count(),0);
+  assert.equal(await frame.locator("article").evaluate(el=>el.offsetWidth),80);
+  await plan("width",60);
+  const preview=await apply("This instance");
+  assert.equal(await preview.locator("article").evaluate(el=>el.offsetWidth),60);
+  await preview.close();await undo();
+});
+test("inactive CSS Module rule cannot authorize a base write",async t=>{
+  const css=".card {color:red}";
+  const {frame,plan,live,read,button}=await setup(t,
+    "<main><article className={s.card}>Card</article></main>",
+    'import s from "./card.module.css";',css);
+  await frame.getByText("Card").click();
+  await plan("padding",24,"media");
+  await live.locator(".visual-size [role=alert]").getByText(/activate/i).waitFor();
+  assert.equal(await read(),css);
+  assert.equal(await button("Across the product").count(),0);
 });

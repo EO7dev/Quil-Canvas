@@ -182,7 +182,7 @@ export function coordinator(
     });
     return item;
   }
-  async function submit(change, content) {
+  async function submit(change, content, guard) {
     const item = held.get(change);
     held.delete(change);
     if (!item || item.project !== selected() || item.expires <= now())
@@ -208,6 +208,10 @@ export function coordinator(
         l.catalog.manifest !== item.manifest
       )
         reject("STALE_REVISION");
+      // Studio visual edits supply an internal layout guard. Agent callers
+      // cannot submit a function or obtain visual authorization. A failed
+      // guard consumes the reservation before any journal or source write.
+      if(guard)await guard();
       return await registry.trackWrite(project, () => {
         if (!l.inputsCurrent() || selected() !== project)
           reject("STALE_REVISION");

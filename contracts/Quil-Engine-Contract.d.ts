@@ -552,7 +552,7 @@ export interface RenderCheck {
   property:SizeProperty;
   value:number;
 }
-export type VisualResult = {status:"ready";ticket:string;scopes:EditScope[];assessment?:LayoutAssessment;layoutPreview?:LayoutProbeReport;layoutPreviewError?:string}|{status:"saved";undo:string;check?:RenderCheck}|{status:"undone"};
+export type VisualResult = {status:"ready";ticket:string;scopes:EditScope[];assessment?:LayoutAssessment;layoutPreview:LayoutProbeReport}|{status:"saved";undo:string;check?:RenderCheck}|{status:"undone"};
 export type StyleContext = {kind:"base"|"hover"|"focus"|"focus-visible"|"active"|"disabled"} | {kind:"media";edge:"min"|"max";px:number};
 export type VisualRequest = {context?:StyleContext;instance:string;property:SizeProperty;value:number;commit?:{ticket:string;scope:EditScope}};
 export type StudioRequest =
@@ -609,7 +609,7 @@ export interface InspectionQuery {
   request: string;
   mapping?:{property:Property;trace?:string};
   layout?: LayoutQuery;
-  tool: LayoutTool | "explain_property"|"get_edit_scopes"|"get_impact"|ScenarioAction | "get_selection" | "inspect_element" | "get_view_context" | "highlight_element";
+  tool: LayoutTool | "visual_preflight" | "explain_property"|"get_edit_scopes"|"get_impact"|ScenarioAction | "get_selection" | "inspect_element" | "get_view_context" | "highlight_element";
   instance?: string;
 }
 export interface StudioRuntime {

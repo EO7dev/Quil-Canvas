@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { layoutTools, layoutReport, matchesLayout } from "./layout-tools.mjs";
+import { visualPreflightSchema, matchesVisualPreflight } from "./visual.mjs";
 import { reject } from "./coordination.mjs";
 
 const dimension = z.number().finite().min(0).max(1e9);
@@ -92,6 +93,7 @@ const trace = z.strictObject({
   editable: z.literal(false),
 });
 const tools = {
+  visual_preflight:visualPreflightSchema,
   ...Object.fromEntries(Object.keys(layoutTools).map(name => [name, layoutReport])),
   explain_property: trace,
   get_edit_scopes: trace,
@@ -176,6 +178,7 @@ export function inspectionChannel() {
         "TIMEOUT",
         "RESET_FAILED",
         "UNVERIFIED",
+        "UNSAFE_LAYOUT",
         "WRONG_ROUTE",
         "BUSY",
       ].includes(reply.error)
@@ -185,6 +188,7 @@ export function inspectionChannel() {
       const parsed = tools[job.query.tool].safeParse(reply.value);
       if (
         !parsed.success ||
+        (job.query.tool==="visual_preflight"&&!matchesVisualPreflight(parsed.data,job.query)) ||
         (Object.hasOwn(layoutTools, job.query.tool) && !matchesLayout(parsed.data, job.query)) ||
         (job.query.mapping &&
           (parsed.data.property !== job.query.mapping.property ||

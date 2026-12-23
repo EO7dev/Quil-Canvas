@@ -606,7 +606,38 @@ function createInspection(send, live, excluded = "#root,#app", canProbe = () => 
         if (result.error === "RESET_FAILED") layoutResetFailed = true;
         return result;
       }
+      case "visual-preflight": {
+        if (layoutResetFailed) return {error:"RESET_FAILED"};
+        if (!canProbe()) return {error:"BUSY"};
+        if (!el || selection!==m.instance || mode!=="edit" ||
+            !m.layout || !layoutProperties.includes(m.layout.property) ||
+            !Number.isInteger(m.layout.value) || m.layout.value<0 || m.layout.value>10000)
+          return {error:"STALE_TARGET"};
+        // Private request from the local host. The source proof is sampled
+        // in the same guest task as the layout probe, not provided by MCP.
+        const first=request({...m,action:"visual",property:m.layout.property});
+        if(first.error) return first;
+        const snapshot=layoutFingerprint(el,identify);
+        if(!snapshot) return {error:"UNVERIFIED"};
+        const modules=Array.from(previewDriver.modules()??[]);
+        if(!modules.length||modules.length>512) return {error:"UNVERIFIED"};
+        const dependencies=modules.map(([file,entry])=>{
+          if(entry.css&&(!entry.style?.isConnected||entry.text!==entry.style.textContent))
+            return null;
+          return {file,revision:entry.revision};
+        });
+        if(dependencies.some(d=>!d))return {error:"STALE_REVISION"};
+        dependencies.sort((a,b)=>a.file.localeCompare(b.file));
+        const result=request({...m,action:"layout-probe",tool:"assess_layout_change"});
+        if(result.error)return result;
+        if(layoutFingerprint(el,identify)!==snapshot){
+          layoutResetFailed=true;
+          return {error:"RESET_FAILED"};
+        }
+        return {value:{proof:first.value,report:result.value,snapshot,dependencies}};
+      }
       case "visual": {
+        if(layoutResetFailed)return {error:"RESET_FAILED"};
         const node = lookup(selection);
         if (
           !node ||
@@ -669,6 +700,8 @@ function createInspection(send, live, excluded = "#root,#app", canProbe = () => 
             index: siblings.indexOf(node),
             current: getComputedStyle(node).getPropertyValue(m.property),
             viewport: innerWidth,
+            viewportHeight: innerHeight,
+            activeStates:view.states.filter(s=>["hover","focus","focus-visible","active","disabled"].includes(s)),
             routeInstance,
             layout,
             state,

@@ -146,21 +146,11 @@ export function LivePreview({
           instance,
           request.property,
         );
-        if (!proof.ok || active !== bridge.current) return stale;
+        if (!proof.ok) return proof;
+        if (active !== bridge.current) return stale;
         payload = { ...request, proof: proof.value };
       }
       const result = await api.visual(server.session, JSON.stringify(payload));
-      // The first M05 slice is advisory: source scope remains independently
-      // validated, and a mounted simulation is never a product-wide proof.
-      if (result.ok && result.value.status === "ready" && !("undo" in input)) {
-        if (input.context && input.context.kind !== "base")
-          return { ok:true, value:{ ...result.value, layoutPreviewError:"Conditional rule: check the intended viewport or interaction state. No layout simulation was performed." } };
-        const report=await active.inspection.layout(input.instance,"assess_layout_change",{property:input.property,value:input.value});
-        if (active !== bridge.current) return stale;
-        return { ok:true,value:{ ...result.value,
-          ...(report.ok ? {layoutPreview:report.value} : {layoutPreviewError:"Layout preview unavailable ("+report.error.code+")."} )
-        }};
-      }
       if (result.ok && result.value.status === "saved")
         setLastEdit({
           message: result.value.check
