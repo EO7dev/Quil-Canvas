@@ -180,6 +180,7 @@ export function commandSession({
   visual,
   capture,
   selection,
+  restoreHistory,
   inspect,
   preview,
   verify,
@@ -524,6 +525,9 @@ export function commandSession({
     };
   }
   function metadata(operation, lease, proof, plan, deps) {
+    // Keep the exact pre-save render in memory. It can identify a still-live
+    // old document while the immediately preceding own write rebuilds.
+    operation.beforeProof = structuredClone(proof);
     const patch = difference(plan.before, plan.after);
     const item = {
       version: 1,
@@ -568,6 +572,7 @@ export function commandSession({
   }
   function accepted(operation, receipt, event) {
     operation.receipt = receipt;
+    operation.savedAt = now();
     operation.check = checkFor(operation.metadata, receipt);
     try {
       replay(operation.workspace, event);
@@ -1050,33 +1055,129 @@ export function commandSession({
       : m.patch;
     const after = apply(before, patch);
     if (hash(after) !== targetRevision) fail("HISTORY_CONFLICT");
-    const selectedView = await selection(operation.session);
-    if (!selectedView?.instance) fail("STALE_TARGET");
-    operation.instance = selectedView.instance;
-    const { proof, value } = proofValue(
-      await capture(operation.session, operation.instance),
-      operation.instance,
-    );
     const owner = lease.resolve(b.owner);
     const parentSite = undo ? b.parent?.siteAfter : b.parent?.siteBefore;
-    if (
-      value !== operation.initial ||
-      proof.target.file !== owner.file ||
-      proof.target.revision !== owner.revision ||
-      proof.target.site !== (undo ? b.siteAfter : b.siteBefore) ||
-      proof.tag !== b.tag ||
-      proof.external !== b.external ||
-      proof.index !== b.index ||
-      proof.siblings !== b.siblings ||
-      proof.parentCount !== b.parentCount ||
-      proof.count !== b.count ||
-      (b.parent
-        ? !proof.parent ||
-          proof.parent.file !== lease.resolve(b.parent.path).file ||
-          proof.parent.site !== parentSite
-        : proof.parent !== null)
-    )
+    const history = {
+      command: operation.command,
+      target: { ...owner, site: undo ? b.siteAfter : b.siteBefore },
+      parent: b.parent
+        ? { ...lease.resolve(b.parent.path), site: parentSite }
+        : null,
+      tag: b.tag,
+      external: b.external,
+      index: b.index,
+      siblings: b.siblings,
+      parentCount: b.parentCount,
+      count: b.count,
+      value: operation.initial,
+    };
+    const previous = operation.workspace.operations.get(
+      operation.workspace.latest,
+    );
+    const ownRenderPending =
+      previous?.beforeProof &&
+      !previous.recordingFailed &&
+      previous.project === operation.project &&
+      previous.session === operation.session &&
+      previous.receipt?.after.file === lease.resolve(original.path).file &&
+      previous.receipt.after.revision === expected &&
+      Number.isFinite(previous.savedAt) &&
+      now() >= previous.savedAt;
+    let waits = 0;
+    const waitForOwnRender = async () => {
+      assertLive(operation);
+      if (
+        !ownRenderPending ||
+        now() - previous.savedAt >= 6000 ||
+        waits++ >= 24
+      )
+        return false;
+      try {
+        await verifySources(lease, deps);
+      } catch {
+        fail("HISTORY_CONFLICT");
+      }
+      await new Promise((resolve) => setTimeout(resolve, 250));
+      assertLive(operation);
+      return true;
+    };
+    const transient = (error) =>
+      ["BRIDGE_UNAVAILABLE", "TIMEOUT"].includes(
+        error?.fault?.code ?? error?.reason,
+      );
+    let proof, value;
+    for (;;) {
+      assertLive(operation);
+      let selectedView, restored;
+      try {
+        selectedView = await selection(operation.session);
+      } catch (error) {
+        if (transient(error) && (await waitForOwnRender())) continue;
+        throw error;
+      }
+      assertLive(operation);
+      if (selectedView?.instance) operation.instance = selectedView.instance;
+      else {
+        if (typeof restoreHistory !== "function") fail("STALE_TARGET");
+        let response;
+        try {
+          response = await restoreHistory(operation.session, history);
+        } catch (error) {
+          // A stale-intent, source, count or ambiguity refusal is terminal.
+          // Only an unavailable bridge can be waiting for this own rebuild.
+          if (transient(error) && (await waitForOwnRender())) continue;
+          throw error;
+        }
+        restored = proofValue(response, response?.instance);
+        operation.instance = restored.proof.instance;
+        assertLive(operation);
+      }
+      try {
+        ({ proof, value } = proofValue(
+          await capture(operation.session, operation.instance),
+          operation.instance,
+        ));
+      } catch (error) {
+        if (transient(error) && (await waitForOwnRender())) continue;
+        if (
+          !restored &&
+          ownRenderPending &&
+          (error?.fault?.code ?? error?.reason) === "STALE_TARGET"
+        ) {
+          // The old selected node may retire between these two reads. A
+          // new explicit selection is never replaced by the recovery path.
+          const currentSelection = await selection(operation.session);
+          assertLive(operation);
+          if (!currentSelection?.instance && (await waitForOwnRender()))
+            continue;
+        }
+        throw error;
+      }
+      assertLive(operation);
+      if (restored && !same(restored.proof, proof)) fail("STALE_TARGET");
+      if (
+        value === history.value &&
+        same(proof.target, history.target) &&
+        same(proof.parent, history.parent) &&
+        proof.tag === history.tag &&
+        proof.external === history.external &&
+        proof.index === history.index &&
+        proof.siblings === history.siblings &&
+        proof.parentCount === history.parentCount &&
+        proof.count === history.count
+      )
+        break;
+      // A source receipt can precede HMR. Wait only for the exact old render
+      // of that save, retaining all instance, route, viewport and state-pin
+      // bindings. These reads create no transaction and never replay a write.
+      if (
+        ownRenderPending &&
+        same(identity(proof), identity(previous.beforeProof)) &&
+        (await waitForOwnRender())
+      )
+        continue;
       fail("HISTORY_CONFLICT");
+    }
     // Revalidate the existing source strategy. History restores the exact old
     // bytes, including removing a caller override introduced by the edit.
     // A regenerated inverse would incorrectly retain that override.

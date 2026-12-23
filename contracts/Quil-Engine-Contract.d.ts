@@ -583,6 +583,18 @@ export type LiveCommandResult = {history:LiveCommandHistory} & (
   | {state:"history";active?:string;latest?:string}
 );
 // Private frame operations. Neither these nor a render check authorize a save.
+export interface CommandHistoryTarget {
+  command:string;
+  target:{file:string;revision:string;site:string};
+  parent:{file:string;revision:string;site:string}|null;
+  tag:string;
+  external:boolean;
+  index:number;
+  siblings:number;
+  parentCount:number;
+  count:number;
+  value:number;
+}
 export type CommandPreviewRequest =
   | {action:"begin";command:string;instance:string}
   | {action:"update";command:string;sequence:number;value:number}
@@ -649,8 +661,9 @@ export interface InspectionQuery {
   mapping?:{property:Property;trace?:string};
   layout?: LayoutQuery;
   command?:CommandPreviewRequest;
+  history?:CommandHistoryTarget;
   check?:RenderCheck;
-  tool: LayoutTool | "command_preview" | "command_capture" | "command_verify" | "visual_preflight" | "explain_property"|"get_edit_scopes"|"get_impact"|ScenarioAction | "get_selection" | "inspect_element" | "get_view_context" | "highlight_element";
+  tool: LayoutTool | "command_history_target" | "command_preview" | "command_capture" | "command_verify" | "visual_preflight" | "explain_property"|"get_edit_scopes"|"get_impact"|ScenarioAction | "get_selection" | "inspect_element" | "get_view_context" | "highlight_element";
   instance?: string;
 }
 export interface StudioRuntime {

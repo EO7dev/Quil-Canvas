@@ -95,6 +95,13 @@ const trace = z.strictObject({
 const commandId = z.uuid();
 const commandSequence = z.int().min(0).max(Number.MAX_SAFE_INTEGER);
 const commandValue = z.int().min(0).max(10000);
+const historyRef = z.strictObject({file:commandId,site:commandId,revision:z.string().regex(/^[a-f0-9]{64}$/)});
+export const commandHistoryTargetSchema = z.strictObject({
+  command:commandId,target:historyRef,parent:historyRef.nullable(),
+  tag:z.string().regex(/^[a-zA-Z][\w-]{0,63}$/),external:z.boolean(),
+  index:commandSequence,siblings:commandSequence.positive(),
+  parentCount:commandSequence,count:commandSequence.positive(),value:commandValue,
+}).refine(value=>value.index<value.siblings);
 export const commandPreviewRequestSchema = z.discriminatedUnion("action", [
   z.strictObject({action:z.literal("begin"),command:commandId,instance:commandId}),
   z.strictObject({action:z.literal("update"),command:commandId,sequence:commandSequence.positive(),value:commandValue}),
@@ -123,7 +130,16 @@ function matchesCommandPreview(value, query) {
     (request.value === undefined || value.value === request.value) &&
     (!value.proof || value.proof.instance === value.instance);
 }
+function matchesCommandHistory(value, query) {
+  const expected = query.history;
+  const sameRef = (a,b) => a === null || b === null ? a === b :
+    a.file === b.file && a.site === b.site && a.revision === b.revision;
+  return sameRef(value.target,expected.target) && sameRef(value.parent,expected.parent) &&
+    ["tag","external","index","siblings","parentCount","count"].every(key=>value[key]===expected[key]) &&
+    value.current === expected.value + "px";
+}
 const tools = {
+  command_history_target:visualPreflightSchema.shape.proof,
   command_capture:visualPreflightSchema.shape.proof,
   command_preview:commandPreviewResult,
   command_verify:z.enum(["matched","different","inactive","waiting"]),
@@ -185,7 +201,7 @@ export function inspectionChannel() {
       nextCommand();
     });
   }
-  function ask(session, tool, instance, scenario, mapping, layout, command, check) {
+  function ask(session, tool, instance, scenario, mapping, layout, command, check, history) {
     if (!Object.hasOwn(tools, tool)) reject("UNSUPPORTED");
     if (tool === "command_preview") {
       const parsed = commandPreviewRequestSchema.safeParse(command);
@@ -199,6 +215,11 @@ export function inspectionChannel() {
       if (!parsed.success) reject("INVALID_INPUT");
       check = parsed.data;
     }
+    if (tool === "command_history_target") {
+      const parsed = commandHistoryTargetSchema.safeParse(history);
+      if (!parsed.success) reject("INVALID_INPUT");
+      history = parsed.data;
+    }
     if (job) reject("BUSY");
     const query = {
       request: crypto.randomUUID(),
@@ -209,6 +230,7 @@ export function inspectionChannel() {
       layout,
       command,
       check,
+      history,
     };
     return new Promise((resolve, fail) => {
       const timer = setTimeout(() => finish("BRIDGE_UNAVAILABLE"), 2200);
@@ -271,6 +293,7 @@ export function inspectionChannel() {
         !parsed.success ||
         (job.query.tool==="command_capture"&&parsed.data.instance!==job.query.instance) ||
         (job.query.tool==="command_preview"&&!matchesCommandPreview(parsed.data,job.query)) ||
+        (job.query.tool==="command_history_target"&&!matchesCommandHistory(parsed.data,job.query)) ||
         (job.query.tool==="visual_preflight"&&!matchesVisualPreflight(parsed.data,job.query)) ||
         (Object.hasOwn(layoutTools, job.query.tool) && !matchesLayout(parsed.data, job.query)) ||
         (job.query.mapping &&

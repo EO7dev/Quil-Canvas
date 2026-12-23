@@ -177,6 +177,7 @@ export async function connectLocal(): Promise<StudioProjects | undefined> {
                 "command_preview",
                 "command_capture",
                 "command_verify",
+                "command_history_target",
               ].includes(v.tool) &&
               (v.instance === undefined || typeof v.instance === "string")))
         )

@@ -131,3 +131,44 @@ test("reset rejects both in-flight and queued command queries without dispatchin
   await channel.exchange("next",JSON.stringify({request:query.request,value:null}));
   assert.equal(await next,null);
 });
+
+test("history target recovery binds current source, parent, position, count and value before accepting proof", async t => {
+  const channel = inspectionChannel();
+  t.after(channel.reset);
+  const evidence = {...proof(uuid()),parent:{file:uuid(),site:uuid(),revision:"b".repeat(64)},index:1,siblings:3,parentCount:1,count:3};
+  const history = {command:uuid(),target:evidence.target,parent:evidence.parent,tag:evidence.tag,external:evidence.external,index:1,siblings:3,parentCount:1,count:3,value:16};
+  async function exchange(value, rejected = false) {
+    const pending = channel.askCommand("s","command_history_target",undefined,undefined,undefined,undefined,undefined,undefined,history);
+    const outcome = rejected ? assert.rejects(pending,/BRIDGE_UNAVAILABLE/) : pending;
+    const query = await channel.exchange("s","poll");
+    assert.deepEqual(query.history,history);
+    await channel.exchange("s",JSON.stringify({request:query.request,value}));
+    return outcome;
+  }
+  assert.deepEqual(await exchange(evidence),evidence);
+  for (const value of [
+    {...evidence,target:{...evidence.target,file:uuid()}},
+    {...evidence,target:{...evidence.target,site:uuid()}},
+    {...evidence,target:{...evidence.target,revision:"c".repeat(64)}},
+    {...evidence,parent:null},
+    {...evidence,parent:{...evidence.parent,site:uuid()}},
+    {...evidence,parent:{...evidence.parent,revision:"c".repeat(64)}},
+    {...evidence,index:0}, {...evidence,siblings:4}, {...evidence,parentCount:2},
+    {...evidence,count:4}, {...evidence,tag:"div"}, {...evidence,external:true},
+    {...evidence,current:"24px"},
+  ]) await exchange(value,true);
+});
+
+test("history target queries reject injected source authority and malformed identities before dispatch", () => {
+  const channel = inspectionChannel();
+  const evidence = proof(uuid());
+  const history = {command:uuid(),target:evidence.target,parent:null,tag:"article",external:false,index:0,siblings:1,parentCount:0,count:1,value:16};
+  for (const invalid of [
+    {...history,path:"private.jsx"}, {...history,patch:{}}, {...history,command:"old"},
+    {...history,target:{...history.target,file:"outside"}},
+    {...history,target:{...history.target,path:"main.jsx"}},
+    {...history,parent:{file:uuid(),site:uuid()}},
+    {...history,index:1}, {...history,count:0}, {...history,value:NaN},
+    {...history,value:Infinity}, {...history,value:16.5}, {...history,value:10001},
+  ]) assert.throws(()=>channel.ask("s","command_history_target",undefined,undefined,undefined,undefined,undefined,undefined,invalid),/INVALID_INPUT/);
+});

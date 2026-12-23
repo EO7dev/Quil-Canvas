@@ -11,7 +11,8 @@ function createInspection(send, live, excluded = "#root,#app", canProbe = () => 
     hover = null,
     flash = null,
     flashTimer;
-  let selectionEpoch = 0;
+  let selectionEpoch = 0,
+    selectionIntent = 0;
   let previous = "",
     previousBox = "",
     previousState = "",
@@ -330,6 +331,7 @@ function createInspection(send, live, excluded = "#root,#app", canProbe = () => 
     const observation = node ? observe(node) : null;
     const packet = {
       mode,
+      intent: selectionIntent,
       shields,
       observation,
       outline: visibleBox(node),
@@ -353,7 +355,8 @@ function createInspection(send, live, excluded = "#root,#app", canProbe = () => 
     if (raf) cancelAnimationFrame(raf);
     refresh();
   }
-  function choose(el) {
+  function choose(el, explicit = true) {
+    if (explicit) selectionIntent++;
     invalidatePreview();
     clearInteraction();
     selectionEpoch++;
@@ -540,6 +543,9 @@ function createInspection(send, live, excluded = "#root,#app", canProbe = () => 
     navigation();
     if (!active || !live() || m.routeInstance !== routeInstance)
       return { error: "STALE_TARGET" };
+    // The parent authorizes own-save continuity before this private lookup.
+    // Preserve an existing interaction pin when history cannot be restored.
+    if (m.action === "history-target") return restoreHistory(m.history, m.intent);
     if(!checkInteraction()&&["visual","visual-preflight","layout-probe","interaction-preview"].includes(m.action)){
       force();
       return {error:layoutResetFailed?"RESET_FAILED":"STALE_TARGET"};
@@ -611,7 +617,10 @@ function createInspection(send, live, excluded = "#root,#app", canProbe = () => 
             ? Array.from(document.querySelectorAll("iframe"))
             : [];
         if (mode === "interact") choose(null);
-        else force();
+        else {
+          selectionIntent++;
+          force();
+        }
         return { value: null };
       case "point": {
         if (!Number.isFinite(m.x) || !Number.isFinite(m.y))
@@ -744,70 +753,7 @@ function createInspection(send, live, excluded = "#root,#app", canProbe = () => 
           location.href !== locationKey
         )
           return { error: "STALE_TARGET" };
-        const view = observe(node),
-          status = playback.status();
-        if (
-          (status && status !== "verified") ||
-          (view.context.scenario && !playback.mappingState())
-        )
-          return { error: "UNVERIFIED" };
-        if (
-          view.identity === "uncertain" ||
-          view.animated.length ||
-          view.confidence === "unstable" ||
-          !node.parentElement ||
-          node.closest(
-            "input,textarea,select,[contenteditable],[data-quil-private]",
-          )
-        )
-          return { error: "AMBIGUOUS_SOURCE" };
-        const modules = Array.from(previewDriver.modules() ?? []);
-        const ref = (el) => {
-          const key = site(el);
-          if (!key) return null;
-          const hits = modules.filter(([, mod]) => mod.sites?.includes(key));
-          if (hits.length !== 1) return null;
-          return { site: key, file: hits[0][0], revision: hits[0][1].revision };
-        };
-        const parent = ref(node.parentElement);
-        // Uninstrumented children need a single application-owned call and
-        // either a verified CSS Module or a supported library adapter.
-        const external = view.externalCandidate && !!parent;
-        const target = external ? parent : ref(node);
-        if (!target) return { error: "UNMAPPED" };
-        const count = (s) =>
-          document.querySelectorAll('[data-quil-site="' + s + '"]').length;
-        const siblings = external
-          ? [node]
-          : [...node.parentElement.children].filter(
-              (n) => site(n) === target.site,
-            );
-        return {
-          value: {
-            compiled: m.property === "width" ? compiledWidth(node) : null,
-            styles: visualStyles(node, m.property, modules),
-            external,
-            instance: selection,
-            target,
-            parent,
-            parentCount: parent ? count(parent.site) : 0,
-            tag: node.localName,
-            count: count(target.site),
-            siblings: siblings.length,
-            index: siblings.indexOf(node),
-            current: getComputedStyle(node).getPropertyValue(m.property),
-            specified:layoutSpecified(node,m.property),
-            viewport: innerWidth,
-            viewportHeight: innerHeight,
-            activeStates:view.states.filter(s=>interactionKinds.includes(s)),
-            interactionPreview:currentInteraction(node,true),
-            routeInstance,
-            layout,
-            state,
-            epoch: selectionEpoch,
-            activation: playback.mappingState(),
-          },
-        };
+        return visualProof(node, selection, m.property);
       }
       case "mapping": {
         if(!canProbe())return {error:"BUSY"};
@@ -856,6 +802,147 @@ function createInspection(send, live, excluded = "#root,#app", canProbe = () => 
       default:
         return { error: "INVALID_INPUT" };
     }
+  }
+  function visualProof(node, instance, property) {
+    const view = observe(node),
+      status = playback.status();
+    if (
+      (status && status !== "verified") ||
+      (view.context.scenario && !playback.mappingState())
+    )
+      return { error: "UNVERIFIED" };
+    if (
+      view.identity === "uncertain" ||
+      view.animated.length ||
+      view.confidence === "unstable" ||
+      !node.parentElement ||
+      node.closest(
+        "input,textarea,select,[contenteditable],[data-quil-private]",
+      )
+    )
+      return { error: "AMBIGUOUS_SOURCE" };
+    const modules = Array.from(previewDriver.modules() ?? []);
+    const ref = (el) => {
+      const key = site(el);
+      if (!key) return null;
+      const hits = modules.filter(([, mod]) => mod.sites?.includes(key));
+      if (hits.length !== 1) return null;
+      return { site: key, file: hits[0][0], revision: hits[0][1].revision };
+    };
+    const parent = ref(node.parentElement);
+    // Uninstrumented children need a single application-owned call and
+    // either a verified CSS Module or a supported library adapter.
+    const external = view.externalCandidate && !!parent;
+    const target = external ? parent : ref(node);
+    if (!target) return { error: "UNMAPPED" };
+    const count = (s) =>
+      document.querySelectorAll('[data-quil-site="' + s + '"]').length;
+    const siblings = external
+      ? [node]
+      : [...node.parentElement.children].filter(
+          (n) => site(n) === target.site,
+        );
+    return {
+      value: {
+        compiled: property === "width" ? compiledWidth(node) : null,
+        styles: visualStyles(node, property, modules),
+        external,
+        instance,
+        target,
+        parent,
+        parentCount: parent ? count(parent.site) : 0,
+        tag: node.localName,
+        count: count(target.site),
+        siblings: siblings.length,
+        index: siblings.indexOf(node),
+        current: getComputedStyle(node).getPropertyValue(property),
+        specified:layoutSpecified(node,property),
+        viewport: innerWidth,
+        viewportHeight: innerHeight,
+        activeStates:view.states.filter(s=>interactionKinds.includes(s)),
+        interactionPreview:currentInteraction(node,true),
+        routeInstance,
+        layout,
+        state,
+        epoch: selectionEpoch,
+        activation: playback.mappingState(),
+      },
+    };
+  }
+  function restoreHistory(item, intent) {
+    const uuid = (value) => typeof value === "string" &&
+      /^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(value);
+    const exact = (value, keys) => value && typeof value === "object" &&
+      !Array.isArray(value) && Object.keys(value).sort().join() === keys;
+    const ref = (value) => exact(value, "file,revision,site") &&
+      uuid(value.file) && uuid(value.site) &&
+      typeof value.revision === "string" && /^[a-f0-9]{64}$/.test(value.revision);
+    const integer = (value, min) => Number.isSafeInteger(value) && value >= min;
+    if (!exact(item, "command,count,external,index,parent,parentCount,siblings,tag,target,value") ||
+        !uuid(item.command) || !ref(item.target) || (item.parent !== null && !ref(item.parent)) ||
+        typeof item.external !== "boolean" || typeof item.tag !== "string" ||
+        !/^[a-zA-Z][\w-]{0,63}$/.test(item.tag) ||
+        !integer(item.index, 0) || !integer(item.siblings, 1) || item.index >= item.siblings ||
+        !integer(item.count, 1) || !integer(item.parentCount, 0) ||
+        !integer(item.value, 0) || item.value > 10000 || !integer(intent, 0))
+      return { error: "INVALID_INPUT" };
+    // A direct guest deselection can precede its selection packet reaching
+    // the parent. Never restore over intent the parent has not observed.
+    if (intent !== selectionIntent) return { error: "STALE_TARGET" };
+    if (layoutResetFailed) return { error: "RESET_FAILED" };
+    if (!canProbe()) return { error: "BUSY" };
+    if (interaction.node || interaction.blocked || playback.status() || context().scenario)
+      return { error: "UNSUPPORTED" };
+    // The caller may restore an absent selection, never replace a user's
+    // newer selection made while this history request was in flight.
+    if (lookup(selection)) return { error: "STALE_TARGET" };
+    const modules = mountedModules();
+    const mounted = (value) => modules.filter(([file, entry]) =>
+      file === value.file && entry.revision === value.revision && entry.sites?.includes(value.site)).length === 1;
+    if (!mounted(item.target) || (item.parent && !mounted(item.parent)))
+      return { error: "STALE_REVISION" };
+    const nodes = (key) => Array.from(document.querySelectorAll('[data-quil-site="' + key + '"]'));
+    const targets = nodes(item.target.site);
+    if (targets.length !== item.count) return { error: "STALE_TARGET" };
+    const parents = item.parent ? nodes(item.parent.site) : [];
+    if (parents.length !== item.parentCount) return { error: "STALE_TARGET" };
+    let anchor;
+    if (targets.length === 1) anchor = targets[0];
+    else {
+      // Repeated sites are recoverable only inside a unique proven parent.
+      // A document-wide ordinal or an arbitrary first match is not identity.
+      if (item.external || !item.parent || parents.length !== 1)
+        return { error: "UNSUPPORTED" };
+      const siblings = targets.filter((node) => node.parentElement === parents[0]);
+      if (siblings.length !== item.siblings) return { error: "STALE_TARGET" };
+      anchor = siblings[item.index];
+    }
+    const node = item.external
+      ? anchor?.childElementCount === 1 && anchor.firstElementChild
+      : anchor;
+    if (!node?.isConnected || !node.getClientRects().length ||
+        getComputedStyle(node).visibility === "hidden" || node.localName !== item.tag ||
+        !["exact", "derived"].includes(observe(node).confidence))
+      return { error: "STALE_TARGET" };
+    const proof = visualProof(node, identify(node), "padding");
+    if (proof.error) return proof;
+    const sameRef = (a, b) => a === null || b === null ? a === b :
+      a.file === b.file && a.revision === b.revision && a.site === b.site;
+    const value = proof.value;
+    if (!sameRef(value.target, item.target) || !sameRef(value.parent, item.parent) ||
+        value.index !== item.index || value.siblings !== item.siblings ||
+        value.count !== item.count || value.parentCount !== item.parentCount ||
+        value.external !== item.external || value.tag !== item.tag ||
+        value.current !== item.value + "px" || value.activation || value.interactionPreview)
+      return { error: "STALE_TARGET" };
+    const shields = Array.from(document.querySelectorAll("iframe"));
+    if (shields.length > 64) return { error: "UNSUPPORTED" };
+    // All candidate checks precede this editor-only selection change. The
+    // returned proof is freshly sampled after the normal selection epoch.
+    mode = "edit";
+    opaque = shields;
+    choose(node, false);
+    return visualProof(node, selection, "padding");
   }
   // Internal browser-only baseline for the managed command preview. Its
   // semantic stamp excludes the observation counters changed by our own

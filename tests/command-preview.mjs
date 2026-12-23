@@ -604,6 +604,176 @@ test(
 );
 
 test(
+  "history lookup restores only an absent exact source target and preserves an active state pin",
+  { timeout: 90000 },
+  async (t) => {
+    const f = await setup(t);
+    const captured = await f.page.evaluate(
+      (instance) => window.paddingBridge.inspection.visual(instance, "padding"),
+      f.instance,
+    );
+    assert.equal(captured.ok, true, JSON.stringify(captured));
+    const proof = captured.value;
+    const history = {
+      command: randomUUID(),
+      target: proof.target,
+      parent: proof.parent,
+      index: proof.index,
+      siblings: proof.siblings,
+      parentCount: proof.parentCount,
+      count: proof.count,
+      tag: proof.tag,
+      external: proof.external,
+      value: 8,
+    };
+    const restore = (item) =>
+      f.page.evaluate(
+        (item) => window.paddingBridge.inspection.restoreHistory(item),
+        item,
+      );
+    assert.equal(
+      await f.page.evaluate(
+        () => window.paddingBridge.inspection.commandHistoryTargetAvailable,
+      ),
+      true,
+    );
+    assert.equal((await restore(history)).error.code, "STALE_TARGET");
+    assert.equal(
+      (
+        await f.page.evaluate(() =>
+          window.paddingBridge.inspection.select(null),
+        )
+      ).ok,
+      true,
+    );
+    const wrong = await restore({
+      ...history,
+      target: { ...history.target, revision: "0".repeat(64) },
+    });
+    assert.equal(wrong.error.code, "STALE_REVISION");
+    assert.equal(
+      (await f.page.evaluate(() => window.paddingBridge.inspection.selected()))
+        .value,
+      null,
+    );
+    assert.equal(
+      (await restore({ ...history, count: history.count + 1 })).error.code,
+      "STALE_TARGET",
+    );
+    const recovered = await restore(history);
+    assert.equal(recovered.ok, true, JSON.stringify(recovered));
+    assert.deepEqual(recovered.value.target, history.target);
+    assert.deepEqual(recovered.value.parent, history.parent);
+    assert.equal(recovered.value.current, "8px");
+    assert.ok(recovered.value.epoch > proof.epoch);
+    const fresh = await f.page.evaluate(
+      (instance) => window.paddingBridge.inspection.visual(instance, "padding"),
+      recovered.value.instance,
+    );
+    assert.deepEqual(fresh.value, recovered.value);
+    const pin = await f.page.evaluate(
+      (instance) =>
+        window.paddingBridge.inspection.interaction(instance, "hover"),
+      recovered.value.instance,
+    );
+    assert.equal(pin.ok, true, JSON.stringify(pin));
+    const marker = await f.card.getAttribute("data-quil-interaction-preview");
+    assert.ok(marker);
+    assert.equal((await restore(history)).error.code, "UNSUPPORTED");
+    assert.equal(
+      await f.card.getAttribute("data-quil-interaction-preview"),
+      marker,
+    );
+    assert.equal(await f.padding(), "8px");
+    assert.equal(await f.card.getAttribute("style"), f.inline);
+    await f.unchanged();
+  },
+);
+
+test(
+  "history lookup refuses newer direct deselection before the parent receives its packet",
+  { timeout: 90000 },
+  async (t) => {
+    const f = await setup(t);
+    const captured = await f.page.evaluate(
+      (instance) => window.paddingBridge.inspection.visual(instance, "padding"),
+      f.instance,
+    );
+    assert.equal(captured.ok, true, JSON.stringify(captured));
+    const proof = captured.value;
+    const history = {
+      command: randomUUID(),
+      target: proof.target,
+      parent: proof.parent,
+      index: proof.index,
+      siblings: proof.siblings,
+      parentCount: proof.parentCount,
+      count: proof.count,
+      tag: proof.tag,
+      external: proof.external,
+      value: 8,
+    };
+    assert.equal(
+      (
+        await f.page.evaluate(() =>
+          window.paddingBridge.inspection.select(null),
+        )
+      ).ok,
+      true,
+    );
+    // Delay only guest observations. The real click still reaches the guest,
+    // and the real private request and refusal continue through MessagePort.
+    await f.card.evaluate(() => {
+      const send = MessagePort.prototype.postMessage;
+      const held = [];
+      MessagePort.prototype.postMessage = function (message, ...args) {
+        if (message?.kind === "selection") held.push([this, message, args]);
+        else send.call(this, message, ...args);
+      };
+      window.releaseCommandSelections = () => {
+        MessagePort.prototype.postMessage = send;
+        for (const [port, message, args] of held)
+          send.call(port, message, ...args);
+        return held.map(([, message]) => ({
+          intent: message.intent,
+          mode: message.mode,
+          selected: message.observation?.target.instance ?? null,
+        }));
+      };
+    });
+    await f.page.mouse.click(580, 380);
+    const refused = await f.page.evaluate(
+      (item) => window.paddingBridge.inspection.restoreHistory(item),
+      history,
+    );
+    assert.equal(refused.error.code, "STALE_TARGET");
+    assert.equal(
+      (await f.page.evaluate(() => window.paddingBridge.inspection.selected()))
+        .value,
+      null,
+    );
+    const delayed = await f.card.evaluate(() =>
+      window.releaseCommandSelections(),
+    );
+    assert.ok(delayed.length > 0);
+    assert.ok(delayed.every((packet) => Number.isSafeInteger(packet.intent)));
+    assert.equal(delayed.at(-1).mode, "edit");
+    assert.equal(delayed.at(-1).selected, null);
+    // This reply follows the released observations on the same port.
+    await f.page.evaluate(() => window.paddingBridge.inspection.selected());
+    const recovered = await f.page.evaluate(
+      (item) => window.paddingBridge.inspection.restoreHistory(item),
+      history,
+    );
+    assert.equal(recovered.ok, true, JSON.stringify(recovered));
+    assert.deepEqual(recovered.value.target, history.target);
+    assert.equal(await f.padding(), "8px");
+    assert.equal(await f.card.getAttribute("style"), f.inline);
+    await f.unchanged();
+  },
+);
+
+test(
   "disposing the frame clears its managed overlay without resetting application state",
   { timeout: 90000 },
   async (t) => {

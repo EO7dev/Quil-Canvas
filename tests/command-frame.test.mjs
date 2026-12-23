@@ -5,7 +5,12 @@ import { connectFrame } from "../src/engine/runtime/frame.ts";
 
 async function frameHarness(
   t,
-  { supported = true, throws = false, respond = true } = {},
+  {
+    supported = true,
+    historySupported = false,
+    throws = false,
+    respond = true,
+  } = {},
 ) {
   const server = {
     project: randomUUID(),
@@ -16,12 +21,15 @@ async function frameHarness(
   const doc = randomUUID(),
     routeInstance = randomUUID(),
     site = randomUUID();
-  let channel, challenge, ready;
+  let channel, challenge, ready, selected;
+  let selectionSequence = 0;
   const synced = new Promise((resolve) => {
     ready = resolve;
   });
   const queued = [],
     waiting = [],
+    historyQueued = [],
+    historyWaiting = [],
     records = new Map();
   const bridge = connectFrame(
     server,
@@ -35,7 +43,9 @@ async function frameHarness(
     () => {
       if (throws) throw Error("view listener failed");
     },
-    () => {
+    (value) => {
+      selected?.(value);
+      selected = undefined;
       if (throws) throw Error("selection listener failed");
     },
   );
@@ -87,6 +97,12 @@ async function frameHarness(
         sequence: message.sequence,
       });
     }
+    if (message.kind === "inspection" && message.action === "history-target") {
+      const deliver = historyWaiting.shift();
+      if (deliver) deliver(message);
+      else historyQueued.push(message);
+      return;
+    }
     if (message.kind !== "command-preview") return;
     const deliver = waiting.shift();
     if (deliver) deliver(message);
@@ -102,6 +118,7 @@ async function frameHarness(
     doc,
     inspection: true,
     ...(supported ? { commandPreview: "padding-v1" } : {}),
+    ...(historySupported ? { commandHistoryTarget: "padding-v1" } : {}),
   };
   // An old session cannot establish the new private channel.
   channel.postMessage({ ...hello, session: randomUUID() });
@@ -125,6 +142,33 @@ async function frameHarness(
     reply,
     proof,
     success,
+    async selection(intent) {
+      const frame = (await bridge.current(server.session)).value;
+      const received = new Promise((resolve) => {
+        selected = resolve;
+      });
+      channel.postMessage({
+        kind: "selection",
+        doc,
+        generation: frame.generation,
+        routeInstance,
+        sequence: ++selectionSequence,
+        ...(intent === undefined ? {} : { intent }),
+        mode: "edit",
+        shields: [],
+        observation: null,
+        outline: null,
+        hover: null,
+        highlight: null,
+        lost: false,
+      });
+      return received;
+    },
+    nextHistory() {
+      return historyQueued.length
+        ? Promise.resolve(historyQueued.shift())
+        : new Promise((resolve) => historyWaiting.push(resolve));
+    },
     async next(action) {
       for (;;) {
         const message = queued.length
@@ -135,6 +179,96 @@ async function frameHarness(
     },
   };
 }
+
+test("history target recovery negotiates separately from the padding preview capability", async (t) => {
+  const { bridge } = await frameHarness(t);
+  assert.equal(bridge.inspection.commandPreviewAvailable, true);
+  assert.equal(bridge.inspection.commandHistoryTargetAvailable, false);
+  assert.equal(
+    (await bridge.inspection.restoreHistory({})).error.code,
+    "UNSUPPORTED",
+  );
+});
+
+test("history target recovery binds the fresh proof and never accepts another source target", async (t) => {
+  const f = await frameHarness(t, { historySupported: true });
+  const history = {
+    command: randomUUID(),
+    target: {
+      file: randomUUID(),
+      site: randomUUID(),
+      revision: "a".repeat(64),
+    },
+    parent: null,
+    index: 0,
+    siblings: 1,
+    parentCount: 0,
+    count: 1,
+    tag: "article",
+    external: false,
+    value: 24,
+  };
+  assert.equal(f.bridge.inspection.commandHistoryTargetAvailable, true);
+  assert.equal(
+    (
+      await f.bridge.inspection.restoreHistory({
+        ...history,
+        selector: "article",
+      })
+    ).error.code,
+    "INVALID_INPUT",
+  );
+  const initial = await f.bridge.inspection.restoreHistory(history);
+  assert.equal(initial.error.code, "STALE_TARGET");
+  assert.equal(initial.error.retryable, true);
+  // Legacy observation packets remain usable but cannot grant this new
+  // private lookup authority until the guest supplies its intent epoch.
+  assert.equal((await f.selection()).mode, "edit");
+  assert.equal(
+    (await f.bridge.inspection.restoreHistory(history)).error.code,
+    "STALE_TARGET",
+  );
+  await f.selection(0);
+  const proof = {
+    instance: randomUUID(),
+    routeInstance: f.routeInstance,
+    target: history.target,
+    parent: null,
+    index: 0,
+    siblings: 1,
+    parentCount: 0,
+    count: 1,
+    tag: "article",
+    external: false,
+    current: "24px",
+    activation: null,
+    interactionPreview: null,
+  };
+  const invalid = f.bridge.inspection.restoreHistory(history);
+  f.reply(await f.nextHistory(), {
+    ...proof,
+    target: { ...history.target, site: randomUUID() },
+  });
+  assert.equal((await invalid).error.code, "BRIDGE_UNAVAILABLE");
+  const stale = f.bridge.inspection.restoreHistory(history);
+  const old = await f.nextHistory();
+  assert.equal(old.intent, 0);
+  await f.selection(1);
+  f.reply(old, proof);
+  assert.equal((await stale).error.code, "STALE_TARGET");
+  const pending = f.bridge.inspection.restoreHistory(history);
+  const request = await f.nextHistory();
+  assert.deepEqual(request.history, history);
+  assert.equal(request.intent, 1);
+  f.reply(request, proof);
+  const result = await pending;
+  assert.equal(result.ok, true);
+  assert.deepEqual(result.value, {
+    ...proof,
+    document: f.doc,
+    generation: request.generation,
+  });
+});
 
 test(
   "managed drafts require their capability while legacy preview stays compatible",

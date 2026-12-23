@@ -168,7 +168,8 @@ export function connectFrame(
         m.session !== server.session
       )
         return;
-      inspection.enable(m.inspection === true, m.commandPreview === "padding-v1");
+      inspection.enable(m.inspection === true, m.commandPreview === "padding-v1",
+        m.commandHistoryTarget === "padding-v1");
       frame = {
         project: server.project,
         session: server.session,

@@ -389,6 +389,7 @@ addEventListener("message", (event) => {
     kind: "hello",
     inspection: true,
     commandPreview: "padding-v1",
+    commandHistoryTarget: "padding-v1",
     challenge: m.challenge,
     session: m.session,
     project: settings.project,

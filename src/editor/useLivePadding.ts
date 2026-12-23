@@ -51,10 +51,44 @@ export function useLivePadding({ api, session, identity, instance, onSaved }: {
   const uncertainNow = useRef(false), pendingNow = useRef<Pending | undefined>(undefined);
   const epoch = useRef(0);
   const notifiedReceipts = useRef(new Set<string>());
+  // This authority is local to the mounted preview. A recovered journal
+  // receipt cannot grant permission to select an element in a new view.
+  const intentEpoch = useRef(0), ownSaveContinuity = useRef(false);
+  const issuedWrite = useRef<{ command: string; intent: "edit" | "undo" | "redo"; epoch: number; session: SessionId } | undefined>(undefined);
+  const historyRequest = useRef<{ command: string; epoch: number; session: SessionId; allowed: boolean; restoring: boolean } | undefined>(undefined);
+  const selectedInstance = useRef(instance), sessionNow = useRef(session);
   identityNow.current = identity;
   instanceNow.current = instance;
+  sessionNow.current = session;
   savedCallback.current = onSaved;
 
+  function invalidateHistoryTarget() {
+    ++intentEpoch.current;
+    ownSaveContinuity.current = false;
+    issuedWrite.current = undefined;
+    historyRequest.current = undefined;
+  }
+  function canRestoreHistory(id: string) {
+    const request = historyRequest.current;
+    const allowed = !!request && mounted.current && request.allowed &&
+      request.command === id && command.current === id &&
+      request.epoch === intentEpoch.current && request.session === sessionNow.current &&
+      !terminal(latest.current);
+    if (allowed) request.restoring = true;
+    return allowed;
+  }
+  function observeSelection(next: string | null, mode: "edit" | "interact", lost: boolean) {
+    const previous = selectedInstance.current;
+    selectedInstance.current = next;
+    // Empty HMR packets retain continuity. Direct guest clicks and explicit
+    // deselection revoke it; the narrowly authorized restore has its own
+    // selected packet and is checked again by the host before any write.
+    const restoring = historyRequest.current?.restoring &&
+      historyRequest.current.command === command.current;
+    if (!restoring && ((next !== null && next !== previous) ||
+        (previous !== null && next === null && mode === "edit" && !lost)))
+      invalidateHistoryTarget();
+  }
   function setPending(value?: Pending) {
     pendingNow.current = value;
     if (mounted.current) showPending(value);
@@ -117,6 +151,16 @@ export function useLivePadding({ api, session, identity, instance, onSaved }: {
       showOperation(value.receipt.intent);
       savedCallback.current();
     }
+    if (terminal(value)) {
+      const issued = issuedWrite.current;
+      if ((value.state === "verified" || value.state === "saved-unverified") &&
+          issued?.command === value.command && issued.intent === value.receipt.intent &&
+          issued.epoch === intentEpoch.current && issued.session === sessionNow.current)
+        ownSaveContinuity.current = true;
+      else if (value.state === "rejected") ownSaveContinuity.current = false;
+      issuedWrite.current = undefined;
+      historyRequest.current = undefined;
+    }
     return true;
   }
   async function send(input: LiveCommandRequest) {
@@ -131,6 +175,8 @@ export function useLivePadding({ api, session, identity, instance, onSaved }: {
     if (terminal(latest.current)) return true;
     if (restorationPending(latest.current)) return false;
     command.current = undefined;
+    issuedWrite.current = undefined;
+    historyRequest.current = undefined;
     latest.current = undefined;
     show(undefined);
     cancelRequested.current = commitSent.current = false;
@@ -171,6 +217,7 @@ export function useLivePadding({ api, session, identity, instance, onSaved }: {
     if (!api.command || pendingNow.current || historyRecovery(latest.current) ||
         (command.current && !terminal(latest.current) && latest.current?.state !== "available")) return;
     const token = ++epoch.current, captured = identityNow.current;
+    invalidateHistoryTarget();
     command.current = undefined;
     latest.current = undefined;
     show(undefined);
@@ -276,6 +323,7 @@ export function useLivePadding({ api, session, identity, instance, onSaved }: {
       if (command.current !== id || cancelRequested.current || uncertainNow.current ||
           latest.current?.state !== "editing" || Number(draftNow.current) !== acknowledgedValue.current) return;
       commitSent.current = true;
+      issuedWrite.current = { command: id, intent: "edit", epoch: intentEpoch.current, session };
       setPending("commit");
       const response = await send({ action: "commit", command: id, sequence: acknowledged.current });
       if (command.current !== id || !mounted.current) return;
@@ -342,6 +390,9 @@ export function useLivePadding({ api, session, identity, instance, onSaved }: {
     if (pendingNow.current || finishing.current || uncertainNow.current || restorationPending(latest.current) || historyRecovery(latest.current) ||
         ["preparing", "editing", "available", "saving", "verifying", "uncertain"].includes(latest.current?.state ?? "")) return;
     const id = crypto.randomUUID();
+    historyRequest.current = { command: id, epoch: intentEpoch.current, session,
+      allowed: ownSaveContinuity.current, restoring: false };
+    issuedWrite.current = { command: id, intent: action, epoch: intentEpoch.current, session };
     command.current = id;
     owner.current = undefined;
     ownerIdentity.current = undefined;
@@ -386,6 +437,7 @@ export function useLivePadding({ api, session, identity, instance, onSaved }: {
     return () => {
       stopped = true;
       mounted.current = false;
+      invalidateHistoryTarget();
       ++epoch.current;
       queued.current = undefined;
       cancelRequested.current = true;
@@ -455,6 +507,7 @@ export function useLivePadding({ api, session, identity, instance, onSaved }: {
       !(result?.state === "preparing" && result.intent !== "edit")),
     recoverable: restoring || recoveryRequired || uncertain || result?.state === "preparing" || result?.state === "saving" || result?.state === "verifying" || result?.state === "uncertain",
     prepare, begin, change, nudge, commit, cancel, recover, beforeChange,
+    invalidateHistoryTarget, canRestoreHistory, observeSelection,
     undo: () => moveHistory("undo"), redo: () => moveHistory("redo"), verifyAgain,
   };
 }

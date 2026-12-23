@@ -98,7 +98,8 @@ async function fixture(t, options = {}) {
     routeInstance = uuid();
   let layout = 0,
     draft;
-  const saved = [];
+  const saved = [],
+    restorations = [];
   async function proof() {
     const lease = await changes.refreshedLease();
     const ownerPath = kind === "shared" ? "Card.jsx" : "main.jsx";
@@ -226,12 +227,25 @@ async function fixture(t, options = {}) {
       session === (hooks.session ?? "session") &&
       project === selected,
     async capture() {
-      if (hooks.capture) await hooks.capture();
+      if (hooks.capture) {
+        const captured = await hooks.capture();
+        if (captured !== undefined) return captured;
+      }
       return proof();
     },
     async selection() {
       if (hooks.selection) await hooks.selection();
-      return { instance };
+      return hooks.selectionMissing
+        ? null
+        : { instance: hooks.selectedInstance ?? instance };
+    },
+    async restoreHistory(session, query) {
+      restorations.push(query);
+      if (hooks.restoreHistory)
+        return hooks.restoreHistory(query, await proof());
+      if (hooks.restoreRefused)
+        throw Object.assign(Error(), { reason: "STALE_TARGET" });
+      return proof();
     },
     inspect,
     async preview(session, payload) {
@@ -339,6 +353,7 @@ async function fixture(t, options = {}) {
     edit,
     proof,
     saved,
+    restorations,
     get id() {
       return selected;
     },
@@ -610,6 +625,164 @@ test("CSS Module global padding uses the same writer and exact inverse history",
     (await f.request({ action: "redo", command: uuid() })).state,
     "verified",
   );
+});
+
+test("history recovers a missing selection only through its exact current leased binding and fresh proof", async (t) => {
+  for (const [kind, scope] of [
+    ["shared", "instance"],
+    ["shared", "page"],
+    ["shared", "global"],
+    ["module", "global"],
+  ]) {
+    const f = await fixture(t, { kind });
+    await f.edit(8, scope);
+    f.hooks.selectionMissing = true;
+    f.hooks.restoreHistory = (query, current) => {
+      assert.deepEqual(query.target, current.target);
+      assert.deepEqual(query.parent, current.parent);
+      for (const key of [
+        "tag",
+        "external",
+        "index",
+        "siblings",
+        "parentCount",
+        "count",
+      ])
+        assert.equal(query[key], current[key]);
+      assert.equal(query.value + "px", current.current);
+      assert.equal("path" in query, false);
+      return current;
+    };
+    const undo = await f.request({ action: "undo", command: uuid() });
+    assert.ok(
+      ["verified", "saved-unverified"].includes(undo.state),
+      JSON.stringify(undo),
+    );
+    const redo = await f.request({ action: "redo", command: uuid() });
+    assert.ok(
+      ["verified", "saved-unverified"].includes(redo.state),
+      JSON.stringify(redo),
+    );
+    assert.equal(f.restorations.length, 2);
+    assert.equal(f.restorations[0].command, undo.command);
+    assert.equal(f.restorations[1].command, redo.command);
+    assert.equal((await f.changes.events()).length, 3);
+    assert.deepEqual(redo.history, { undo: 1, redo: 0 });
+  }
+});
+
+test("history selection recovery cannot bypass an explicit selection, revoked continuity, source conflict or mismatched proof", async (t) => {
+  for (const reason of ["selected", "continuity", "source", "proof"]) {
+    const f = await fixture(t, { kind: "shared" });
+    await f.edit(8, "global");
+    const expected = await f.read("Card.jsx");
+    if (reason === "selected") f.hooks.proof = { index: 1 };
+    else f.hooks.selectionMissing = true;
+    if (reason === "continuity") f.hooks.restoreRefused = true;
+    if (reason === "source")
+      await writeFile(join(f.root, "Card.jsx"), expected + "// external\r\n");
+    if (reason === "proof") f.hooks.proof = { index: 1 };
+    const undo = await f.request({ action: "undo", command: uuid() });
+    assert.equal(undo.state, "rejected", JSON.stringify(undo));
+    assert.deepEqual(undo.history, { undo: 1, redo: 0 });
+    assert.equal(
+      f.restorations.length,
+      ["selected", "source"].includes(reason) ? 0 : 1,
+    );
+    assert.equal(
+      await f.read("Card.jsx"),
+      reason === "source" ? expected + "// external\r\n" : expected,
+    );
+    assert.equal((await f.changes.events()).length, 1);
+  }
+});
+
+test("immediate redo waits for the exact previous own render without replaying a source write", async (t) => {
+  const f = await fixture(t, { kind: "shared" });
+  await f.edit(24, "page");
+  const edited = await f.read(),
+    oldRender = await f.proof();
+  const undo = await f.request({ action: "undo", command: uuid() });
+  assert.equal(undo.state, "saved-unverified", JSON.stringify(undo));
+  assert.equal(await f.read(), shared);
+  const rendered = gate();
+  let captures = 0;
+  f.hooks.capture = async () => {
+    if (++captures === 1) return oldRender;
+    if (captures === 2) {
+      await rendered.hold();
+      return oldRender;
+    }
+  };
+  const command = uuid(),
+    pending = f.request({ action: "redo", command });
+  await rendered.waiting;
+  assert.equal(
+    (await f.request({ action: "status", command })).state,
+    "preparing",
+  );
+  assert.equal(await f.read(), shared);
+  assert.equal((await f.changes.events()).length, 2);
+  rendered.open();
+  const redo = await pending;
+  assert.equal(redo.state, "saved-unverified", JSON.stringify(redo));
+  assert.equal(captures, 3);
+  assert.equal(f.restorations.length, 0);
+  assert.equal(await f.read(), edited);
+  assert.deepEqual(redo.history, { undo: 1, redo: 0 });
+  assert.equal((await f.changes.events()).length, 3);
+});
+
+test("history rereads a selection retired between selection and capture, then uses guarded restoration", async (t) => {
+  const f = await fixture(t, { kind: "shared" });
+  await f.edit(24, "page");
+  let captures = 0;
+  f.hooks.capture = () => {
+    if (++captures === 1) {
+      f.hooks.selectionMissing = true;
+      throw Object.assign(Error(), { reason: "STALE_TARGET" });
+    }
+  };
+  const undo = await f.request({ action: "undo", command: uuid() });
+  assert.equal(undo.state, "saved-unverified", JSON.stringify(undo));
+  assert.equal(captures, 2);
+  assert.equal(f.restorations.length, 1);
+  assert.equal(await f.read(), shared);
+  assert.deepEqual(undo.history, { undo: 0, redo: 1 });
+  assert.equal((await f.changes.events()).length, 2);
+});
+
+test("own-render waiting never absorbs changed context, source conflicts or revoked selection intent", async (t) => {
+  for (const reason of ["context", "source", "intent", "expired"]) {
+    const f = await fixture(t, { kind: "shared" });
+    const oldRender = await f.proof();
+    await f.edit(24, "page");
+    const expected = await f.read();
+    let captures = 0;
+    f.hooks.capture = async () => {
+      captures++;
+      if (reason === "source")
+        await writeFile(join(f.root, "main.jsx"), expected + "// external\r\n");
+      if (reason === "intent") {
+        f.hooks.selectionMissing = true;
+        f.hooks.restoreRefused = true;
+      }
+      return reason === "context"
+        ? { ...oldRender, activeStates: ["hover"] }
+        : oldRender;
+    };
+    if (reason === "expired") f.hooks.time = Date.now() + 6001;
+    const undo = await f.request({ action: "undo", command: uuid() });
+    assert.equal(undo.state, "rejected", JSON.stringify(undo));
+    assert.equal(captures, 1);
+    assert.equal(f.restorations.length, reason === "intent" ? 1 : 0);
+    assert.deepEqual(undo.history, { undo: 1, redo: 0 });
+    assert.equal(
+      await f.read(),
+      reason === "source" ? expected + "// external\r\n" : expected,
+    );
+    assert.equal((await f.changes.events()).length, 1);
+  }
 });
 
 test("external source conflicts reject commit and history without changing bytes or losing the desired value", async (t) => {

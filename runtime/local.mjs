@@ -435,12 +435,12 @@ export async function startLocal(
     return (cleanup || !closing) && project === session.selected() &&
       current?.session === runtime && current.instrumented && current.phase === "running";
   };
-  const query = async (runtime, tool, instance, layout, preview, check) => {
+  const query = async (runtime, tool, instance, layout, preview, check, history) => {
     const project = session.selected();
     const cleanup = preview?.action === "cancel";
     if (!validCommand(runtime, project, cleanup))
       throw Object.assign(Error(), {reason:"STALE_TARGET"});
-    const value = await agent.inspections.askCommand(runtime, tool, instance, undefined, undefined, layout, preview, check);
+    const value = await agent.inspections.askCommand(runtime, tool, instance, undefined, undefined, layout, preview, check, history);
     if (!validCommand(runtime, project, cleanup))
       throw Object.assign(Error(), {reason:"STALE_TARGET"});
     return value;
@@ -450,6 +450,7 @@ export async function startLocal(
     valid:validCommand,
     selection:runtime=>query(runtime,"get_selection"),
     capture:(runtime,instance)=>query(runtime,"command_capture",instance),
+    restoreHistory:(runtime,history)=>query(runtime,"command_history_target",undefined,undefined,undefined,undefined,history),
     inspect:(runtime,instance,layout)=>query(runtime,"visual_preflight",instance,layout),
     preview:(runtime,payload)=>query(runtime,"command_preview",payload.instance,undefined,payload),
     verify:(runtime,check)=>query(runtime,"command_verify",undefined,undefined,undefined,check),

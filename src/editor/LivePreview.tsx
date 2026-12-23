@@ -14,7 +14,7 @@ import type {
   Catalog,
 } from "../../contracts/Quil-Engine-Contract";
 import { connectFrame, localRoute, type View } from "../engine/runtime/frame";
-import { useLivePadding } from "./useLivePadding";
+import { useLivePadding, type LivePaddingController } from "./useLivePadding";
 
 export function LivePreview({
   server,
@@ -37,6 +37,9 @@ export function LivePreview({
     frame = useRef<HTMLIFrameElement>(null);
   const observed = useRef("unavailable");
   const bridge = useRef<ReturnType<typeof connectFrame> | null>(null);
+  const paddingCurrent = useRef<LivePaddingController | null>(null);
+  const historyRestoreGuard = useRef((command: string) =>
+    paddingCurrent.current?.canRestoreHistory(command) ?? false);
   const [selection, setSelection] = useState(emptySelection),
     [zoom, setZoom] = useState(1),
     [switching, setSwitching] = useState(false);
@@ -44,6 +47,7 @@ export function LivePreview({
     [play, setPlay] = useState("idle"),
     [motion, setMotion] = useState("running");
   async function playback(item?: RegisteredCase) {
+    padding.invalidateHistoryTarget();
     if (!(await padding.beforeChange())) return;
     const active = bridge.current;
     if (!active) return;
@@ -139,6 +143,7 @@ export function LivePreview({
     const active = bridge.current;
     if (!api.visual || !active || saving || padding.locked) return stale;
     const apply = "undo" in input || !!input.commit;
+    if (apply) padding.invalidateHistoryTarget();
     if (apply) setSaving(true);
     try {
       let payload;
@@ -177,6 +182,7 @@ export function LivePreview({
   }
   const editing = selection.mode === "edit";
   async function point(x: number, y: number) {
+    padding.invalidateHistoryTarget();
     const active = bridge.current;
     if (!active) return;
     const current = await active.current(server.session);
@@ -186,6 +192,7 @@ export function LivePreview({
       await inspect("select", hit.value?.instance ?? null);
   }
   async function inspect(action: "mode" | "select", id: string | null = null) {
+    padding.invalidateHistoryTarget();
     if (!(await padding.beforeChange())) return;
     const active = bridge.current;
     if (!active) return;
@@ -217,7 +224,7 @@ export function LivePreview({
         }
         if (!res.value) continue;
         const active = bridge.current;
-        const reply = await share(active, server.session, res.value, api);
+        const reply = await share(active, server.session, res.value, api, historyRestoreGuard.current);
         if (stopped) return;
         await exchange(
           server.session,
@@ -263,6 +270,7 @@ export function LivePreview({
       fail("Replace the route parameter with an actual value and choose Go.");
       return;
     }
+    padding.invalidateHistoryTarget();
     if (!(await padding.beforeChange())) return;
     observed.current = "unavailable";
     bridge.current?.dispose();
@@ -290,11 +298,15 @@ export function LivePreview({
         setView(next);
         expire(false);
         if (lastRoute.current !== next.route) {
+          paddingCurrent.current?.invalidateHistoryTarget();
           lastRoute.current = next.route;
           setInput(next.route);
         }
       },
-      setSelection,
+      (next) => {
+        paddingCurrent.current?.observeSelection(next.observation?.target.instance ?? null, next.mode, next.lost);
+        setSelection(next);
+      },
     );
   }
   useEffect(() => {
@@ -394,6 +406,7 @@ export function LivePreview({
     return () => clearTimeout(timer);
   }, [stale, connection, indexError, catalog]);
   async function stop() {
+    padding.invalidateHistoryTarget();
     if (!(await padding.beforeChange())) return;
     setBusy(true);
     let result = await api.stop(server.session);
@@ -444,7 +457,9 @@ export function LivePreview({
     ]),
     onSaved: () => setLastEdit(undefined),
   });
+  paddingCurrent.current = padding;
   async function resizeViewport(next: number) {
+    padding.invalidateHistoryTarget();
     if (!(await padding.beforeChange())) return;
     bridge.current?.invalidate();
     setWidth(next);
@@ -507,6 +522,7 @@ export function LivePreview({
             value={zoom}
             onChange={(event) => {
               const next = Number(event.target.value);
+              padding.invalidateHistoryTarget();
               void padding.beforeChange().then((ok) => { if (ok) setZoom(next); });
             }}
           >
@@ -534,7 +550,7 @@ export function LivePreview({
               {p.pattern ?? "Unresolved route"}
             </button>
           ))}
-          <button onClick={rescan}>Rescan project</button>
+          <button onClick={() => { padding.invalidateHistoryTarget(); void rescan(); }}>Rescan project</button>
           <p>
             {stale
               ? "Catalog may be stale"
@@ -580,6 +596,7 @@ export function LivePreview({
               {editing && selection.observation && (
                 <button
                   onClick={async () => {
+                    padding.invalidateHistoryTarget();
                     if (!(await padding.beforeChange())) return;
                     const target = selection.observation?.target.instance;
                     if (!target) return;
@@ -674,6 +691,7 @@ export function LivePreview({
             saving={saving || padding.locked}
             padding={padding}
             interaction={(instance,state:InteractionState|"clear")=>{
+              padding.invalidateHistoryTarget();
               const active=bridge.current;
               if(!active)return Promise.resolve({ok:false,error:{module:"inspection",code:"STALE_TARGET",
                 message:"Select the current element again.",nextAction:"Select again.",retryable:true}});

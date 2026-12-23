@@ -13,6 +13,7 @@ import type {
   InteractionPreview,
   CommandPreviewRequest,
   CommandPreviewResult,
+  CommandHistoryTarget,
   InspectionPort,
   LiveContext,
   Box,
@@ -138,9 +139,11 @@ export function liveInspection(
 ) {
   let enabled = false,
     commandsEnabled = false,
+    historyEnabled = false,
     epoch = "",
     sequence = 0;
   let listenerFailed = false;
+  let selectionIntent: number | undefined;
   function publish(value: Selection) {
     try { notify(value); }
     catch {
@@ -298,6 +301,22 @@ export function liveInspection(
               generation: frame.generation,
               document: frame.document,
             });
+          if (action === "history-target") {
+            if (fields.intent !== selectionIntent)
+              return finish(failure("STALE_TARGET"));
+            const expected = fields.history as CommandHistoryTarget;
+            const sameRef = (a: {file: string; revision: string; site: string} | null | undefined,
+              b: CommandHistoryTarget["parent"]) => a === null || b === null ? a === b :
+              !!a && a.file === b.file && a.revision === b.revision && a.site === b.site;
+            if (!v || !id(v.instance) || v.routeInstance !== epoch ||
+                !sameRef(v.target, expected.target) || !sameRef(v.parent, expected.parent) ||
+                v.tag !== expected.tag || v.external !== expected.external ||
+                v.index !== expected.index || v.siblings !== expected.siblings ||
+                v.count !== expected.count || v.parentCount !== expected.parentCount ||
+                v.current !== expected.value + "px" || v.activation || v.interactionPreview)
+              return finish(failure("BRIDGE_UNAVAILABLE"));
+            return ok({ ...v, generation: frame.generation, document: frame.document });
+          }
           if (
             action === "mapping" &&
             v?.data?.instance === fields.instance &&
@@ -387,6 +406,27 @@ export function liveInspection(
       request<unknown>("visual", { instance, property }),
     mapping: (instance: string, property: string) =>
       request<unknown>("mapping", { instance, property }),
+    restoreHistory(history: CommandHistoryTarget): Task<unknown> {
+      if (!enabled || !historyEnabled) return Promise.resolve(failure("UNSUPPORTED"));
+      const exact = (value: unknown, keys: string) => value && typeof value === "object" &&
+        !Array.isArray(value) && Object.keys(value).sort().join() === keys;
+      const ref = (value: CommandHistoryTarget["target"] | null | undefined) =>
+        !!value && exact(value, "file,revision,site") && id(value.file) && id(value.site) &&
+        typeof value.revision === "string" && /^[a-f0-9]{64}$/.test(value.revision);
+      const integer = (value: number, min: number) => Number.isSafeInteger(value) && value >= min;
+      if (!exact(history, "command,count,external,index,parent,parentCount,siblings,tag,target,value") ||
+          !id(history.command) || !ref(history.target) || (history.parent !== null && !ref(history.parent)) ||
+          typeof history.tag !== "string" || !/^[a-zA-Z][\w-]{0,63}$/.test(history.tag) ||
+          typeof history.external !== "boolean" || !integer(history.index, 0) ||
+          !integer(history.siblings, 1) || history.index >= history.siblings ||
+          !integer(history.parentCount, 0) || !integer(history.count, 1) ||
+          !integer(history.value, 0) || history.value > 10000)
+        return Promise.resolve(failure("INVALID_INPUT"));
+      // The first current-generation selection packet supplies this epoch.
+      // Capability negotiation alone is not evidence of current user intent.
+      if (selectionIntent === undefined) return Promise.resolve(failure("STALE_TARGET"));
+      return request<unknown>("history-target", { history, intent: selectionIntent });
+    },
     configure: (cases: RegisteredCase[]) =>
       request<string>("configure", { cases }),
     scenario: (action: ScenarioAction, scenario?: RegisteredCase) =>
@@ -431,9 +471,10 @@ export function liveInspection(
     highlight: (instance: string) => request<void>("highlight", { instance }),
     selected: () => request<Observation | null>("selected"),
     context: () => request<LiveContext>("context"),
-    enable(value: boolean, commands = false) {
+    enable(value: boolean, commands = false, history = false) {
       enabled = value;
       commandsEnabled = commands;
+      historyEnabled = history;
     },
     get available() {
       return enabled && !!epoch && !!current();
@@ -441,10 +482,14 @@ export function liveInspection(
     get commandPreviewAvailable() {
       return enabled && commandsEnabled && !!epoch && !!current();
     },
+    get commandHistoryTargetAvailable() {
+      return enabled && historyEnabled && !!epoch && !!current();
+    },
     get listenerFailed() { return listenerFailed; },
     sync(frame: Frame, location: string, instance: string) {
       if (!enabled || !id(instance)) return;
       epoch = instance;
+      selectionIntent = undefined;
       port.postMessage({
         kind: "sync",
         doc: frame.document,
@@ -456,6 +501,7 @@ export function liveInspection(
       for (const command of previews.keys()) abortPreview(command);
       previews.clear();
       epoch = "";
+      selectionIntent = undefined;
       for (const job of pending.values()) job.cancel();
       publish(emptySelection);
     },
@@ -473,6 +519,9 @@ export function liveInspection(
         m.routeInstance !== epoch ||
         !Number.isSafeInteger(m.sequence) ||
         m.sequence <= sequence ||
+        (m.intent !== undefined &&
+          (!Number.isSafeInteger(m.intent) || m.intent < 0 ||
+            (selectionIntent !== undefined && m.intent < selectionIntent))) ||
         !["edit", "interact"].includes(m.mode) ||
         (m.shields !== undefined &&
           (!Array.isArray(m.shields) ||
@@ -484,6 +533,7 @@ export function liveInspection(
       )
         return;
       sequence = m.sequence;
+      selectionIntent = historyEnabled ? m.intent : undefined;
       publish({
         mode: m.mode,
         shields: m.shields ?? [],

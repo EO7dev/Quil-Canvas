@@ -17,6 +17,7 @@ export async function share(
   session: SessionId,
   query: InspectionQuery,
   api: StudioRuntime,
+  allowHistoryRestore?: (command: string) => boolean,
 ) {
   const { request, tool, instance } = query;
   const unavailable = { request, error: "BRIDGE_UNAVAILABLE" };
@@ -32,6 +33,14 @@ export async function share(
     viewport: { width: c.viewport.width, height: c.viewport.height },
   });
   const read = bridge.inspection;
+  if (tool === "command_history_target") {
+    if (!query.history || !allowHistoryRestore?.(query.history.command))
+      return {request,error:"STALE_TARGET"};
+    if (!read.commandHistoryTargetAvailable) return {request,error:"UNSUPPORTED"};
+    const result = await read.restoreHistory(query.history);
+    if (!allowHistoryRestore(query.history.command)) return {request,error:"STALE_TARGET"};
+    return result.ok ? {request,value:result.value} : {request,error:result.error.code};
+  }
   if (["command_capture", "command_preview", "command_verify"].includes(tool) && !read.commandPreviewAvailable)
     return {request,error:"UNSUPPORTED"};
   // Cleanup and verification belong to the command identity/receipt, so they
