@@ -242,7 +242,10 @@ export async function startLocal(
       await healthCheck.promise;
       if (closing || now() >= deadline) return send(401);
     }
-    if (pending || (commands.busy() && ["visual", "authorize_case"].includes(args[0])))
+    const commandBlocked = ["visual", "authorize_case"].includes(args[0]) &&
+      await commands.mutationBlocked();
+    if (closing) return send(401);
+    if (pending || commandBlocked)
       return send(200, {
         ok: false,
         error: {
@@ -461,7 +464,11 @@ export async function startLocal(
       if (healthCheck) await healthCheck.promise;
       if (closing || now() >= deadline)
         throw Object.assign(Error(), { reason: "SESSION_ENDED" });
-      if (commands.busy() && ["connect", "disconnect", "begin_change", "submit_patch", "register_runtime", "activate_scenario", "reset_scenario"].includes(name))
+      const commandBlocked = ["connect", "disconnect", "begin_change", "submit_patch", "register_runtime", "activate_scenario", "reset_scenario"].includes(name) &&
+        await commands.mutationBlocked();
+      if (closing || now() >= deadline)
+        throw Object.assign(Error(), { reason: "SESSION_ENDED" });
+      if (commandBlocked)
         throw Object.assign(Error(), {reason:"BUSY"});
       if (
         Object.hasOwn(layoutTools, name) || [

@@ -792,6 +792,8 @@ test("journal finalization failure after rename retains uncertainty and blocks a
     sequence: 1,
   });
   assert.equal(result.state, "uncertain");
+  assert.equal(f.commands.busy(), true);
+  assert.equal(await f.commands.mutationBlocked(), true);
   assert.equal(await f.read(), literal.replace("padding:16", "padding:24"));
   assert.deepEqual(result.history, { undo: 0, redo: 0 });
   assert.equal(
@@ -830,6 +832,8 @@ test("post-save history recording failure keeps the receipt, reports recovery an
   assert.equal(result.state, "saved-unverified");
   assert.equal(result.receipt.command, b.command);
   assert.equal(result.error.code, "RECOVERY_REQUIRED");
+  assert.equal(f.commands.busy(), true);
+  assert.equal(await f.commands.mutationBlocked(), true);
   assert.match(result.error.nextAction, /Restart the local host/);
   assert.equal(await f.read(), literal.replace("padding:16", "padding:24"));
   assert.deepEqual(result.history, { undo: 0, redo: 0 });
@@ -847,11 +851,16 @@ test("post-save history recording failure keeps the receipt, reports recovery an
     (e) => e.fault.code === "RECOVERY_REQUIRED",
   );
   await f.reopen();
+  // The synchronous gate must remain closed before status rebinds this new
+  // catalog ID, and the async legacy/MCP gate must reach the same conclusion.
+  assert.equal(f.commands.busy(), true);
+  assert.equal(await f.commands.mutationBlocked(), true);
   assert.equal(
     (await f.request({ action: "status", command: b.command })).error.code,
     "RECOVERY_REQUIRED",
   );
   await f.restart();
+  assert.equal(await f.commands.mutationBlocked(), false);
   const restored = await f.request({ action: "status", command: b.command });
   assert.equal(restored.state, "saved-unverified");
   assert.equal(restored.error, undefined);
@@ -949,6 +958,10 @@ test("explicit cancel can acknowledge failed cleanup before a new command, witho
   const failed = await f.request({ action: "cancel", command: b.command });
   assert.equal(failed.state, "rejected");
   assert.equal(failed.error.code, "RESET_FAILED");
+  assert.equal(f.commands.busy(), true);
+  assert.equal(await f.commands.mutationBlocked(), true);
+  await f.commands.reset();
+  assert.equal(f.commands.busy(), true);
   await assert.rejects(
     f.request({
       action: "capabilities",
@@ -962,7 +975,56 @@ test("explicit cancel can acknowledge failed cleanup before a new command, witho
     (await f.request({ action: "cancel", command: b.command })).state,
     "unchanged",
   );
+  assert.equal(f.commands.busy(), false);
+  assert.equal(await f.commands.mutationBlocked(), false);
   await f.begin();
+});
+
+test("mutation recovery gates follow the selected workspace across catalogs and leave other projects available", async (t) => {
+  const f = await fixture(t),
+    original = f.id;
+  f.select(undefined);
+  assert.equal(f.commands.busy(), false);
+  assert.equal(await f.commands.mutationBlocked(), false);
+  f.select(original);
+  assert.equal(await f.commands.mutationBlocked(), false);
+  const b = await f.begin();
+  f.hooks.cancelFails = true;
+  assert.equal(
+    (await f.request({ action: "cancel", command: b.command })).error.code,
+    "RESET_FAILED",
+  );
+  assert.equal(f.commands.busy(), true);
+  const other = await f.otherProject();
+  f.select(other);
+  assert.equal(f.commands.busy(), false);
+  assert.equal(await f.commands.mutationBlocked(), false);
+  assert.deepEqual(await f.request({ action: "history" }), {
+    state: "history",
+    history: { undo: 0, redo: 0 },
+  });
+  f.select(original);
+  assert.equal(f.commands.busy(), true);
+  await f.reopen();
+  assert.notEqual(f.id, original);
+  assert.equal(f.commands.busy(), true);
+  assert.equal(await f.commands.mutationBlocked(), true);
+  assert.equal(
+    (await f.request({ action: "status", command: b.command })).error.code,
+    "RESET_FAILED",
+  );
+  assert.equal((await f.request({ action: "history" })).active, b.command);
+  f.hooks.cancelFails = false;
+  assert.equal(
+    (await f.request({ action: "cancel", command: b.command })).state,
+    "unchanged",
+  );
+  assert.equal(f.commands.busy(), false);
+  assert.equal(await f.commands.mutationBlocked(), false);
+  await f.commands.close();
+  assert.equal(f.commands.busy(), true);
+  assert.equal(await f.commands.mutationBlocked(), true);
+  assert.equal(await f.read(), literal);
 });
 
 test("simultaneous duplicate commit shares one write and cancel during pending begin/update clears late work", async (t) => {
@@ -1223,6 +1285,8 @@ test("malformed journal metadata and pending third revisions fail closed after r
   record.liveCommand.binding.owner = "../escape.jsx";
   await writeFile(log, JSON.stringify(record));
   await f.restart(true);
+  assert.equal(await f.commands.mutationBlocked(), true);
+  assert.equal(f.commands.busy(), true);
   await assert.rejects(
     f.request({ action: "history" }),
     (e) => e.reason === "RECOVERY_REQUIRED",
@@ -1251,6 +1315,8 @@ test("malformed journal metadata and pending third revisions fail closed after r
   interrupted.pid = 2147483647;
   await writeFile(pending, JSON.stringify(interrupted));
   await other.restart(true);
+  assert.equal(await other.commands.mutationBlocked(), true);
+  assert.equal(other.commands.busy(), true);
   assert.equal((await other.request({ action: "history" })).active, b.command);
   const unknown = await other.request({ action: "status", command: b.command });
   assert.equal(unknown.state, "uncertain");

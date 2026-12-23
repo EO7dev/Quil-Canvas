@@ -190,10 +190,14 @@ export function commandSession({
   const capabilities = new Map(),
     workspaces = new Map(),
     projects = new Map(),
-    loading = new Map();
+    loading = new Map(),
+    failedLoads = new Set();
   let active,
     closed = false;
-  const selected = () => changes.project?.() ?? changes.lease().catalog.id;
+  const selected = () =>
+    typeof changes.project === "function"
+      ? changes.project()
+      : changes.lease().catalog.id;
   const current = (operation) =>
     !closed &&
     !operation.cancelled &&
@@ -433,7 +437,12 @@ export function commandSession({
     })();
     loading.set(project, task);
     try {
-      return await task;
+      const loaded = await task;
+      failedLoads.delete(project);
+      return loaded;
+    } catch (error) {
+      failedLoads.add(project);
+      throw error;
     } finally {
       loading.delete(project);
     }
@@ -1256,6 +1265,35 @@ export function commandSession({
       release(operation);
     }
   }
+  const blocked = (item) => !!(item?.blocked || item?.outstanding);
+  function busy() {
+    if (closed || active) return true;
+    const project = selected();
+    if (!project) return false;
+    if (loading.has(project) || failedLoads.has(project)) return true;
+    const known = projects.get(project);
+    if (known?.project === project) return blocked(known);
+    // A catalog ID can renew before the first status/history request has
+    // rebound its workspace. Do not reopen a known recovery gate meanwhile.
+    try {
+      return blocked(workspaces.get(hash(changes.lease().root)));
+    } catch {
+      return [...workspaces.values()].some(blocked);
+    }
+  }
+  async function mutationBlocked() {
+    if (closed || active) return true;
+    if (!selected()) return false;
+    // Legacy/MCP mutation routes await this gate on first use, including
+    // after host restart. It does not require a running preview, and leaves
+    // read-only status/history plus cancellation and shutdown reachable.
+    try {
+      await workspace();
+    } catch {
+      return true;
+    }
+    return busy();
+  }
   return {
     request,
     reset,
@@ -1263,6 +1301,7 @@ export function commandSession({
       closed = true;
       await reset();
     },
-    busy: () => !!active,
+    busy,
+    mutationBlocked,
   };
 }

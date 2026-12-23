@@ -2,7 +2,7 @@
 
 **Version 0.12 · Live command lifecycle · 23 December 2026**
 
-**Product promise.** Open a trusted local React application, select a rendered element, edit its appearance and see the real source change during the gesture. Release to save. Reopen the project outside Quil and see the same result.
+**Product promise.** Open a trusted local React application, select a rendered element, edit its appearance and see the live result and proposed source change during the gesture. Release to save once. Reopen the project outside Quil and see the same result.
 
 **Audience.** Engine, desktop and UI contributors. The companion [TypeScript declarations](Quil-Engine-Contract.d.ts) define the message shapes. This document defines their meaning, sequence, invariants and tests. Both are design specifications. Neither changes the runtime.
 
@@ -14,10 +14,13 @@ See the [M06 plan](../docs/M06-Plan.md). The imported-application adapter is `St
 
 - Protocol 0.12 adds strict intent-only command requests. The host explicitly accepts 0.11 for the existing operations, but a 0.11 request cannot invoke the new command action. A managed-draft guest capability is required; legacy guest behavior is not assumed.
 - Host-issued capabilities bind the project/session/target and proven source scopes. Begin freezes dependencies and claims one mutation owner. Updates carry absolute values and monotonic sequences. Identical duplicate requests replay the known result; conflicting identity reuse returns `ID_REUSED`. Only the newest accepted sequence may commit.
-- Guest padding overrides are temporary and separately owned from CSS state previews. Finish restores the original appearance before the source/layout guard and post-save render check. Cancellation removes only the owned override and retires the command. Unverifiable restoration is `RESET_FAILED`, never a successful rollback.
+- Guest padding overrides are temporary and separately owned from CSS state previews. The draft changes only the selected mount, including for page/global scope; the source proposal describes the eventual wider change. Active registered scenarios and pinned CSS states are refused for this base-padding slice. Finish restores the original appearance before the source/layout guard and post-save render check. Cancellation removes only the owned override and retires the command. Unverifiable restoration is `RESET_FAILED`, never a successful rollback.
 - One gesture has one coordinated source transaction and one history entry. No-op/cancel before persistence has neither. Status and duplicate completion remain readable during saving. A cancellation after persistence starts reports the true pending/durable outcome.
 - Extend the existing transaction journal with bounded forward/inverse patch metadata and command identity. Recover known outcomes without replaying writes. Guard undo/redo against exact source revisions and bytes; conflicts preserve history cursor. An unknown third disk state requires recovery before further mutations.
-- Return unchanged, rejected, uncertain, saved-unverified and verified separately. A saved receipt remains true when rendering fails. Reverification is read-only and cannot manufacture a save or history entry. Mounted-only checks do not prove other pages or states.
+- Return preparing, editing, saving/verifying, unchanged, rejected, uncertain, saved-unverified and verified separately. Preparing reserves the command while fresh evidence is collected; it has no accepted draft value yet. `status` and `history` are read-only. Command-specific results carry their ID; capability/history reads do not need a command ID.
+- A saved receipt remains true when rendering fails. Reverification is read-only and cannot manufacture a save or history entry. Mounted-only checks do not prove other pages or states. Repeated source sites without a unique supported render check can remain saved-unverified.
+- `RESET_FAILED` keeps new edits blocked until owned-preview cleanup is acknowledged. A genuine guest restoration failure also blocks that document; reload it before editing again. A confirmed save followed by history-recording failure returns saved-unverified with `RECOVERY_REQUIRED`: retain the receipt, block edits/history, and restart the local host to replay its journal. Render verification cannot repair this case.
+- Live-padding history covers this command lifecycle. Existing discrete visual edits and cooperative MCP writes retain their established entry points; their intervening source changes can conflict with padding history instead of joining a unified undo stack.
 
 ## 0.11 · Browser layout assessment
 
@@ -133,7 +136,7 @@ Dependencies flow through typed inputs. Lower modules never call Commands to ini
 
 ### Public boundary
 
-The target application surface is `QuilEngine`. The browser receives only the narrower `StudioProjects` facade and its optional `StudioRuntime` operations. Project selection, runtime lifecycle and inspection have limited public methods. All source mutations go through `commands`. The renderer cannot send a filesystem path, a shell command, arbitrary JavaScript or a prebuilt patch as an edit.
+The target application surface is `QuilEngine`. The browser receives only the narrower `StudioProjects` facade and its optional `StudioRuntime` operations. Project selection, runtime lifecycle and inspection have limited public methods. The 0.12 adapter routes live padding through `StudioRuntime.command`; existing `StudioRuntime.visual` and cooperative MCP writes remain supported. All share the same host coordinator and project mutation ownership. The renderer cannot send a filesystem path, a shell command, arbitrary JavaScript or a prebuilt patch as an edit.
 
 The trusted local host issues folder, launch and shared-scope grants after user action. Treat HTTP and IPC payloads as untrusted even when TypeScript accepts them. Validate the sender, main frame, session, origin, exact fields, message size, value types and grant lifetime. Keep Node access out of the preview. Never interpolate project strings into shell commands. A trusted project script still runs with local privileges.
 
@@ -208,9 +211,9 @@ Calculate legal changes from the owning declaration and actual layout constraint
 
 ### M06 · Commands
 
-**Operations** — `capabilities`, `begin`, `update`, `cancel`, `commit`, `undo`, `redo`, `status`, `verifyAgain`.
+**Operations** — `capabilities`, `begin`, `update`, `cancel`, `commit`, `undo`, `redo`, `status`, `history`, `verifyAgain`. `history` is provided by the imported-app adapter; the abstract `CommandPort` retains its separate history port.
 
-Keep one active mutation per project for this first release. Return BUSY for an unrelated overlapping mutation. Inspection can continue. Acquire the permit before beginning. A disabled property returns a successful Availability with a reason. A failed inspection returns a failed Result.
+Keep one active mutation per project for this first release. Return BUSY for an unrelated overlapping mutation. Inspection can continue. Acquire the permit before beginning. The abstract port describes disabled properties as Availability; the imported-app `StudioRuntime.command` adapter returns an actionable structured fault for unsupported capability reads. A failed inspection returns a failed Result.
 
 Freeze the starting source, geometry and revision at begin. Each update describes the absolute desired value, uses a strictly increasing sequence and produces a draft from the original source. Never apply pointer deltas cumulatively. During a gesture update source and live view in memory. The final commit must reference the latest accepted sequence.
 
@@ -289,10 +292,13 @@ A **Result** describes whether a read or preparation step succeeded. An **Outcom
 
 | Outcome | What the user sees | Allowed recovery |
 |---|---|---|
+| preparing | Quil is collecting current evidence for an edit or history action | Query status. An edit can be cancelled; a history action reports its real pending outcome. |
 | unchanged | Cancelled or no change | Continue. No history entry. |
 | rejected | Change was not saved, with the specific cause | Preserve a valid draft. Re-resolve after a conflict and submit a new command after review. |
+| rejected / RESET_FAILED | Preview restoration could not be confirmed | Keep editing locked; retry cancellation to remove only the owned preview. Reload a document that reports a genuine restoration failure before another edit. |
 | uncertain | Quil cannot confirm what is on disk | Block new writes. Inspect the journal and file. Never replay a possibly completed edit. |
 | saved-unverified | File saved, but the running result could not be confirmed | Keep the receipt. Fix the build or connection and verify again. Offer revision-safe undo when available. |
+| saved-unverified / RECOVERY_REQUIRED | File saved, but history recovery is required | Preserve the receipt and desired value. Block further edits/history; restart the local host to reconstruct from the durable journal. Verify-again cannot resolve history recording. |
 | verified | Saved and checked against the running application | Continue or undo. |
 
 **Timeouts.** Losing the UI connection during commit gives the caller no proof of failure. Query status with the same command ID. If no durable evidence can establish the result, reconcile first. Do not create a second command for the same write.
