@@ -1,5 +1,6 @@
 // Edit one authored CSS Module rule. Never serialize the rest of the sheet.
 import postcss from "postcss";
+import { sizingIntent,sourceSizingAllowed } from "./sizing.mjs";
 import { posix } from "node:path";
 import { rawSpan } from "../dist/sites.mjs";
 import { refuse } from "../src/engine/mapping/result.ts";
@@ -19,7 +20,8 @@ function condition(at) {
   return match[1] + ":" + match[2];
 }
 
-export function modulePatch(owner, path, sheet, property, context, value, live) {
+export function modulePatch(owner, path, sheet, property, context, value, live, intent=sizingIntent(property,value)) {
+  if(!intent)ambiguous();
   const expr = path.node.attributes.find((a) => a.name?.name === "className")
     ?.value?.expression;
   if (
@@ -130,11 +132,11 @@ export function modulePatch(owner, path, sheet, property, context, value, live) 
     target.rule.source.start.offset < slots.get("base").rule.source.start.offset
   )
     ambiguous();
-  const px = value + "px";
+  const px = intent.css;
   let text;
   if (target?.decl) {
     const d = target.decl;
-    if (!/^(?:0|\d+px)$/.test(d.value)) ambiguous();
+    if (!sourceSizingAllowed(d.value,intent,property)) ambiguous();
     const { start, end } = rawSpan(sheet, d);
     text = sheet.text.slice(0, start) + px + sheet.text.slice(end);
   } else if (target) {

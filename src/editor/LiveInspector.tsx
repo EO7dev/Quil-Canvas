@@ -5,6 +5,7 @@ import type {
   StyleContext,
   VisualResult,
   SizeProperty,
+  SizingStrategy,
   EditScope,
   Task,
   Property,
@@ -98,6 +99,7 @@ function ChangeSize({
   saving: boolean;
 }) {
   const [property, choose] = useState<SizeProperty>("width");
+  const [strategy,setStrategy]=useState<SizingStrategy|"existing">("existing");
   const [kind, setKind] = useState<StyleContext["kind"]>("base");
   const [edge, setEdge] = useState<"min" | "max">("max");
   const [limit, setLimit] = useState("768");
@@ -110,10 +112,12 @@ function ChangeSize({
     setPlan(undefined);
     setError("");
   }
-  const valid =
-    (kind !== "media" || /^[1-9]\d{0,3}$/.test(limit)) &&
-    /^\d{1,5}$/.test(draft) &&
-    Number(draft) <= 10000;
+  const dimension=property==="width"||property==="height";
+  const numeric=strategy==="existing"||strategy==="fixed"||strategy==="relative";
+  const valid=(kind!=="media"||/^[1-9]\d{0,3}$/.test(limit)) &&
+    (!numeric||(/^\d{1,5}$/.test(draft)&&Number(draft)<=(strategy==="relative"?100:10000)));
+  const proposed=numeric?draft+(strategy==="relative"?"%":"px"):
+    strategy==="fill"?"Fill (100%)":strategy==="hug"?"Hug content":"Auto";
   async function run(scope?: EditScope) {
     if (busy || saving || !valid) return;
     setBusy(true);
@@ -124,7 +128,8 @@ function ChangeSize({
         property,
         context:
           kind === "media" ? { kind, edge, px: Number(limit) } : { kind },
-        value: Number(draft),
+        value: numeric?Number(draft):undefined,
+        strategy: dimension&&strategy!=="existing"?strategy:undefined,
         commit: scope && plan ? { scope, ticket: plan.ticket } : undefined,
       });
       if (result.ok && result.value.status === "ready") setPlan(result.value);
@@ -145,6 +150,7 @@ function ChangeSize({
           value={property}
           onChange={(e) => {
             choose(e.target.value as SizeProperty);
+            setStrategy("existing");
             setDraft("");
             clear();
           }}
@@ -154,18 +160,27 @@ function ChangeSize({
           <option value="padding">Padding</option>
           <option value="border-radius">Radius</option>
         </select>
-        <input
-          aria-label="New size in pixels"
+        {dimension&&<select aria-label="Sizing mode" value={strategy} disabled={busy||saving}
+          onChange={e=>{setStrategy(e.target.value as SizingStrategy|"existing");setDraft("");clear();}}>
+          <option value="existing">Pixels (preserve source mode)</option>
+          <option value="fixed">Set fixed pixels</option>
+          <option value="relative">Percentage</option>
+          <option value="fill">Fill available space</option>
+          <option value="hug">Hug content</option>
+          <option value="auto">Auto</option>
+        </select>}
+        {numeric&&<><input
+          aria-label={strategy==="relative"?"New size in percent":"New size in pixels"}
           inputMode="numeric"
           disabled={busy || saving}
-          placeholder={value.computed[property]?.replace(/px$/, "")}
+          placeholder={strategy==="relative"?"0–100":value.computed[property]?.replace(/px$/, "")}
           value={draft}
           onChange={(e) => {
             setDraft(e.target.value);
             clear();
           }}
         />{" "}
-        px
+        {strategy==="relative"?"%":"px"}</>}
       </div>
       <div>
         <label htmlFor="style-context">Rule</label>
@@ -226,7 +241,7 @@ function ChangeSize({
       ) : (
         <>
           <span>
-            Apply {draft}px {property}{" "}
+            Apply {proposed} {property}{" "}
             {kind === "media"
               ? "(" + edge + "-width " + limit + "px)"
               : kind === "base"

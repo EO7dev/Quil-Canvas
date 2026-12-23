@@ -1,5 +1,6 @@
 import { z } from "zod";
 import postcss from "postcss";
+import { sourceSizingAllowed,utilitySizingToken } from "./sizing.mjs";
 import { refuse } from "../src/engine/mapping/result.ts";
 import { rawSpan } from "../dist/sites.mjs";
 import { posix } from "node:path";
@@ -20,7 +21,7 @@ export const compiledSchema = z
   .nullable();
 const decline = () =>
   refuse("AMBIGUOUS_SOURCE", "Could not separate this style from other rules.");
-export function compiledOwner(signal, source, path, files, current) {
+export function compiledOwner(signal, source, path, files, current,intent,specified) {
   const { name, kind, value, media } = signal;
   const attr = path.node.attributes.find((a) => a.name?.name === "className");
   const raw = source.text;
@@ -51,7 +52,7 @@ export function compiledOwner(signal, source, path, files, current) {
     const tokens = [...literal.value.matchAll(/\S+/g)].filter(
       (t) => t[0] === name,
     );
-    const match = /^((?:(?:sm|md|lg|xl|2xl):)?)w-(\d+|\[(\d+)px\])$/.exec(name);
+    const match = /^((?:(?:sm|md|lg|xl|2xl):)?)w-(\d+|\[(\d+)px\]|\[(\d+(?:\.\d+)?)%\]|full|auto|fit)$/.exec(name);
     if (
       !match ||
       tokens.length !== 1 ||
@@ -59,22 +60,21 @@ export function compiledOwner(signal, source, path, files, current) {
       !!match[1] !== !!media.length
     )
       decline();
-    if (
-      match[3]
-        ? value !== match[3] + "px"
-        : value !== "calc(var(--spacing) * " + match[2] + ")"
-    )
-      decline();
+    const original=match[3]?match[3]+"px":match[4]?match[4]+"%":
+      match[2]==="full"?"100%":match[2]==="auto"?"auto":match[2]==="fit"?"fit-content":null;
+    if(original!==null?value!==original:value!=="calc(var(--spacing) * "+match[2]+")")decline();
+    if(original&&!/^\d+px$/.test(original)&&(!intent?.explicit||specified!==original))decline();
     const start = literal.start + 1 + tokens[0].index;
     return range(
       source,
       start,
       start + name.length,
       "tailwind",
-      (v) => match[1] + "w-[" + v + "px]",
+      (v) => intent?utilitySizingToken(match[1],intent):match[1]+"w-["+v+"px]",
     );
   }
-  if (value !== current || media.length || !/^\d+px$/.test(value)) decline();
+  if(media.length||!(intent?sourceSizingAllowed(value,intent,"width"): /^\d+px$/.test(value))||
+     (value!==current&&(!intent?.explicit||value!==specified)))decline();
   if (kind === "sheet") {
     if (!sheet || !sheet.file.endsWith(".module.css")) decline();
     const expr = attr?.value?.expression;
@@ -107,7 +107,7 @@ export function compiledOwner(signal, source, path, files, current) {
     if (widths.length !== 1 || widths[0].value !== value || widths[0].important)
       decline();
     const { start, end } = rawSpan(sheet, widths[0]);
-    return range(sheet, start, end, "css-module");
+    return range(sheet, start, end, "css-module",v=>intent?.css??v+"px");
   }
   const binding = path.scope.getBinding(path.node.name.name);
   if (!binding?.path.isVariableDeclarator() || !binding.constant) decline();
@@ -133,12 +133,12 @@ export function compiledOwner(signal, source, path, files, current) {
   ) {
     const body = raw.slice(init.quasi.start + 1, init.quasi.end - 1);
     if (
-      !/^\s*width\s*:\s*\d+px\s*;?\s*$/.test(body) ||
-      body.match(/\d+px/)[0] !== value
+      !/^\s*width\s*:\s*(?:\d+(?:\.\d+)?(?:px|%)|auto|fit-content)\s*;?\s*$/.test(body) ||
+      body.match(/width\s*:\s*([^;\s]+)/)?.[1] !== value
     )
       decline();
     const start = init.quasi.start + 1 + body.indexOf(value);
-    return range(source, start, start + value.length, "css-in-js");
+    return range(source, start, start + value.length, "css-in-js",v=>intent?.css??v+"px");
   }
   const object = init.arguments?.[0],
     field = object?.properties?.[0];
@@ -153,5 +153,5 @@ export function compiledOwner(signal, source, path, files, current) {
     raw.slice(field.value.start + 1, field.value.end - 1) !== value
   )
     decline();
-  return range(source, field.value.start + 1, field.value.end - 1, "css-in-js");
+  return range(source, field.value.start + 1, field.value.end - 1, "css-in-js",v=>intent?.css??v+"px");
 }

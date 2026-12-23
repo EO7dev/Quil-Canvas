@@ -80,6 +80,12 @@ function layoutMeasured(css, property) {
   }
   return css.getPropertyValue(property);
 }
+function layoutSpecified(node,property) {
+  try{
+    const value=node.computedStyleMap().get(property)?.toString();
+    return typeof value==="string"&&value.length<=64?value:null;
+  }catch{return null;}
+}
 function layoutParent(css) {
   if (!css) return "unknown";
   if (css.display.includes("flex")) return "flex";
@@ -208,7 +214,7 @@ function layoutProbe(node, view, tool, query, valid) {
   };
   if (!needsValue) return {value:report};
   const constraint=constraints[0];
-  const result={issues:[...constraint.issues],moved:0,measured:constraint.measured,measurement:"none"};
+  const result={issues:[...constraint.issues],moved:0,measured:constraint.measured,measurement:"none",appliedCss:null};
   report.assessment=result;
   const issue=(name)=>{if(!result.issues.includes(name))result.issues.push(name);};
   const fixed=proposal.strategy==="fixed";
@@ -246,7 +252,7 @@ function layoutProbe(node, view, tool, query, valid) {
   if(familyBefore.some(r=>!r)){issue("unverified");return {value:report};}
   if(before.some(r=>!r)){issue("unverified");return {value:report};}
   const original=Array.from(document.adoptedStyleSheets??[]);
-  let sheet, after, actual=null, restored=false, conflict=false, applied=false, failed=false;
+  let sheet, after, actual=null, appliedCss=null,restored=false, conflict=false, applied=false, failed=false;
   const sameSheets=(a,b)=>a.length===b.length&&a.every((s,i)=>s===b[i]);
   try{
     // A constructed stylesheet avoids changing any authored style attribute
@@ -257,6 +263,8 @@ function layoutProbe(node, view, tool, query, valid) {
     applied=true;
     after=[layoutRect(node),layoutRect(parent),...peers.map(layoutRect)];
     actual=layoutPx(layoutMeasured(getComputedStyle(node),property));
+    appliedCss=layoutSpecified(node,property);
+    if(!fixed&&appliedCss!==intent.css)failed=true;
     if(after.some(r=>!r)||!valid()||family.some(n=>!layoutStable(n))) failed=true;
   }catch{failed=true;}
   finally{
@@ -279,7 +287,7 @@ function layoutProbe(node, view, tool, query, valid) {
   }
   if(!restored) return {error:"RESET_FAILED"};
   if(failed||!applied||!after||actual===null){issue("unverified");return {value:report};}
-  result.measurement="simulated";result.measured=actual;
+  result.measurement="simulated";result.measured=actual;result.appliedCss=appliedCss;
   // Do not compare a resolved pixel measurement to a percentage or a keyword.
   if(fixed&&Math.abs(actual-value)>0.5) issue("clamped");
   if(constraint.measured===null && ["padding","border-radius"].includes(property))

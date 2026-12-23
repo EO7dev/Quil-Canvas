@@ -580,13 +580,15 @@ function createInspection(send, live, excluded = "#root,#app", canProbe = () => 
             : c.kind !== "base" && !node.matches(":" + c.kind)
         )
           return { value: "inactive" };
-        return {
-          value:
-            getComputedStyle(node).getPropertyValue(check.property) ===
-            check.value + "px"
-              ? "matched"
-              : "different",
-        };
+        const intent=layoutIntent("assess_layout_change",{property:check.property,value:check.value,strategy:check.strategy});
+        if(!intent)return {error:"INVALID_INPUT"};
+        if(check.viewport&&(check.viewport.width!==innerWidth||check.viewport.height!==innerHeight))
+          return {value:"inactive"};
+        const measured=layoutPx(layoutMeasured(getComputedStyle(node),check.property));
+        const matches=intent.proposal.strategy==="fixed"?measured!==null&&Math.abs(measured-check.value)<=0.5:
+          layoutSpecified(node,check.property)===intent.css&&measured!==null&&
+          Number.isFinite(check.expectedMeasured)&&Math.abs(measured-check.expectedMeasured)<=0.5;
+        return {value:matches?"matched":"different"};
       }
       case "layout-probe": {
         if (layoutResetFailed) return { error: "RESET_FAILED" };
@@ -610,8 +612,7 @@ function createInspection(send, live, excluded = "#root,#app", canProbe = () => 
         if (layoutResetFailed) return {error:"RESET_FAILED"};
         if (!canProbe()) return {error:"BUSY"};
         if (!el || selection!==m.instance || mode!=="edit" ||
-            !m.layout || !layoutProperties.includes(m.layout.property) ||
-            !Number.isInteger(m.layout.value) || m.layout.value<0 || m.layout.value>10000)
+            !layoutIntent("assess_layout_change",m.layout))
           return {error:"STALE_TARGET"};
         // Private request from the local host. The source proof is sampled
         // in the same guest task as the layout probe, not provided by MCP.
@@ -699,6 +700,7 @@ function createInspection(send, live, excluded = "#root,#app", canProbe = () => 
             siblings: siblings.length,
             index: siblings.indexOf(node),
             current: getComputedStyle(node).getPropertyValue(m.property),
+            specified:layoutSpecified(node,m.property),
             viewport: innerWidth,
             viewportHeight: innerHeight,
             activeStates:view.states.filter(s=>["hover","focus","focus-visible","active","disabled"].includes(s)),

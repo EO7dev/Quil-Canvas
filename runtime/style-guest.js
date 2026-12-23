@@ -58,7 +58,7 @@ function compiledWidth(node) {
                 continue;
               }
               const utility =
-                /^(?:(?:sm|md|lg|xl|2xl):)?w-(?:\d+|\[\d+px\])$/.test(name);
+                /^(?:(?:sm|md|lg|xl|2xl):)?w-(?:\d+|\[\d+px\]|\[\d+(?:\.\d+)?%\]|full|auto|fit)$/.test(name);
               if (record && record[1].text !== owner.textContent)
                 unknown = true;
               hits.push({

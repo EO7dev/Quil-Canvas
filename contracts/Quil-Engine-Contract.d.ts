@@ -267,7 +267,7 @@ export interface LayoutProbeReport {
   positioning:"flow"|"absolute"|"fixed"|"relative"|"sticky";
   flex:{direction:"row"|"row-reverse"|"column"|"column-reverse";wrap:"nowrap"|"wrap"|"wrap-reverse";grow:number;shrink:number}|null;
   alignment:{cellWidth:number;itemWidth:number;options:{value:Alignment;offset:number}[]}|null;
-  assessment:{issues:LayoutIssue[];moved:number;measured:number|null;measurement:"none"|"observed"|"simulated"}|null;
+  assessment:{issues:LayoutIssue[];moved:number;measured:number|null;measurement:"none"|"observed"|"simulated";appliedCss:string|null}|null;
   sourceEditable:false; coverage:"mounted-only";
 }
 export interface LayoutAssessment {
@@ -550,11 +550,14 @@ export interface RenderCheck {
   tag:string;
   context:StyleContext;
   property:SizeProperty;
-  value:number;
+  value?:number;
+  strategy?:SizingStrategy;
+  expectedMeasured?:number;
+  viewport?:{width:number;height:number};
 }
 export type VisualResult = {status:"ready";ticket:string;scopes:EditScope[];assessment?:LayoutAssessment;layoutPreview:LayoutProbeReport}|{status:"saved";undo:string;check?:RenderCheck}|{status:"undone"};
 export type StyleContext = {kind:"base"|"hover"|"focus"|"focus-visible"|"active"|"disabled"} | {kind:"media";edge:"min"|"max";px:number};
-export type VisualRequest = {context?:StyleContext;instance:string;property:SizeProperty;value:number;commit?:{ticket:string;scope:EditScope}};
+export type VisualRequest = {context?:StyleContext;instance:string;property:SizeProperty;value?:number;strategy?:SizingStrategy;commit?:{ticket:string;scope:EditScope}};
 export type StudioRequest =
   | ["visual", SessionId, string]
   | ["mapping", SessionId, string]
