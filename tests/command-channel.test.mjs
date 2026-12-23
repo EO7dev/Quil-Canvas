@@ -1,0 +1,102 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { inspectionChannel } from "../runtime/inspection-channel.mjs";
+
+const uuid = () => crypto.randomUUID();
+function proof(instance) {
+  return {
+    compiled:null,external:false,styles:{sheet:null,inline:true,conflict:false},
+    instance,document:uuid(),generation:1,epoch:1,routeInstance:uuid(),state:0,layout:0,
+    activation:null,target:{file:uuid(),site:uuid(),revision:"a".repeat(64)},parent:null,
+    index:0,siblings:1,parentCount:0,count:1,tag:"article",current:"16px",specified:"16px",
+    viewport:1280,viewportHeight:720,activeStates:[],interactionPreview:null,
+  };
+}
+async function reply(channel, payload, value, code) {
+  const request = channel.ask("session", "command_preview", undefined, undefined, undefined, undefined, payload);
+  const outcome = code ? assert.rejects(request, new RegExp(code)) : request;
+  const query = await channel.exchange("session", "poll");
+  assert.deepEqual(query.command, payload);
+  await channel.exchange("session", JSON.stringify({request:query.request,value}));
+  return outcome;
+}
+
+test("private command preview channel binds action, command, sequence, value and source-proof instance", async t => {
+  const channel = inspectionChannel();
+  t.after(channel.reset);
+  const command = uuid(), instance = uuid();
+  const begin = {action:"begin",command,instance};
+  const value = {...begin,value:16,proof:proof(instance)};
+  assert.deepEqual(await reply(channel, begin, value), value);
+  for (const changed of [
+    {...value,command:uuid()},
+    {...value,instance:uuid()},
+    {...value,proof:proof(uuid())},
+    {...value,path:"private.jsx"},
+  ]) await reply(channel, begin, changed, "BRIDGE_UNAVAILABLE");
+  const update = {action:"update",command,sequence:3,value:24};
+  assert.deepEqual(await reply(channel, update, {...update,instance}), {...update,instance});
+  for (const changed of [
+    {...update,instance,sequence:2},
+    {...update,instance,value:23},
+    {action:"cancel",command},
+  ]) await reply(channel, update, changed, "BRIDGE_UNAVAILABLE");
+});
+
+test("private command preview refuses paths, patches, unknown fields and invalid numbers before dispatch", () => {
+  const channel = inspectionChannel();
+  const update = {action:"update",command:uuid(),sequence:1,value:24};
+  for (const invalid of [
+    {...update,path:"main.jsx"}, {...update,patch:{}}, {...update,property:"width"},
+    {...update,sequence:0}, {...update,sequence:1.5}, {...update,value:NaN},
+    {...update,value:Infinity}, {...update,value:-1}, {...update,value:10001},
+    {...update,command:"not-an-id"}, {action:"begin",command:uuid()},
+  ]) assert.throws(() => channel.ask("s","command_preview",undefined,undefined,undefined,undefined,invalid), /INVALID_INPUT/);
+});
+
+test("private command completion permits an untouched sequence and rejects late or wrong-session replies", async t => {
+  const channel = inspectionChannel();
+  t.after(channel.reset);
+  const command = uuid(), instance = uuid();
+  const payload = {action:"finish",command,sequence:0};
+  const request = channel.ask("session","command_preview",undefined,undefined,undefined,undefined,payload);
+  const query = await channel.exchange("session","poll");
+  const value = {...payload,instance,value:16,proof:proof(instance)};
+  await assert.rejects(channel.exchange("old-session",JSON.stringify({request:query.request,value})), /STALE_TARGET/);
+  await channel.exchange("session",JSON.stringify({request:query.request,value}));
+  assert.deepEqual(await request,value);
+  await assert.rejects(channel.exchange("session",JSON.stringify({request:query.request,value})), /STALE_TARGET/);
+});
+
+test("capture and render verification cannot substitute a target or accept an unchecked proof", async t => {
+  const channel = inspectionChannel();
+  t.after(channel.reset);
+  const instance = uuid();
+  const capture = channel.ask("s","command_capture",instance);
+  const rejected = assert.rejects(capture,/BRIDGE_UNAVAILABLE/);
+  const query = await channel.exchange("s","poll");
+  await channel.exchange("s",JSON.stringify({request:query.request,value:proof(uuid())}));
+  await rejected;
+  const check = {site:uuid(),file:uuid(),revision:"b".repeat(64),external:false,tag:"article",context:{kind:"base"},property:"padding",value:24};
+  assert.throws(() => channel.ask("s","command_verify",undefined,undefined,undefined,undefined,undefined,{...check,source:"x"}),/INVALID_INPUT/);
+  const verify = channel.ask("s","command_verify",undefined,undefined,undefined,undefined,undefined,check);
+  const badProof = assert.rejects(verify,/BRIDGE_UNAVAILABLE/);
+  const verification = await channel.exchange("s","poll");
+  await channel.exchange("s",JSON.stringify({request:verification.request,value:{verified:true}}));
+  await badProof;
+});
+
+test("command reset and restoration failures are explicit and do not poison the next observation", async t => {
+  const channel = inspectionChannel();
+  t.after(channel.reset);
+  const payload = {action:"cancel",command:uuid()};
+  const request = channel.ask("s","command_preview",undefined,undefined,undefined,undefined,payload);
+  const failed = assert.rejects(request,/RESET_FAILED/);
+  const query = await channel.exchange("s","poll");
+  await channel.exchange("s",JSON.stringify({request:query.request,error:"RESET_FAILED"}));
+  await failed;
+  const next = channel.ask("s","command_capture",uuid());
+  const stale = assert.rejects(next,/STALE_TARGET/);
+  channel.reset();
+  await stale;
+});

@@ -1,4 +1,5 @@
 import { visualSession } from "./visual.mjs";
+import { commandSession } from "./commands.mjs";
 import { layoutTools } from "./layout-tools.mjs";
 import { mappingSession } from "./mapping.mjs";
 import { createServer } from "node:http";
@@ -76,14 +77,19 @@ export async function startLocal(
     deadline = now() + 5 * minute;
   let closing, timer, host, origin, healthCheck;
   let agent,
+    commands,
     app,
     pending = false;
   function close() {
     if (!closing) {
       clearInterval(timer);
       pairing = token = undefined;
-      agent?.reset();
-      closing = app.close().then(() => session.close());
+      closing = (async () => {
+        await commands?.close();
+        agent?.reset();
+        await app.close();
+        await session.close();
+      })();
     }
     return closing;
   }
@@ -112,10 +118,11 @@ export async function startLocal(
       );
       return send(204);
     }
-    if (req.method !== "POST" || h["x-quil-version"] !== "0.11")
+    if (req.method !== "POST" || !["0.11", "0.12"].includes(h["x-quil-version"]))
       return send(400);
     const args = await body(req);
     if (!args) return send(400);
+    if (args[0] === "command" && h["x-quil-version"] !== "0.12") return send(400);
     if (now() >= deadline) await close();
     if (closing) return send(401);
     if (args[0] === "pair") {
@@ -201,12 +208,34 @@ export async function startLocal(
         project,
         preview: app.running ? session.selected() : null,
       });
+    // The controller owns serialization and duplicate identity. A status read
+    // or duplicate completion must not disappear behind the generic RPC lock.
+    if (args[0] === "command" && args.length === 3 && typeof args[1] === "string" && typeof args[2] === "string") {
+      try {
+        const input = JSON.parse(args[2]);
+        const current = app.snapshot(session.selected());
+        if (!["status", "history", "cancel"].includes(input?.action) &&
+            (!current?.instrumented || current.session !== args[1] || current.phase !== "running"))
+          throw Object.assign(Error(), {reason:"STALE_TARGET"});
+        if (healthCheck) await healthCheck.promise;
+        if (pending && !commands.busy() && !["status", "history", "cancel"].includes(input?.action))
+          throw Object.assign(Error(), {reason:"BUSY"});
+        const value = await commands.request(args[1], input);
+        return send(200, {ok:true,value});
+      } catch (error) {
+        return send(200, {ok:false,error:error.fault ?? {
+          module:"commands",code:error.reason ?? "INVALID_INPUT",
+          message:error.reason === "BUSY" ? "Another change is in progress." : "Could not confirm this live edit.",
+          nextAction:"Check the command status before starting another edit.",retryable:true,
+        }});
+      }
+    }
     if (args[0] === "select" && args[2] === null) args[2] = undefined;
     if (healthCheck && ["stop", "visual", "authorize_case"].includes(args[0])) {
       await healthCheck.promise;
       if (closing || now() >= deadline) return send(401);
     }
-    if (pending)
+    if (pending || (commands.busy() && ["visual", "authorize_case"].includes(args[0])))
       return send(200, {
         ok: false,
         error: {
@@ -317,8 +346,10 @@ export async function startLocal(
         ["review", "launch", "attach", "recover", "status", "stop"].includes(
           args[0],
         )
-      )
+      ) {
+        if (args[0] === "stop") await commands.reset();
         result = { ok: true, value: await app.handle(...args) };
+      }
       else if (app.running && ["choose", "select", "close"].includes(args[0]))
         result = {
           ok: false,
@@ -349,15 +380,20 @@ export async function startLocal(
     }
 
     if (closing) return send(401);
-    if (result.ok && args[0] === "stop") agent.invalidate();
+    if (result.ok && args[0] === "stop") {
+      await commands.reset();
+      agent.invalidate();
+    }
     if (result.ok && args[0] === "status")
       result.value = {
         ...result.value,
         cases: result.value.instrumented ? agent.cases() : [],
         probe: agent.request(args[1]),
       };
-    if (result.ok && ["close", "choose", "select"].includes(args[0]))
+    if (result.ok && ["close", "choose", "select"].includes(args[0])) {
+      await commands.reset();
       agent.reset();
+    }
     if (result.ok && ["close", "choose"].includes(args[0])) project = null;
     if (result.ok && args[0] === "rescan" && cursor === before) project = null;
     send(200, result);
@@ -384,6 +420,30 @@ export async function startLocal(
     state,
     now,
   });
+  const validCommand = (runtime, project, cleanup = false) => {
+    const current = app.snapshot(project);
+    return (cleanup || !closing) && project === session.selected() &&
+      current?.session === runtime && current.instrumented && current.phase === "running";
+  };
+  const query = async (runtime, tool, instance, layout, preview, check) => {
+    const project = session.selected();
+    const cleanup = preview?.action === "cancel";
+    if (!validCommand(runtime, project, cleanup))
+      throw Object.assign(Error(), {reason:"STALE_TARGET"});
+    const value = await agent.inspections.ask(runtime, tool, instance, undefined, undefined, layout, preview, check);
+    if (!validCommand(runtime, project, cleanup))
+      throw Object.assign(Error(), {reason:"STALE_TARGET"});
+    return value;
+  };
+  commands = commandSession({
+    changes:agent.changes,visual,now,cases:()=>agent.cases(),
+    valid:validCommand,
+    selection:runtime=>query(runtime,"get_selection"),
+    capture:(runtime,instance)=>query(runtime,"command_capture",instance),
+    inspect:(runtime,instance,layout)=>query(runtime,"visual_preflight",instance,layout),
+    preview:(runtime,payload)=>query(runtime,"command_preview",payload.instance,undefined,payload),
+    verify:(runtime,check)=>query(runtime,"command_verify",undefined,undefined,undefined,check),
+  });
   timer = setInterval(() => {
     if (now() >= deadline) void close();
   }, 5000);
@@ -392,6 +452,8 @@ export async function startLocal(
       if (healthCheck) await healthCheck.promise;
       if (closing || now() >= deadline)
         throw Object.assign(Error(), { reason: "SESSION_ENDED" });
+      if (commands.busy() && ["connect", "disconnect", "begin_change", "submit_patch", "register_runtime", "activate_scenario", "reset_scenario"].includes(name))
+        throw Object.assign(Error(), {reason:"BUSY"});
       if (
         Object.hasOwn(layoutTools, name) || [
           "explain_property",

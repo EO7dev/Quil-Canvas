@@ -11,6 +11,8 @@ import type {
   InspectionMode,
   InteractionState,
   InteractionPreview,
+  CommandPreviewRequest,
+  CommandPreviewResult,
   InspectionPort,
   LiveContext,
   Box,
@@ -135,8 +137,31 @@ export function liveInspection(
   notify: (value: Selection) => void,
 ) {
   let enabled = false,
+    commandsEnabled = false,
     epoch = "",
     sequence = 0;
+  let listenerFailed = false;
+  function publish(value: Selection) {
+    try { notify(value); }
+    catch {
+      listenerFailed = true;
+      console.error("Quil inspection listener failed; command results remain available.");
+    }
+  }
+  const previews = new Map<string, {
+    doc: string; generation: number; route: string | undefined; routeInstance: string;
+    instance: string; uncertain: boolean;
+  }>();
+  function abortPreview(command: string) {
+    const item = previews.get(command);
+    if (!item) return;
+    item.uncertain = true;
+    port.postMessage({
+      kind: "command-preview", request: crypto.randomUUID(),
+      doc: item.doc, generation: item.generation, route: item.route,
+      routeInstance: item.routeInstance, preview: { action: "cancel", command },
+    });
+  }
   const pending = new Map<
     string,
     { cancel: () => void; receive: (m: MessageEvent["data"]) => void }
@@ -206,6 +231,30 @@ export function liveInspection(
           const v = m.value;
           const ok = (value: unknown) =>
             finish({ ok: true, value: value as T });
+          if (action === "command-preview") {
+            const intent = fields.preview as CommandPreviewRequest;
+            if (!v || v.command !== intent.command || v.action !== intent.action)
+              return finish(failure("BRIDGE_UNAVAILABLE"));
+            const keys = {
+              begin: "action,command,instance,proof,value",
+              update: "action,command,instance,sequence,value",
+              finish: "action,command,instance,proof,sequence,value",
+              cancel: "action,command",
+            };
+            if (Object.keys(v).sort().join() !== keys[intent.action])
+              return finish(failure("BRIDGE_UNAVAILABLE"));
+            if (intent.action === "cancel") return ok(v);
+            const expected = intent.action === "begin" ? intent.instance : previews.get(intent.command)?.instance;
+            if (!id(v.instance) || v.instance !== expected ||
+                !Number.isSafeInteger(v.value) || v.value < 0 || v.value > 10000 ||
+                (intent.action !== "begin" && v.sequence !== intent.sequence) ||
+                (intent.action === "update" && v.value !== intent.value))
+              return finish(failure("BRIDGE_UNAVAILABLE"));
+            if (intent.action === "update") return ok(v);
+            if (v.proof?.instance !== v.instance || v.proof.routeInstance !== epoch || !id(v.proof.target?.site))
+              return finish(failure("BRIDGE_UNAVAILABLE"));
+            return ok({ ...v, proof: { ...v.proof, generation: frame.generation, document: frame.document } });
+          }
           if (
             action === "render-check" &&
             ["waiting", "matched", "inactive", "different"].includes(v)
@@ -295,10 +344,10 @@ export function liveInspection(
         },
       });
       port.postMessage({
-        kind: "inspection",
+        ...(action === "command-preview"
+          ? { kind: "command-preview", preview: fields.preview }
+          : { kind: "inspection", action, ...fields }),
         request,
-        action,
-        ...fields,
         doc: frame.document,
         generation: frame.generation,
         route: route(),
@@ -345,16 +394,54 @@ export function liveInspection(
     motion: (instance: string) => request<string>("motion", { instance }),
     interaction:(instance:string,state:InteractionState|"clear")=>
       request<InteractionPreview|null>("interaction-preview",{instance,state}),
+    async commandPreview(preview: CommandPreviewRequest): Task<CommandPreviewResult> {
+      if (!enabled || !commandsEnabled) return failure("UNSUPPORTED");
+      const keys = {
+        begin: "action,command,instance", update: "action,command,sequence,value",
+        finish: "action,command,sequence", cancel: "action,command",
+      };
+      if (!preview || !id(preview.command) || Object.keys(preview).sort().join() !== keys[preview.action] ||
+          (preview.action === "begin" && !id(preview.instance)) ||
+          ((preview.action === "update" || preview.action === "finish") &&
+            (!Number.isSafeInteger(preview.sequence) || preview.sequence < (preview.action === "update" ? 1 : 0))) ||
+          (preview.action === "update" && (!Number.isSafeInteger(preview.value) || preview.value < 0 || preview.value > 10000)))
+        return failure("INVALID_INPUT");
+      const frame = current();
+      if (!frame || !epoch) return failure("STALE_TARGET");
+      if (preview.action === "begin") {
+        if (previews.size) return failure("BUSY");
+        previews.set(preview.command, { doc: frame.document, generation: frame.generation,
+          route: route(), routeInstance: epoch, instance: preview.instance, uncertain: false });
+      } else if (preview.action !== "cancel") {
+        const active = previews.get(preview.command);
+        if (!active) return failure("STALE_TARGET");
+        if (active.uncertain) return failure("UNVERIFIED");
+      }
+      const result = await request<CommandPreviewResult>("command-preview", { preview });
+      if (result.ok) {
+        if (preview.action === "finish" || preview.action === "cancel") previews.delete(preview.command);
+      } else if (["TIMEOUT", "BRIDGE_UNAVAILABLE"].includes(result.error.code)) {
+        // A lost acknowledgement is not evidence that the override vanished.
+        // Retain recovery state until an explicit cancel is acknowledged.
+        abortPreview(preview.command);
+      } else if (preview.action === "begin") previews.delete(preview.command);
+      return result;
+    },
     select: (instance: string | null) => request<void>("select", { instance }),
     highlight: (instance: string) => request<void>("highlight", { instance }),
     selected: () => request<Observation | null>("selected"),
     context: () => request<LiveContext>("context"),
-    enable(value: boolean) {
+    enable(value: boolean, commands = false) {
       enabled = value;
+      commandsEnabled = commands;
     },
     get available() {
       return enabled && !!epoch && !!current();
     },
+    get commandPreviewAvailable() {
+      return enabled && commandsEnabled && !!epoch && !!current();
+    },
+    get listenerFailed() { return listenerFailed; },
     sync(frame: Frame, location: string, instance: string) {
       if (!enabled || !id(instance)) return;
       epoch = instance;
@@ -366,9 +453,11 @@ export function liveInspection(
       });
     },
     invalidate() {
+      for (const command of previews.keys()) abortPreview(command);
+      previews.clear();
       epoch = "";
       for (const job of pending.values()) job.cancel();
-      notify(emptySelection);
+      publish(emptySelection);
     },
     receive(m: MessageEvent["data"]) {
       if (!enabled) return;
@@ -395,7 +484,7 @@ export function liveInspection(
       )
         return;
       sequence = m.sequence;
-      notify({
+      publish({
         mode: m.mode,
         shields: m.shields ?? [],
         observation: m.observation ? bind(m.observation, frame) : null,

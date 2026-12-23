@@ -1,4 +1,4 @@
-name: M05 release verification
+name: Engine release verification
 on:
   pull_request:
     branches: [main]
@@ -29,6 +29,8 @@ jobs:
         run: npm run check:layout-release
       - if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: npm run check:visual
+      - if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: npm run check:commands
       - if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: npm run check:inspection
       - if: ${{ !cancelled() && steps.build.outcome == 'success' }}

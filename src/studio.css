@@ -423,3 +423,14 @@ pre strong {
 .visual-size input,.visual-size select {min-width:0;width:45%;border:1px solid #dddfe7;background:white;color:inherit;border-radius:5px;padding:6px;font:inherit}
 .runtime .visual-size button {font-size:12px;width:100%;height:32px}
 .runtime .visual-size button:enabled:hover {background:#ebefff;color:#2842af}
+.live-padding {display:grid;gap:8px;padding:12px;margin:0 0 12px;border:1px solid #cbd6fa;border-radius:8px;background:#f7f9ff}
+.live-padding h4 {font-size:12px;margin:0}
+.live-padding-actions {display:grid;gap:6px}
+.live-padding-value {display:flex;align-items:center;gap:8px}
+.runtime .live-padding-value input {width:80px;padding:6px}
+.runtime .live-padding button {font-size:12px;min-height:30px}
+.runtime .live-padding-scrubber {cursor:ew-resize;touch-action:none;user-select:none;background:#edf2ff;border:1px solid #aabce8}
+.runtime .live-padding-handle {position:absolute;z-index:3;width:32px;height:12px;min-width:0;padding:0;border:2px solid #2459ed;border-radius:6px;background:white;cursor:ns-resize;touch-action:none;pointer-events:auto;user-select:none}
+.live-padding-handle span {display:block;width:12px;height:2px;background:#2459ed}
+.live-padding-source pre {max-height:180px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;font-size:11px}
+.live-padding-history {display:flex;align-items:center;gap:6px;flex-wrap:wrap}

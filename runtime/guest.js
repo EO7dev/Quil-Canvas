@@ -6,6 +6,8 @@ let channel,
   draft;
 let liveState = "loading",
   generation = 1;
+let commandPreview;
+let lastContact = performance.now();
 const inspection = createInspection(
   (packet) =>
     channel?.postMessage({
@@ -16,7 +18,15 @@ const inspection = createInspection(
     }),
   () => liveState === "live" && !fault && !previewDriver.failed(),
   previewDriver.excluded,
-  () => !draft,
+  () => !draft && !commandPreview?.busy && !commandPreview?.blocked,
+  {
+    ownsSheet: (sheet) => commandPreview?.ownsSheet(sheet) === true,
+    invalidate: () => commandPreview?.invalidate() ?? true,
+  },
+);
+commandPreview = createCommandPreview(
+  inspection,
+  () => liveState === "live" && !fault && !previewDriver.failed() && !draft,
 );
 const finished = new Set();
 const route = () =>
@@ -24,12 +34,15 @@ const route = () =>
   (location.hash.startsWith("#/") ? location.hash.split("?")[0] : "");
 let previousRoute = route();
 function report() {
+  if (performance.now() - lastContact > 6000) commandPreview.invalidate();
+  else commandPreview.check();
   const before = inspection.context().routeInstance;
   inspection.navigation();
   if (
     previousRoute !== route() ||
     before !== inspection.context().routeInstance
   ) {
+    commandPreview.invalidate();
     clear();
     previousRoute = route();
   }
@@ -65,6 +78,7 @@ function report() {
   inspection.schedule();
 }
 function failed() {
+  commandPreview.invalidate();
   fault = true;
   report();
 }
@@ -73,6 +87,7 @@ window.addEventListener("unhandledrejection", failed);
 previewDriver.subscribe({
   failed,
   before() {
+    commandPreview.invalidate("STALE_REVISION");
     clear();
     inspection.rollback();
     phase = "rebuilding";
@@ -210,14 +225,32 @@ async function appearanceProof(data, port) {
 }
 async function receive(data, port) {
   if (port !== channel || data?.doc !== doc || data.route !== route()) return;
+  if (data.generation === generation) lastContact = performance.now();
   if (data.kind === "sync") {
     if (
       Number.isSafeInteger(data.generation) &&
       data.generation >= generation
     ) {
+      if (data.generation !== generation) {
+        commandPreview.invalidate();
+        clear();
+      }
       generation = data.generation;
+      lastContact = performance.now();
       inspection.force();
     }
+    return;
+  }
+  if (data.kind === "command-preview") {
+    const response = data.generation !== generation || data.routeInstance !== inspection.context().routeInstance
+      ? { error: "STALE_TARGET" }
+      : draft && data.preview?.action !== "cancel"
+        ? { error: "BUSY" }
+        : commandPreview.request(data.preview);
+    port.postMessage({
+      kind: "inspected", doc, request: data.request, generation,
+      routeInstance: inspection.context().routeInstance, ...response,
+    });
     return;
   }
   if (data.kind === "inspection") {
@@ -237,6 +270,7 @@ async function receive(data, port) {
   }
   const { kind, command, sequence, instance, property, value } = data;
   if (kind === "draft") {
+    if (commandPreview.busy || commandPreview.blocked) return;
     if (
       typeof command !== "string" ||
       !Number.isSafeInteger(sequence) ||
@@ -289,6 +323,7 @@ async function receive(data, port) {
       request: data.request,
     });
   } else if (kind === "prove") {
+    if (commandPreview.busy || commandPreview.blocked) return;
     if (draft && draft.command !== command) return;
     clear();
     if (data.appearance !== undefined) return appearanceProof(data, port);
@@ -341,9 +376,11 @@ addEventListener("message", (event) => {
     !event.ports[0]
   )
     return;
+  commandPreview.invalidate();
   clear();
   inspection.stop();
   generation = 1;
+  lastContact = performance.now();
   channel?.close();
   clearInterval(timer);
   const port = (channel = event.ports[0]);
@@ -351,6 +388,7 @@ addEventListener("message", (event) => {
   port.postMessage({
     kind: "hello",
     inspection: true,
+    commandPreview: "padding-v1",
     challenge: m.challenge,
     session: m.session,
     project: settings.project,

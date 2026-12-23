@@ -14,6 +14,7 @@ import type {
   Catalog,
 } from "../../contracts/Quil-Engine-Contract";
 import { connectFrame, localRoute, type View } from "../engine/runtime/frame";
+import { useLivePadding } from "./useLivePadding";
 
 export function LivePreview({
   server,
@@ -43,6 +44,7 @@ export function LivePreview({
     [play, setPlay] = useState("idle"),
     [motion, setMotion] = useState("running");
   async function playback(item?: RegisteredCase) {
+    if (!(await padding.beforeChange())) return;
     const active = bridge.current;
     if (!active) return;
     setSwitching(true);
@@ -135,7 +137,7 @@ export function LivePreview({
       },
     } as const;
     const active = bridge.current;
-    if (!api.visual || !active || saving) return stale;
+    if (!api.visual || !active || saving || padding.locked) return stale;
     const apply = "undo" in input || !!input.commit;
     if (apply) setSaving(true);
     try {
@@ -184,6 +186,7 @@ export function LivePreview({
       await inspect("select", hit.value?.instance ?? null);
   }
   async function inspect(action: "mode" | "select", id: string | null = null) {
+    if (!(await padding.beforeChange())) return;
     const active = bridge.current;
     if (!active) return;
     setSwitching(true);
@@ -247,7 +250,7 @@ export function LivePreview({
     [busy, setBusy] = useState(false);
   const scanning = useRef(false),
     lastRoute = useRef("/");
-  function navigate(path: string) {
+  async function navigate(path: string) {
     if (
       !localRoute(path) ||
       new URL(path, server.origin).origin !== server.origin
@@ -260,6 +263,7 @@ export function LivePreview({
       fail("Replace the route parameter with an actual value and choose Go.");
       return;
     }
+    if (!(await padding.beforeChange())) return;
     observed.current = "unavailable";
     bridge.current?.dispose();
     bridge.current = null;
@@ -376,6 +380,7 @@ export function LivePreview({
   }, [server, version]);
   async function rescan() {
     if (scanning.current) return;
+    if (!(await padding.beforeChange())) return;
     scanning.current = true;
     try {
       setIndexError(await onRescan());
@@ -389,6 +394,7 @@ export function LivePreview({
     return () => clearTimeout(timer);
   }, [stale, connection, indexError, catalog]);
   async function stop() {
+    if (!(await padding.beforeChange())) return;
     setBusy(true);
     let result = await api.stop(server.session);
     // BUSY means the operation was refused before dispatch. Never replay a
@@ -428,6 +434,21 @@ export function LivePreview({
           : view?.state === "rebuilding"
             ? "Updating"
             : "Waiting for content";
+  const padding = useLivePadding({
+    api,
+    session: server.session,
+    instance: selection.observation?.target.instance ?? null,
+    identity: JSON.stringify([
+      server.session, selection.observation?.target.instance ?? null,
+      view?.routeInstance ?? null, lastRoute.current, viewportWidth, zoom, editing, status,
+    ]),
+    onSaved: () => setLastEdit(undefined),
+  });
+  async function resizeViewport(next: number) {
+    if (!(await padding.beforeChange())) return;
+    bridge.current?.invalidate();
+    setWidth(next);
+  }
   return (
     <dialog
       ref={dialog}
@@ -435,6 +456,10 @@ export function LivePreview({
       aria-label="Application preview"
       onCancel={(e) => {
         e.preventDefault();
+        if (padding.locked) {
+          void padding.cancel();
+          return;
+        }
         if (editing && selection.observation)
           void inspect("select", selection.observation.parent);
       }}
@@ -447,12 +472,19 @@ export function LivePreview({
             {lastEdit.message}{" "}
             {lastEdit.undo && (
               <button
-                disabled={saving}
+                disabled={saving || padding.locked}
                 onClick={() => void visual({ undo: lastEdit.undo! })}
               >
                 Undo size change
               </button>
             )}
+          </span>
+        )}
+        {(padding.history.undo > 0 || padding.history.redo > 0) && (
+          <span className="live-padding-history">
+            {!editing && padding.status && <span role="status">{padding.status}</span>}
+            <button disabled={saving || padding.locked || padding.history.undo === 0} onClick={() => void padding.undo()}>Undo padding adjustment</button>
+            <button disabled={saving || padding.locked || padding.history.redo === 0} onClick={() => void padding.redo()}>Redo padding adjustment</button>
           </span>
         )}
         {server.instrumented && (
@@ -474,7 +506,10 @@ export function LivePreview({
           <select
             aria-label="Canvas zoom"
             value={zoom}
-            onChange={(event) => setZoom(Number(event.target.value))}
+            onChange={(event) => {
+              const next = Number(event.target.value);
+              void padding.beforeChange().then((ok) => { if (ok) setZoom(next); });
+            }}
           >
             {[0.25, 0.5, 0.75, 1, 1.25, 1.5, 2].map((z) => (
               <option value={z} key={z}>
@@ -546,6 +581,7 @@ export function LivePreview({
               {editing && selection.observation && (
                 <button
                   onClick={async () => {
+                    if (!(await padding.beforeChange())) return;
                     const target = selection.observation?.target.instance;
                     if (!target) return;
                     const result =
@@ -591,10 +627,7 @@ export function LivePreview({
                 type="button"
                 aria-pressed={width === w}
                 key={w}
-                onClick={() => {
-                  bridge.current?.invalidate();
-                  setWidth(w);
-                }}
+                onClick={() => void resizeViewport(w)}
               >
                 {w}
               </button>
@@ -606,8 +639,7 @@ export function LivePreview({
               max={3840}
               value={width}
               onChange={(e) => {
-                bridge.current?.invalidate();
-                setWidth(e.target.valueAsNumber || 0);
+                void resizeViewport(e.target.valueAsNumber || 0);
               }}
               onBlur={() => setWidth((n) => Math.min(3840, Math.max(240, n)))}
             />
@@ -632,7 +664,7 @@ export function LivePreview({
                 onLoad={loaded}
               />
               {editing && status === "Live" && (
-                <Outlines value={selection} zoom={zoom} onPoint={point} />
+                <Outlines value={selection} zoom={zoom} onPoint={point} padding={padding} />
               )}
             </div>
           </div>
@@ -640,7 +672,8 @@ export function LivePreview({
         {editing && (
           <Inspector
             visual={visual}
-            saving={saving}
+            saving={saving || padding.locked}
+            padding={padding}
             interaction={(instance,state:InteractionState|"clear")=>{
               const active=bridge.current;
               if(!active)return Promise.resolve({ok:false,error:{module:"inspection",code:"STALE_TARGET",

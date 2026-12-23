@@ -1,4 +1,4 @@
-/** Quil Canvas • MVP engine contract 0.11 • Browser layout assessment.
+/** Quil Canvas • MVP engine contract 0.12 • Live command lifecycle.
  * Public application surface: QuilEngine. Everything else is a data type or
  * an internal port. Use runtime validation at every process boundary.
  */
@@ -563,7 +563,38 @@ export interface RenderCheck {
 export type VisualResult = {status:"ready";ticket:string;scopes:EditScope[];assessment?:LayoutAssessment;layoutPreview:LayoutProbeReport}|{status:"saved";undo:string;check?:RenderCheck}|{status:"undone"};
 export type StyleContext = {kind:"base"|"hover"|"focus"|"focus-visible"|"active"|"disabled"} | {kind:"media";edge:"min"|"max";px:number};
 export type VisualRequest = {context?:StyleContext;instance:string;property:SizeProperty;value?:number;strategy?:SizingStrategy;commit?:{ticket:string;scope:EditScope}};
+// M06 imported-app adapter. Values are intent; only the host resolves source.
+export type LiveCommandRequest =
+  | {action:"capabilities";instance:string;property:"padding";context?:{kind:"base"}}
+  | {action:"begin";command:string;capability:string;scope:EditScope}
+  | {action:"update";command:string;sequence:number;value:number}
+  | {action:"commit";command:string;sequence:number}
+  | {action:"cancel"|"status"|"verifyAgain"|"undo"|"redo";command:string}
+  | {action:"history"};
+export interface LiveCommandHistory {undo:number;redo:number}
+export type LiveCommandResult = {history:LiveCommandHistory} & (
+  | {state:"preparing";command:string;intent:Intent}
+  | {state:"available";capability:string;instance:string;value:number;scopes:EditScope[];expires:number}
+  | {state:"editing"|"saving"|"verifying";command:string;instance:string;sequence:number;value:number;scope:EditScope;sourcePreview?:string}
+  | {state:"unchanged";command:string;reason:"cancel"|"no-op"}
+  | {state:"saved-unverified"|"verified";command:string;receipt:Receipt;check?:RenderCheck;verification:"waiting"|"matched"|"different"|"inactive"|"unverified"}
+  | {state:"rejected";command:string;error:Fault;value?:number}
+  | {state:"uncertain";command:string;transaction:string;error:Fault}
+  | {state:"history";active?:string;latest?:string}
+);
+// Private frame operations. Neither these nor a render check authorize a save.
+export type CommandPreviewRequest =
+  | {action:"begin";command:string;instance:string}
+  | {action:"update";command:string;sequence:number;value:number}
+  | {action:"finish";command:string;sequence:number}
+  | {action:"cancel";command:string};
+export type CommandPreviewResult =
+  | {action:"begin";command:string;instance:string;value:number;proof:unknown}
+  | {action:"update";command:string;instance:string;sequence:number;value:number}
+  | {action:"finish";command:string;instance:string;sequence:number;value:number;proof:unknown}
+  | {action:"cancel";command:string};
 export type StudioRequest =
+  | ["command", SessionId, string]
   | ["visual", SessionId, string]
   | ["mapping", SessionId, string]
   | ["authorize_case", SessionId, string]
@@ -617,10 +648,13 @@ export interface InspectionQuery {
   request: string;
   mapping?:{property:Property;trace?:string};
   layout?: LayoutQuery;
-  tool: LayoutTool | "visual_preflight" | "explain_property"|"get_edit_scopes"|"get_impact"|ScenarioAction | "get_selection" | "inspect_element" | "get_view_context" | "highlight_element";
+  command?:CommandPreviewRequest;
+  check?:RenderCheck;
+  tool: LayoutTool | "command_preview" | "command_capture" | "command_verify" | "visual_preflight" | "explain_property"|"get_edit_scopes"|"get_impact"|ScenarioAction | "get_selection" | "inspect_element" | "get_view_context" | "highlight_element";
   instance?: string;
 }
 export interface StudioRuntime {
+  command?(session:SessionId,payload:string):Task<LiveCommandResult>;
   visual?(session:SessionId,payload:string):Task<VisualResult>;
   mapping?(session:SessionId,payload:string):Task<MappingTrace>;
   authorizeCase?(session: SessionId, id: string): Task<string>;

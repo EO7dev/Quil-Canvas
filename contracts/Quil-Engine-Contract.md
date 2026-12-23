@@ -1,6 +1,6 @@
 # Quil Canvas · Ten-module engine contract
 
-**Version 0.11 · Browser layout assessment · 22 December 2026**
+**Version 0.12 · Live command lifecycle · 23 December 2026**
 
 **Product promise.** Open a trusted local React application, select a rendered element, edit its appearance and see the real source change during the gesture. Release to save. Reopen the project outside Quil and see the same result.
 
@@ -8,9 +8,20 @@
 
 **Baseline.** [Quil-Canvas at 14e7673](https://github.com/EO7dev/Quil-Canvas/tree/14e7673a69be002b9899a3bbae1ef632c14c65d7) edits two known cards inside a bundled preview. It already demonstrates live width, radius, alignment, history and a checked file write. External projects, general source mapping and verified rebuilds are targets for this contract. The demo’s two IDs, 360px track and sizing limits belong to that example.
 
+## 0.12 · Live command lifecycle
+
+See the [M06 plan](../docs/M06-Plan.md). The imported-application adapter is `StudioRuntime.command`; the abstract `CommandPort` continues to describe the shared engine semantics. The first live property is existing uniform integer pixel padding in the base rule. Unsupported source forms or contexts return a refusal. This does not declare every toolkit control implemented.
+
+- Protocol 0.12 adds strict intent-only command requests. The host explicitly accepts 0.11 for the existing operations, but a 0.11 request cannot invoke the new command action. A managed-draft guest capability is required; legacy guest behavior is not assumed.
+- Host-issued capabilities bind the project/session/target and proven source scopes. Begin freezes dependencies and claims one mutation owner. Updates carry absolute values and monotonic sequences. Identical duplicate requests replay the known result; conflicting identity reuse returns `ID_REUSED`. Only the newest accepted sequence may commit.
+- Guest padding overrides are temporary and separately owned from CSS state previews. Finish restores the original appearance before the source/layout guard and post-save render check. Cancellation removes only the owned override and retires the command. Unverifiable restoration is `RESET_FAILED`, never a successful rollback.
+- One gesture has one coordinated source transaction and one history entry. No-op/cancel before persistence has neither. Status and duplicate completion remain readable during saving. A cancellation after persistence starts reports the true pending/durable outcome.
+- Extend the existing transaction journal with bounded forward/inverse patch metadata and command identity. Recover known outcomes without replaying writes. Guard undo/redo against exact source revisions and bytes; conflicts preserve history cursor. An unknown third disk state requires recovery before further mutations.
+- Return unchanged, rejected, uncertain, saved-unverified and verified separately. A saved receipt remains true when rendering fails. Reverification is read-only and cannot manufacture a save or history entry. Mounted-only checks do not prove other pages or states.
+
 ## 0.11 · Browser layout assessment
 
-Rebuild the local host, browser studio, preview drivers and MCP process together. See the [M05 plan](../docs/M05-Plan.md). The current protocol is 0.11.
+Rebuild the local host, browser studio, preview drivers and MCP process together. See the [M05 plan](../docs/M05-Plan.md). This milestone introduced protocol 0.11; current command extensions are specified above.
 
 - Inspection captures bounded, mounted-only geometry in CSS pixels. Geometry capabilities and verified source editability are distinct. Assessments return restrictions and warnings without granting file access.
 - The studio binds the proposed value, layout snapshot, simulation outcome, context and source dependencies to the scope ticket. Reassess before writing. Discard stale requests. Inactive conditional rules cannot establish a rendered match.

@@ -1,5 +1,5 @@
 // Lives inside the guest module. No DOM markers or source authority are added.
-function createInspection(send, live, excluded = "#root,#app", canProbe = () => true) {
+function createInspection(send, live, excluded = "#root,#app", canProbe = () => true, preview = {}) {
   let layoutResetFailed = false;
   let ids = new WeakMap(),
     refs = new Map(),
@@ -27,17 +27,26 @@ function createInspection(send, live, excluded = "#root,#app", canProbe = () => 
       " ",
     );
   const identity = createIdentity();
+  function invalidatePreview() {
+    try {
+      if (preview.invalidate?.() === false) layoutResetFailed = true;
+    } catch {
+      layoutResetFailed = true;
+    }
+  }
   let cases = [],
     leaseTimer;
   function renew() {
     clearTimeout(leaseTimer);
     leaseTimer = setTimeout(() => {
+      invalidatePreview();
       cases = [];
       playback.reset();
       if (identity.configure([])) revoke();
     }, 6000);
   }
   function revoke() {
+    invalidatePreview();
     clearInteraction();
     playback.resume();
     state++;
@@ -49,7 +58,7 @@ function createInspection(send, live, excluded = "#root,#app", canProbe = () => 
     schedule();
   }
   const playback = createPlayback(revoke);
-  const interaction=createInteractionPreview();
+  const interaction=createInteractionPreview((sheet) => preview.ownsSheet?.(sheet) === true);
   // Plain live inspection also runs without a framework driver. Missing
   // module evidence must refuse preview rather than break observation.
   function mountedModules(){
@@ -77,7 +86,7 @@ function createInspection(send, live, excluded = "#root,#app", canProbe = () => 
     }
     return !interaction.blocked;
   }
-  addEventListener("pagehide",()=>{clearInteraction();playback.reset();});
+  addEventListener("pagehide",()=>{invalidatePreview();clearInteraction();playback.reset();});
   function site(el) {
     const marker = el.getAttribute("data-quil-site");
     return marker && /^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(marker)
@@ -345,6 +354,7 @@ function createInspection(send, live, excluded = "#root,#app", canProbe = () => 
     refresh();
   }
   function choose(el) {
+    invalidatePreview();
     clearInteraction();
     selectionEpoch++;
     playback.resume();
@@ -359,6 +369,7 @@ function createInspection(send, live, excluded = "#root,#app", canProbe = () => 
     force();
   }
   function reset() {
+    invalidatePreview();
     clearInteraction();
     selectionEpoch++;
     playback.reset();
@@ -551,11 +562,15 @@ function createInspection(send, live, excluded = "#root,#app", canProbe = () => 
             r.id === m.scenario?.id,
         );
         if (!scenario) return { error: "STALE_TARGET" };
-        if(m.action==="activate_scenario"&&!clearInteraction())return {error:"RESET_FAILED"};
+        if(m.action==="activate_scenario") {
+          invalidatePreview();
+          if(!clearInteraction())return {error:"RESET_FAILED"};
+        }
         renew();
         return playback.run({ ...m, scenario }, el);
       }
       case "reset_scenario":
+        invalidatePreview();
         if(!clearInteraction())return {error:"RESET_FAILED"};
         return playback.run(m, el);
       case "interaction-preview": {
@@ -576,12 +591,14 @@ function createInspection(send, live, excluded = "#root,#app", canProbe = () => 
         return result;
       }
       case "motion":
+        invalidatePreview();
         return m.instance === selection
           ? playback.run(m, lookup(selection))
           : { error: "STALE_TARGET" };
       case "mode":
         if (!["edit", "interact"].includes(m.mode))
           return { error: "INVALID_INPUT" };
+        invalidatePreview();
         if (
           m.mode === "edit" &&
           document.querySelectorAll("iframe").length > 64
@@ -715,6 +732,7 @@ function createInspection(send, live, excluded = "#root,#app", canProbe = () => 
       }
       case "visual": {
         if(layoutResetFailed)return {error:"RESET_FAILED"};
+        if(!canProbe())return {error:"BUSY"};
         const node = lookup(selection);
         if (
           !node ||
@@ -790,6 +808,7 @@ function createInspection(send, live, excluded = "#root,#app", canProbe = () => 
         };
       }
       case "mapping": {
+        if(!canProbe())return {error:"BUSY"};
         // Mapping traces currently describe native author rules only.
         if(interaction.node)return {error:"UNVERIFIED"};
         const node = lookup(selection);
@@ -836,9 +855,60 @@ function createInspection(send, live, excluded = "#root,#app", canProbe = () => 
         return { error: "INVALID_INPUT" };
     }
   }
+  // Internal browser-only baseline for the managed command preview. Its
+  // semantic stamp excludes the observation counters changed by our own
+  // preview, while retaining selection, source, native state and scenario.
+  function commandSnapshot(instance) {
+    if (layoutResetFailed) return { error: "RESET_FAILED" };
+    if (!active || !live() || mode !== "edit" || selection !== instance ||
+        location.href !== locationKey) return { error: "STALE_TARGET" };
+    if (!checkInteraction()) return { error: "STALE_TARGET" };
+    // M06 starts with base padding. Do not reset a user's pinned state to
+    // manufacture a base-state edit.
+    if (interaction.node) return { error: "UNSUPPORTED" };
+    const node = lookup(instance);
+    if (!node || !node.parentElement) return { error: "STALE_TARGET" };
+    const view = observe(node);
+    if (view.identity === "uncertain" || !["exact", "derived"].includes(view.confidence) ||
+        view.animated.length || (playback.status() && playback.status() !== "verified"))
+      return { error: "UNVERIFIED" };
+    const modules = mountedModules();
+    if (!modules.length || modules.length > 512) return { error: "UNSUPPORTED" };
+    const dependencies = [];
+    for (const [file, entry] of modules) {
+      if (typeof file !== "string" || !/^[a-f0-9]{64}$/.test(entry?.revision ?? ""))
+        return { error: "UNVERIFIED" };
+      if (entry.css && (!entry.style?.isConnected || entry.text !== entry.style.textContent))
+        return { error: "STALE_REVISION" };
+      dependencies.push([file, entry.revision]);
+    }
+    dependencies.sort((a, b) => a[0].localeCompare(b[0]));
+    const fingerprint = layoutFingerprint(node, identify);
+    const family = layoutFamily(node.parentElement);
+    if (!fingerprint || !family || family.some((element) => !layoutStable(element)))
+      return { error: "UNVERIFIED" };
+    const value = layoutPx(layoutMeasured(getComputedStyle(node), "padding"));
+    return { value: {
+      node,
+      family,
+      value,
+      source: JSON.stringify(dependencies),
+      context: JSON.stringify([
+        selectionEpoch, routeInstance, location.href, innerWidth, innerHeight,
+        view.states, view.context.scenario, playback.mappingState(),
+      ]),
+      appearance: JSON.stringify([fingerprint, view.computed, view.confidence, view.identity]),
+    } };
+  }
   return {
     request,
+    commandSnapshot,
+    commandProof(instance) {
+      return request({ action: "visual", instance, property: "padding", routeInstance });
+    },
+    blockPreview() { layoutResetFailed = true; },
     rollback() {
+      invalidatePreview();
       // A rebuild can replace a declaration without changing a single pixel.
       clearInteraction();
       selectionEpoch++;

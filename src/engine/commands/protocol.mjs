@@ -1,0 +1,186 @@
+import { z } from "zod";
+
+const id = z.uuid();
+const integer = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
+const pixels = z.number().int().min(0).max(10000);
+const digest = z.string().regex(/^[a-f0-9]{64}$/);
+const scope = z.enum(["instance", "page", "global"]);
+const history = z.strictObject({ undo: integer, redo: integer });
+const context = z.strictObject({ kind: z.literal("base") });
+const fault = z.strictObject({
+  module: z.string().min(1).max(40),
+  code: z.string().min(1).max(64),
+  message: z.string().min(1).max(2000),
+  nextAction: z.string().min(1).max(2000),
+  retryable: z.boolean(),
+  command: id.optional(),
+  file: id.optional(),
+});
+const version = z.strictObject({ file: id, revision: digest });
+export const commandReceiptSchema = z.strictObject({
+  project: id,
+  command: id,
+  transaction: id,
+  intent: z.enum(["edit", "undo", "redo"]),
+  before: version,
+  after: version,
+}).refine((r) => r.before.file === r.after.file && r.before.revision !== r.after.revision);
+const check = z.strictObject({
+  file: id,
+  revision: digest,
+  site: id,
+  external: z.boolean(),
+  tag: z.string().min(1).max(64),
+  context,
+  property: z.literal("padding"),
+  value: pixels,
+});
+
+// Source, patches, paths, proofs and permits never arrive in a command request.
+export const commandRequestSchema = z.discriminatedUnion("action", [
+  z.strictObject({
+    action: z.literal("capabilities"),
+    instance: id,
+    property: z.literal("padding"),
+    context: context.default({ kind: "base" }),
+  }),
+  z.strictObject({
+    action: z.literal("begin"),
+    command: id,
+    capability: id,
+    scope,
+  }),
+  z.strictObject({
+    action: z.literal("update"),
+    command: id,
+    sequence: integer.min(1),
+    value: pixels,
+  }),
+  z.strictObject({
+    action: z.literal("commit"),
+    command: id,
+    sequence: integer,
+  }),
+  ...["cancel", "status", "verifyAgain", "undo", "redo"].map((action) =>
+    z.strictObject({ action: z.literal(action), command: id }),
+  ),
+  z.strictObject({ action: z.literal("history") }),
+]);
+
+const editing = {
+  command: id,
+  instance: id,
+  sequence: integer,
+  value: pixels,
+  scope,
+  sourcePreview: z.string().max(16384),
+  history,
+};
+const saved = {
+  command: id,
+  receipt: commandReceiptSchema,
+  check: check.optional(),
+  verification: z.enum(["waiting", "matched", "different", "inactive", "unverified"]),
+  history,
+};
+export const commandResultSchema = z.discriminatedUnion("state", [
+  z.strictObject({
+    state: z.literal("preparing"), command: id,
+    intent: z.enum(["edit", "undo", "redo"]), history,
+  }),
+  z.strictObject({
+    state: z.literal("available"),
+    capability: id,
+    instance: id,
+    value: pixels,
+    scopes: z.array(scope).min(1).max(3).refine((v) => new Set(v).size === v.length),
+    expires: integer,
+    history,
+  }),
+  ...["editing", "saving", "verifying"].map((state) =>
+    z.strictObject({ state: z.literal(state), ...editing }),
+  ),
+  z.strictObject({
+    state: z.literal("unchanged"),
+    command: id,
+    reason: z.enum(["cancel", "no-op"]),
+    history,
+  }),
+  ...["saved-unverified", "verified"].map((state) =>
+    z.strictObject({ state: z.literal(state), ...saved }),
+  ),
+  z.strictObject({
+    state: z.literal("rejected"),
+    command: id,
+    error: fault,
+    value: pixels.optional(),
+    history,
+  }),
+  z.strictObject({
+    state: z.literal("uncertain"),
+    command: id,
+    transaction: id,
+    error: fault,
+    history,
+  }),
+  z.strictObject({
+    state: z.literal("history"),
+    history,
+    active: id.optional(),
+    latest: id.optional(),
+  }),
+]).superRefine((value, context) => {
+  if (value.state === "verified" || value.state === "saved-unverified") {
+    if (value.receipt.command !== value.command ||
+        (value.state === "verified" && (value.verification !== "matched" || !value.check)) ||
+        (value.state === "saved-unverified" && value.verification === "matched") ||
+        (value.check && (value.check.file !== value.receipt.after.file ||
+          value.check.revision !== value.receipt.after.revision)))
+      context.addIssue({ code: "custom", message: "Unbound source or render receipt." });
+  }
+  if ((value.state === "rejected" || value.state === "uncertain") &&
+      value.error.command && value.error.command !== value.command)
+    context.addIssue({ code: "custom", message: "Unbound command error." });
+});
+
+// Private recovery data in the existing coordinator journal. Only the host
+// constructs it; replay still validates source revisions and the same mapper.
+export const commandJournalSchema = z.strictObject({
+  version: z.literal(1),
+  command: id,
+  signature: digest,
+  sequence: integer.min(1),
+  intent: z.enum(["edit", "undo", "redo"]),
+  entry: id,
+  file: id,
+  ordinal: integer.min(1),
+  scope,
+  valueBefore: pixels,
+  valueAfter: pixels,
+  patch: z.strictObject({
+    start: integer,
+    expected: z.string().max(65536),
+    replacement: z.string().max(65536),
+  }).refine((p) => p.expected !== p.replacement),
+  binding: z.strictObject({
+    owner: z.string().min(1).max(1024),
+    siteBefore: id,
+    siteAfter: id,
+    tag: z.string().min(1).max(64),
+    external: z.boolean(),
+    verifiable: z.boolean(),
+    parent: z.strictObject({
+      path: z.string().min(1).max(1024),
+      siteBefore: id,
+      siteAfter: id,
+    }).nullable(),
+    index: integer,
+    siblings: integer.min(1),
+    parentCount: integer,
+    count: integer.min(1),
+  }),
+  dependencies: z.array(z.strictObject({
+    path: z.string().min(1).max(1024),
+    revision: digest,
+  })).min(1).max(512).refine((items) => new Set(items.map((d) => d.path)).size === items.length),
+});

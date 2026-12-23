@@ -32,6 +32,18 @@ export async function share(
     viewport: { width: c.viewport.width, height: c.viewport.height },
   });
   const read = bridge.inspection;
+  if (["command_capture", "command_preview", "command_verify"].includes(tool) && !read.commandPreviewAvailable)
+    return {request,error:"UNSUPPORTED"};
+  // Cleanup and verification belong to the command identity/receipt, so they
+  // must still work after the selected element disappears or HMR remounts it.
+  if (tool === "command_preview" && query.command) {
+    const result = await read.commandPreview(query.command);
+    return result.ok ? {request,value:result.value} : {request,error:result.error.code};
+  }
+  if (tool === "command_verify" && query.check) {
+    const result = await read.verifyRender(query.check);
+    return result.ok ? {request,value:result.value} : {request,error:result.error.code};
+  }
   if (
     tool === "activate_scenario" ||
     tool === "verify_scenario" ||
@@ -53,6 +65,10 @@ export async function share(
   const item = response.value;
   if (tool !== "get_selection" && (!item || instance !== item.target.instance))
     return { request, error: "STALE_TARGET" };
+  if (tool === "command_capture" && instance) {
+    const result = await read.visual(instance, "padding");
+    return result.ok ? {request,value:result.value} : {request,error:result.error.code};
+  }
   if (tool==="visual_preflight"&&query.layout&&instance) {
     const result=await read.visualPreflight(instance,query.layout);
     return result.ok?{request,value:result.value}:{request,error:result.error.code};

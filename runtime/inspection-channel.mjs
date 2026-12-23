@@ -92,7 +92,41 @@ const trace = z.strictObject({
   coverage: z.literal("mounted-only"),
   editable: z.literal(false),
 });
+const commandId = z.uuid();
+const commandSequence = z.int().min(0).max(Number.MAX_SAFE_INTEGER);
+const commandValue = z.int().min(0).max(10000);
+export const commandPreviewRequestSchema = z.discriminatedUnion("action", [
+  z.strictObject({action:z.literal("begin"),command:commandId,instance:commandId}),
+  z.strictObject({action:z.literal("update"),command:commandId,sequence:commandSequence.positive(),value:commandValue}),
+  z.strictObject({action:z.literal("finish"),command:commandId,sequence:commandSequence}),
+  z.strictObject({action:z.literal("cancel"),command:commandId}),
+]);
+const commandPreviewResult = z.discriminatedUnion("action", [
+  z.strictObject({action:z.literal("begin"),command:commandId,instance:commandId,value:commandValue,proof:visualPreflightSchema.shape.proof}),
+  z.strictObject({action:z.literal("update"),command:commandId,instance:commandId,sequence:commandSequence.positive(),value:commandValue}),
+  z.strictObject({action:z.literal("finish"),command:commandId,instance:commandId,sequence:commandSequence,value:commandValue,proof:visualPreflightSchema.shape.proof}),
+  z.strictObject({action:z.literal("cancel"),command:commandId}),
+]);
+const commandRenderCheck = z.strictObject({
+  site:commandId,file:commandId,revision:z.string().regex(/^[a-f0-9]{64}$/),
+  external:z.boolean(),tag:z.string().regex(/^[a-zA-Z][\w-]{0,63}$/),
+  context:z.strictObject({kind:z.literal("base")}),property:z.literal("padding"),
+  value:commandValue,strategy:z.literal("fixed").optional(),
+  expectedMeasured:dimension.optional(),interactionPreview:z.boolean().optional(),
+  viewport:z.strictObject({width:dimension,height:dimension}).optional(),
+});
+function matchesCommandPreview(value, query) {
+  const request = query.command;
+  return value.command === request.command && value.action === request.action &&
+    (!request.instance || value.instance === request.instance) &&
+    (request.sequence === undefined || value.sequence === request.sequence) &&
+    (request.value === undefined || value.value === request.value) &&
+    (!value.proof || value.proof.instance === value.instance);
+}
 const tools = {
+  command_capture:visualPreflightSchema.shape.proof,
+  command_preview:commandPreviewResult,
+  command_verify:z.enum(["matched","different","inactive","waiting"]),
   visual_preflight:visualPreflightSchema,
   ...Object.fromEntries(Object.keys(layoutTools).map(name => [name, layoutReport])),
   explain_property: trace,
@@ -120,8 +154,20 @@ export function inspectionChannel() {
     job?.finish("STALE_TARGET");
     poll?.finish(null);
   }
-  function ask(session, tool, instance, scenario, mapping, layout) {
+  function ask(session, tool, instance, scenario, mapping, layout, command, check) {
     if (!Object.hasOwn(tools, tool)) reject("UNSUPPORTED");
+    if (tool === "command_preview") {
+      const parsed = commandPreviewRequestSchema.safeParse(command);
+      if (!parsed.success) reject("INVALID_INPUT");
+      command = parsed.data;
+    }
+    if (tool === "command_capture" && !commandId.safeParse(instance).success)
+      reject("INVALID_INPUT");
+    if (tool === "command_verify") {
+      const parsed = commandRenderCheck.safeParse(check);
+      if (!parsed.success) reject("INVALID_INPUT");
+      check = parsed.data;
+    }
     if (job) reject("BUSY");
     const query = {
       request: crypto.randomUUID(),
@@ -130,6 +176,8 @@ export function inspectionChannel() {
       scenario,
       mapping,
       layout,
+      command,
+      check,
     };
     return new Promise((resolve, fail) => {
       const timer = setTimeout(() => finish("BRIDGE_UNAVAILABLE"), 2200);
@@ -181,6 +229,7 @@ export function inspectionChannel() {
         "UNSAFE_LAYOUT",
         "WRONG_ROUTE",
         "BUSY",
+        "ID_REUSED",
       ].includes(reply.error)
     )
       job.finish(reply.error);
@@ -188,6 +237,8 @@ export function inspectionChannel() {
       const parsed = tools[job.query.tool].safeParse(reply.value);
       if (
         !parsed.success ||
+        (job.query.tool==="command_capture"&&parsed.data.instance!==job.query.instance) ||
+        (job.query.tool==="command_preview"&&!matchesCommandPreview(parsed.data,job.query)) ||
         (job.query.tool==="visual_preflight"&&!matchesVisualPreflight(parsed.data,job.query)) ||
         (Object.hasOwn(layoutTools, job.query.tool) && !matchesLayout(parsed.data, job.query)) ||
         (job.query.mapping &&

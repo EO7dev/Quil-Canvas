@@ -1,3 +1,4 @@
+import { commandResultSchema } from "../engine/commands/protocol.mjs";
 import type {
   Project,
   Catalog,
@@ -79,7 +80,7 @@ export async function connectLocal(): Promise<StudioProjects | undefined> {
       headers: {
         "Content-Type": "application/json",
         Authorization: "Bearer " + credential,
-        "X-Quil-Version": "0.11",
+        "X-Quil-Version": "0.12",
       },
       body: JSON.stringify(args),
     });
@@ -113,6 +114,10 @@ export async function connectLocal(): Promise<StudioProjects | undefined> {
         return result;
       if (result?.ok === true) {
         const v = result.value;
+        if (args[0] === "command") {
+          const parsed = commandResultSchema.safeParse(v);
+          if (parsed.success) return {ok:true,value:parsed.data as T};
+        }
         if (
           args[0] === "visual" &&
           (v?.status === "undone" ||
@@ -169,6 +174,9 @@ export async function connectLocal(): Promise<StudioProjects | undefined> {
                 "verify_layout",
                 "get_layout_issues",
                 "visual_preflight",
+                "command_preview",
+                "command_capture",
+                "command_verify",
               ].includes(v.tool) &&
               (v.instance === undefined || typeof v.instance === "string")))
         )
@@ -248,6 +256,7 @@ export async function connectLocal(): Promise<StudioProjects | undefined> {
   }
   return {
     runtime: {
+      command: (session, payload) => request(["command", session, payload]),
       authorizeCase: (session, id) => request(["authorize_case", session, id]),
       visual: (session, payload) => request(["visual", session, payload]),
       mapping: (session, payload) => request(["mapping", session, payload]),

@@ -1,0 +1,650 @@
+// Host-owned live gestures. The browser owns only a temporary stylesheet;
+// the existing coordinator remains the sole source writer and recovery log.
+import { randomUUID } from "node:crypto";
+import { hash } from "../src/engine/project/disk.ts";
+import { openSources } from "../dist/sites.mjs";
+import {
+  commandRequestSchema, commandResultSchema, commandJournalSchema,
+} from "../src/engine/commands/protocol.mjs";
+import {
+  visualSourcePlan, visualPreflightSchema, matchesVisualPreflight,
+  layoutWriteRefusal, remapVisualSite,
+} from "./visual.mjs";
+
+const base = Object.freeze({ kind: "base" });
+const canonical = (value) => JSON.stringify(value, (_, v) =>
+  v && typeof v === "object" && !Array.isArray(v)
+    ? Object.fromEntries(Object.keys(v).sort().map((key) => [key, v[key]])) : v);
+const same = (a, b) => canonical(a) === canonical(b);
+const identity = ({ state, layout, ...proof }) => proof;
+const counts = (workspace) => ({ undo: workspace.undo.length, redo: workspace.redo.length });
+const sourceInput = (proof, value) => ({ proof, property: "padding", value, context: base });
+const queryFor = (value) => ({ property: "padding", value, context: base });
+const savedState = (state) => state === "verified" || state === "saved-unverified";
+
+function fault(error, command) {
+  const source = error?.fault;
+  const reason = source?.code ?? error?.reason ?? "INTERNAL";
+  const code = ({ STALE_CHANGE: "STALE_TARGET", CHECK_DISK: "WRITE_FAILED",
+    INVALID_JOURNAL: "RECOVERY_REQUIRED", SELECT_PROJECT: "PROJECT_INVALID" })[reason] ?? reason;
+  const messages = {
+    INVALID_INPUT: "Choose a supported padding command and whole pixel value.",
+    STALE_TARGET: "The selected element or live command context changed.",
+    STALE_REVISION: "Source changed after this command began. No replacement was authorized.",
+    UNSUPPORTED: "This selection does not support a base padding command.",
+    UNVERIFIED: "The preview could not establish current layout evidence.",
+    UNSAFE_LAYOUT: "This padding would exceed the verified layout limits.",
+    BUSY: "Another command or source mutation is still in progress.",
+    ID_REUSED: "This command identity was already used for a different request.",
+    CANCELLED: "The command was cancelled before persistence.",
+    HISTORY_EMPTY: "There is no source change to replay in this direction.",
+    HISTORY_CONFLICT: "Source or ownership changed since this history entry. History was retained.",
+    RECOVERY_REQUIRED: "The source outcome requires reconciliation before another write.",
+    RESET_FAILED: "The temporary preview could not be confirmed cleared.",
+    WRITE_FAILED: "The source write did not complete.",
+    INVALID_PATCH: "The planned source patch is not a supported bounded change.",
+  };
+  return {
+    module: code.startsWith("HISTORY") ? "history" : "commands",
+    code,
+    message: source?.message ?? messages[code] ?? "The command could not be completed.",
+    nextAction: source?.nextAction ?? (code === "RECOVERY_REQUIRED"
+      ? "Inspect the source and recover the workspace before making another change."
+      : "Check command status, then refresh the selection before trying a new command."),
+    retryable: ["STALE_TARGET", "STALE_REVISION", "BUSY", "UNVERIFIED", "TIMEOUT"].includes(code),
+    ...(command ? { command } : {}),
+  };
+}
+function fail(code) { throw Object.assign(Error(code), { reason: code }); }
+function throwFault(code, command) { throw Object.assign(Error(code), { fault: fault({ reason: code }, command) }); }
+function proofValue(input, instance) {
+  const parsed = visualPreflightSchema.shape.proof.safeParse(input);
+  if (!parsed.success || parsed.data.instance !== instance) fail("UNVERIFIED");
+  const proof = parsed.data;
+  if (proof.activation || proof.interactionPreview || !/^(?:0|[1-9]\d*)px$/.test(proof.current))
+    fail("UNSUPPORTED");
+  const value = Number(proof.current.slice(0, -2));
+  if (!Number.isSafeInteger(value) || value < 0 || value > 10000) fail("UNSUPPORTED");
+  return { proof, value };
+}
+function sourceText(lease, path) {
+  const project = openSources(lease.root, [path], [], true, lease);
+  try {
+    const source = project.sources.find((item) => item.file === path);
+    if (!source) fail("STALE_REVISION");
+    project.check();
+    return source.text;
+  } finally { project.close(); }
+}
+function difference(before, after) {
+  let start = 0, end = 0;
+  while (start < before.length && start < after.length && before[start] === after[start]) start++;
+  while (end < before.length - start && end < after.length - start &&
+    before[before.length - end - 1] === after[after.length - end - 1]) end++;
+  const patch = { start, expected: before.slice(start, before.length - end),
+    replacement: after.slice(start, after.length - end) };
+  if (patch.expected.length > 65536 || patch.replacement.length > 65536) fail("UNSUPPORTED");
+  return patch;
+}
+function apply(text, patch) {
+  if (patch.start > text.length || text.slice(patch.start, patch.start + patch.expected.length) !== patch.expected)
+    fail("HISTORY_CONFLICT");
+  return text.slice(0, patch.start) + patch.replacement + text.slice(patch.start + patch.expected.length);
+}
+function previewText(plan) {
+  if (plan.before === plan.after) return "";
+  const p = difference(plan.before, plan.after);
+  const clip = (text) => text.length > 7900 ? text.slice(0, 7899) + "…" : text;
+  return "- " + clip(p.expected) + "\n+ " + clip(p.replacement);
+}
+
+export function commandSession({ changes, visual, capture, selection, inspect, preview, verify,
+  valid, cases = () => [], now = Date.now }) {
+  const capabilities = new Map(), workspaces = new Map(), projects = new Map(), loading = new Map();
+  let active, closed = false;
+  const selected = () => changes.project?.() ?? changes.lease().catalog.id;
+  const current = (operation) => !closed && !operation.cancelled &&
+    selected() === operation.project && valid(operation.session, operation.project);
+  const assertLive = (operation) => {
+    if (!current(operation)) fail(operation.cancelled ? "CANCELLED" : "STALE_TARGET");
+    if (!changes.owned(operation.command)) fail("STALE_TARGET");
+  };
+  function result(operation) {
+    return commandResultSchema.parse({ ...operation.result, history: counts(operation.workspace) });
+  }
+  function editing(operation, state = "editing") {
+    operation.result = { state, command: operation.command, instance: operation.instance,
+      sequence: operation.sequence, value: operation.value, scope: operation.scope,
+      sourcePreview: operation.sourcePreview ?? "" };
+    return result(operation);
+  }
+  function receiptFor(workspace, event, lease) {
+    const metadata = event.liveCommand;
+    let file = metadata.file;
+    try { file = lease.resolve(event.path).file; } catch { /* historical receipt remains readable */ }
+    return { project: workspace.project, command: metadata.command, transaction: event.change,
+      intent: metadata.intent, before: { file, revision: event.before }, after: { file, revision: event.after } };
+  }
+  function checkFor(metadata, receipt) {
+    if (!metadata.binding.verifiable) return undefined;
+    return { ...receipt.after, site: metadata.binding.siteAfter, external: metadata.binding.external,
+      tag: metadata.binding.tag, context: base, property: "padding", value: metadata.valueAfter };
+  }
+  function replay(workspace, event) {
+    const metadata = event.liveCommand;
+    if (workspace.events.has(event.change)) return;
+    if (event.outcome !== "saved") { workspace.events.add(event.change); return; }
+    if (metadata.intent === "edit") {
+      if (metadata.entry !== metadata.command) fail("RECOVERY_REQUIRED");
+      workspace.undo.push(event);
+      workspace.redo.length = 0;
+    } else {
+      const from = metadata.intent === "undo" ? workspace.undo : workspace.redo;
+      const to = metadata.intent === "undo" ? workspace.redo : workspace.undo;
+      const original = from.at(-1);
+      if (!original || original.liveCommand.entry !== metadata.entry || original.path !== event.path)
+        fail("RECOVERY_REQUIRED");
+      const undo = metadata.intent === "undo", m = original.liveCommand;
+      const patch = undo ? { start: m.patch.start, expected: m.patch.replacement, replacement: m.patch.expected } : m.patch;
+      if (event.before !== (undo ? original.after : original.before) ||
+          event.after !== (undo ? original.before : original.after) || !same(patch, metadata.patch) ||
+          metadata.scope !== m.scope || metadata.valueBefore !== (undo ? m.valueAfter : m.valueBefore) ||
+          metadata.valueAfter !== (undo ? m.valueBefore : m.valueAfter)) fail("RECOVERY_REQUIRED");
+      from.pop(); to.push(original);
+    }
+    workspace.events.add(event.change);
+    workspace.latest = metadata.command;
+  }
+  async function workspace() {
+    const project = selected();
+    if (!project) fail("PROJECT_INVALID");
+    if (projects.has(project)) return projects.get(project);
+    if (loading.has(project)) return loading.get(project);
+    const task = (async () => {
+      const lease = await changes.refreshedLease();
+      if (lease.catalog.id !== project || selected() !== project) fail("STALE_TARGET");
+      const key = hash(lease.root);
+      if (workspaces.has(key)) {
+        const existing = workspaces.get(key);
+        existing.project = project;
+        projects.set(project, existing);
+        return existing;
+      }
+      let recovery;
+      try { changes.recover(); } catch (error) { recovery = error; }
+      const events = await changes.events();
+      const item = { key, project, root: lease.root, operations: new Map(), events: new Set(),
+        undo: [], redo: [], ordinal: 0, latest: undefined, blocked: recovery ? fault(recovery) : null };
+      const ordered = [...events].sort((a, b) => a.liveCommand.ordinal - b.liveCommand.ordinal);
+      for (const event of ordered) {
+        const m = event.liveCommand;
+        if (m.ordinal <= item.ordinal || item.operations.has(m.command)) fail("RECOVERY_REQUIRED");
+        item.ordinal = m.ordinal;
+        const operation = { command: m.command, signature: m.signature, workspace: item,
+          project, sequence: m.sequence, value: m.valueAfter, scope: m.scope, metadata: m,
+          transaction: event.change, path: event.path, intent: m.intent, recovered: true,
+          updates: new Map([[m.sequence, m.valueAfter]]) };
+        if (event.outcome === "saved") {
+          replay(item, event);
+          operation.receipt = receiptFor(item, event, lease);
+          operation.check = checkFor(m, operation.receipt);
+          operation.result = { state: "saved-unverified", command: m.command, receipt: operation.receipt,
+            ...(operation.check ? { check: operation.check } : {}), verification: "unverified" };
+        } else if (event.outcome === "unchanged") {
+          replay(item, event);
+          operation.result = { state: "rejected", command: m.command, value: m.valueAfter,
+            error: fault({ reason: "WRITE_FAILED" }, m.command) };
+        } else {
+          item.blocked = fault({ reason: "RECOVERY_REQUIRED" }, m.command);
+          operation.result = { state: "uncertain", command: m.command,
+            transaction: event.change, error: item.blocked };
+          item.outstanding = m.command;
+        }
+        item.operations.set(m.command, operation);
+      }
+      workspaces.set(key, item); projects.set(project, item);
+      return item;
+    })();
+    loading.set(project, task);
+    try { return await task; } finally { loading.delete(project); }
+  }
+  async function dependencies(lease, list) {
+    const names = new Map(lease.authored.map((name) => [lease.resolve(name).file, name]));
+    const result = [];
+    for (const item of list) {
+      const path = names.get(item.file);
+      if (!path || lease.resolve(path).revision !== item.revision) fail("STALE_REVISION");
+      await lease.verifyFile(path);
+      result.push({ path, revision: item.revision });
+    }
+    if (!lease.inputsCurrent()) fail("STALE_REVISION");
+    return result.sort((a, b) => a.path.localeCompare(b.path));
+  }
+  async function verifySources(lease, list) {
+    for (const item of list) {
+      if (lease.resolve(item.path).revision !== item.revision) fail("STALE_REVISION");
+      await lease.verifyFile(item.path);
+    }
+    if (!lease.inputsCurrent()) fail("STALE_REVISION");
+  }
+  async function assessment(session, instance, value, expected) {
+    const parsed = visualPreflightSchema.safeParse(await inspect(session, instance, queryFor(value)));
+    if (!parsed.success || !matchesVisualPreflight(parsed.data, { instance, layout: queryFor(value) }))
+      fail("UNVERIFIED");
+    const data = parsed.data;
+    if (expected && !same(data.proof, expected)) fail("STALE_TARGET");
+    const refusal = layoutWriteRefusal(data.report, data.proof, "padding", value);
+    if (refusal) fail(refusal);
+    return data;
+  }
+  function bind(lease, proof, plan, patch) {
+    let parent = null;
+    if (proof.parent) {
+      const path = lease.authored.find((name) => lease.resolve(name).file === proof.parent.file);
+      if (!path) fail("STALE_TARGET");
+      const text = sourceText(lease, path), source = { file: path, text, revision: hash(text) };
+      const after = path === plan.path ? plan.after : text;
+      parent = { path, siteBefore: proof.parent.site,
+        siteAfter: remapVisualSite(source, proof.parent.site, after) };
+    }
+    return { owner: plan.owner, siteBefore: plan.siteBefore, siteAfter: plan.siteAfter,
+      tag: plan.tag, external: plan.external, verifiable: proof.count === 1 && !proof.activation,
+      parent, index: proof.index, siblings: proof.siblings, parentCount: proof.parentCount, count: proof.count };
+  }
+  function metadata(operation, lease, proof, plan, deps) {
+    const patch = difference(plan.before, plan.after);
+    const item = { version: 1, command: operation.command, signature: operation.signature,
+      sequence: Math.max(1, operation.sequence), intent: operation.intent,
+      entry: operation.original?.liveCommand.entry ?? operation.command,
+      file: plan.file, ordinal: ++operation.workspace.ordinal, scope: operation.scope,
+      valueBefore: operation.initial, valueAfter: operation.value, patch,
+      binding: bind(lease, proof, plan, patch), dependencies: deps };
+    return commandJournalSchema.parse(item);
+  }
+  async function cleanup(operation) {
+    if (!operation.draft) return true;
+    try {
+      const reply = await preview(operation.session, { action: "cancel", command: operation.command });
+      if (!reply || reply.action !== "cancel" || reply.command !== operation.command) return false;
+      operation.draft = false;
+      return true;
+    } catch { return false; }
+  }
+  function release(operation) {
+    changes.release(operation.command);
+    if (active === operation) active = undefined;
+  }
+  function accepted(operation, receipt, event) {
+    operation.receipt = receipt;
+    operation.check = checkFor(operation.metadata, receipt);
+    replay(operation.workspace, event);
+    operation.workspace.latest = operation.command;
+    operation.result = { state: "saved-unverified", command: operation.command, receipt,
+      ...(operation.check ? { check: operation.check } : {}), verification: "unverified" };
+  }
+  async function verifySaved(operation, session) {
+    if (!operation.receipt) return result(operation);
+    let verification = "unverified";
+    if (operation.check && !closed && valid(session, operation.project)) {
+      if (operation.instance) editing(operation, "verifying");
+      for (let attempt = 0; attempt < 24; attempt++) {
+        if (closed || operation.cancelled || !valid(session, operation.project)) break;
+        try {
+          verification = await verify(session, operation.check);
+          if (!["matched", "different", "inactive", "waiting"].includes(verification)) verification = "unverified";
+          if (verification === "matched") {
+            const lease = await changes.refreshedLease();
+            if (lease.catalog.id !== operation.project ||
+                lease.resolve(operation.plan?.path ?? operation.path).revision !== operation.receipt.after.revision)
+              verification = "different";
+            else await lease.verifyFile(operation.plan?.path ?? operation.path);
+          }
+        } catch { verification = "unverified"; }
+        if (verification !== "waiting") break;
+        await new Promise((resolve) => setTimeout(resolve, 250));
+      }
+    }
+    operation.result = { state: verification === "matched" ? "verified" : "saved-unverified",
+      command: operation.command, receipt: operation.receipt,
+      ...(operation.check ? { check: operation.check } : {}), verification };
+    return result(operation);
+  }
+  async function rejected(operation, error) {
+    if (operation.receipt) return verifySaved(operation, operation.session);
+    if (operation.transaction) {
+      let event;
+      try { event = await changes.outcome(operation.transaction); } catch { /* classified below */ }
+      if (event?.outcome === "saved" && event.liveCommand?.command === operation.command) {
+        const lease = await changes.refreshedLease();
+        accepted(operation, receiptFor(operation.workspace, event, lease), event);
+        return verifySaved(operation, operation.session);
+      }
+      if (operation.persistenceEntered && !event) {
+        let unchanged = false;
+        try {
+          const lease = await changes.refreshedLease();
+          await lease.verifyFile(operation.plan.path);
+          unchanged = lease.resolve(operation.plan.path).revision === operation.plan.revision;
+        } catch { /* no proof of unchanged bytes */ }
+        if (!unchanged) {
+          operation.workspace.blocked = fault({ reason: "RECOVERY_REQUIRED" }, operation.command);
+          operation.workspace.outstanding = operation.command;
+          operation.result = { state: "uncertain", command: operation.command,
+            transaction: operation.transaction, error: operation.workspace.blocked };
+          return result(operation);
+        }
+      }
+    }
+    const clean = await cleanup(operation);
+    if (!clean) {
+      operation.workspace.blocked = fault({ reason: "RESET_FAILED" }, operation.command);
+      operation.workspace.outstanding = operation.command;
+    }
+    operation.result = clean && operation.cancelled
+      ? { state: "unchanged", command: operation.command, reason: "cancel" }
+      : { state: "rejected", command: operation.command,
+        ...(Number.isInteger(operation.value) ? { value: operation.value } : {}),
+        error: fault(clean ? error : { reason: "RESET_FAILED" }, operation.command) };
+    return result(operation);
+  }
+  function launch(operation, key, action) {
+    if (operation.work) {
+      if (operation.pending === key) return operation.work;
+      throwFault("BUSY", operation.command);
+    }
+    operation.pending = key;
+    operation.work = Promise.resolve().then(action).catch((error) => rejected(operation, error)).finally(() => {
+      operation.work = undefined; operation.pending = undefined;
+      if (operation.result?.state !== "editing") release(operation);
+    });
+    return operation.work;
+  }
+  function newOperation(item, session, input) {
+    if (item.operations.size >= 4096) throwFault("BUSY", input.command);
+    const operation = { command: input.command, signature: hash(canonical(input)), workspace: item,
+      project: item.project, session, intent: input.action === "begin" ? "edit" : input.action,
+      sequence: 0, sourcePreview: "", cancelled: false, persistenceEntered: false, updates: new Map() };
+    operation.result = { state: "preparing", command: operation.command, intent: operation.intent };
+    item.operations.set(operation.command, operation);
+    return operation;
+  }
+  function existing(item, input) {
+    const operation = item.operations.get(input.command);
+    if (operation && operation.signature !== hash(canonical(input))) throwFault("ID_REUSED", input.command);
+    return operation;
+  }
+  function mayStart(item, session) {
+    if (closed || !valid(session, item.project) || selected() !== item.project) fail("STALE_TARGET");
+    if (active) fail("BUSY");
+    if (item.blocked) throw Object.assign(Error(item.blocked.code), { fault: item.blocked });
+  }
+  function scopedWriter(operation, plan, meta) {
+    return {
+      begin(path, revision) {
+        assertLive(operation);
+        if (path !== plan.path || revision !== plan.revision) fail("INVALID_PATCH");
+        const reservation = changes.begin(path, revision, operation.command);
+        operation.transaction = reservation.change;
+        return reservation;
+      },
+      async submit(change, text, guard) {
+        if (change !== operation.transaction || text !== plan.after) fail("INVALID_PATCH");
+        const saved = await changes.submit(change, text, async () => {
+          assertLive(operation);
+          if (guard) await guard();
+          assertLive(operation);
+          operation.persistenceEntered = true;
+        }, meta, operation.command);
+        if (saved.receipt.command !== operation.command || saved.receipt.transaction !== change ||
+            saved.receipt.before.revision !== plan.revision || saved.receipt.after.revision !== plan.afterRevision)
+          fail("RECOVERY_REQUIRED");
+        accepted(operation, saved.receipt, { change, path: plan.path, before: plan.revision,
+          after: plan.afterRevision, liveCommand: meta, outcome: "saved" });
+        return saved;
+      },
+    };
+  }
+  async function available(item, session, input) {
+    mayStart(item, session);
+    const lease = await changes.refreshedLease();
+    const { proof, value } = proofValue(await capture(session, input.instance), input.instance);
+    const checked = await assessment(session, input.instance, value, proof);
+    const deps = await dependencies(lease, checked.dependencies);
+    const options = visualSourcePlan(lease, sourceInput(proof, value));
+    mayStart(item, session);
+    const capability = randomUUID(), expires = now() + 30000;
+    for (const [id, entry] of capabilities) if (entry.expires <= now()) capabilities.delete(id);
+    if (capabilities.size >= 64) capabilities.delete(capabilities.keys().next().value);
+    capabilities.set(capability, { capability, expires, project: item.project, session, proof,
+      value, options, dependencies: deps, generation: lease.catalog.generation });
+    return commandResultSchema.parse({ state: "available", capability, instance: input.instance,
+      value, scopes: [...options.keys()], expires, history: counts(item) });
+  }
+  async function start(operation, input) {
+    const cap = capabilities.get(input.capability);
+    capabilities.delete(input.capability);
+    if (!cap || cap.expires <= now() || cap.project !== operation.project || cap.session !== operation.session ||
+        !cap.options.has(input.scope)) fail("STALE_TARGET");
+    operation.instance = cap.proof.instance; operation.initial = cap.value; operation.value = cap.value;
+    operation.scope = input.scope; operation.proof = cap.proof; operation.dependencies = cap.dependencies;
+    operation.generation = cap.generation; operation.plan = cap.options.get(input.scope);
+    const lease = await changes.refreshedLease();
+    if (lease.catalog.generation !== cap.generation) fail("STALE_REVISION");
+    await verifySources(lease, cap.dependencies); assertLive(operation);
+    operation.draft = true;
+    const reply = await preview(operation.session, { action: "begin", command: operation.command,
+      instance: operation.instance });
+    const { proof, value } = proofValue(reply?.proof, operation.instance);
+    if (reply.action !== "begin" || reply.command !== operation.command || reply.instance !== operation.instance ||
+        reply.value !== operation.initial || value !== operation.initial || !same(identity(proof), identity(cap.proof)))
+      fail("STALE_TARGET");
+    assertLive(operation);
+    operation.proof = proof;
+    return editing(operation);
+  }
+  async function update(operation, input) {
+    assertLive(operation);
+    if (input.sequence < operation.sequence ||
+        (input.sequence === operation.sequence && input.value !== operation.value)) fail("STALE_TARGET");
+    if (input.sequence === operation.sequence) return result(operation);
+    const lease = await changes.refreshedLease();
+    if (lease.catalog.generation !== operation.generation) fail("STALE_REVISION");
+    await verifySources(lease, operation.dependencies);
+    const plan = visualSourcePlan(lease, sourceInput(operation.proof, input.value)).get(operation.scope);
+    if (!plan || plan.path !== operation.plan.path || plan.revision !== operation.plan.revision ||
+        plan.before !== operation.plan.before) fail("STALE_REVISION");
+    const reply = await preview(operation.session, { action: "update", command: operation.command,
+      sequence: input.sequence, value: input.value });
+    if (!reply || reply.action !== "update" || reply.command !== operation.command ||
+        reply.instance !== operation.instance || reply.sequence !== input.sequence || reply.value !== input.value)
+      fail("STALE_TARGET");
+    assertLive(operation);
+    operation.sequence = input.sequence; operation.value = input.value;
+    operation.updates.set(input.sequence, input.value);
+    operation.plan = plan; operation.sourcePreview = previewText(plan);
+    return editing(operation);
+  }
+  async function commit(operation, input) {
+    assertLive(operation);
+    if (input.sequence !== operation.sequence) fail("STALE_TARGET");
+    editing(operation, "saving");
+    const reply = await preview(operation.session, { action: "finish", command: operation.command,
+      sequence: operation.sequence });
+    const { proof, value } = proofValue(reply?.proof, operation.instance);
+    if (reply.action !== "finish" || reply.command !== operation.command || reply.instance !== operation.instance ||
+        reply.sequence !== operation.sequence || reply.value !== operation.value || value !== operation.initial ||
+        !same(identity(proof), identity(operation.proof))) fail("STALE_TARGET");
+    operation.draft = false;
+    assertLive(operation);
+    if (operation.value === operation.initial) {
+      operation.result = { state: "unchanged", command: operation.command, reason: "no-op" };
+      return result(operation);
+    }
+    const lease = await changes.refreshedLease();
+    if (lease.catalog.generation !== operation.generation) fail("STALE_REVISION");
+    await verifySources(lease, operation.dependencies);
+    const plan = visualSourcePlan(lease, sourceInput(proof, operation.value)).get(operation.scope);
+    if (!plan || !same(plan, operation.plan)) fail("STALE_REVISION");
+    operation.metadata = metadata(operation, lease, proof, plan, operation.dependencies);
+    const writer = scopedWriter(operation, plan, operation.metadata);
+    const read = (instance, query) => inspect(operation.session, instance, query);
+    const request = sourceInput(proof, operation.value);
+    const ready = await visual(lease, operation.session, request, cases(), writer, read);
+    if (ready.status !== "ready" || !ready.scopes.includes(operation.scope)) fail("UNSUPPORTED");
+    assertLive(operation);
+    await visual(lease, operation.session,
+      { ...request, commit: { ticket: ready.ticket, scope: operation.scope } }, cases(), writer, read);
+    if (!operation.receipt) fail("RECOVERY_REQUIRED");
+    return verifySaved(operation, operation.session);
+  }
+  async function historyWrite(operation) {
+    const undo = operation.intent === "undo";
+    const original = (undo ? operation.workspace.undo : operation.workspace.redo).at(-1);
+    if (!original) fail("HISTORY_EMPTY");
+    operation.original = original;
+    const m = original.liveCommand, b = m.binding;
+    operation.scope = m.scope; operation.sequence = 1;
+    operation.initial = undo ? m.valueAfter : m.valueBefore;
+    operation.value = undo ? m.valueBefore : m.valueAfter;
+    const lease = await changes.refreshedLease();
+    const expected = undo ? original.after : original.before;
+    const targetRevision = undo ? original.before : original.after;
+    const deps = m.dependencies.map((d) => ({ ...d, revision: d.path === original.path ? expected : d.revision }));
+    try { await verifySources(lease, deps); }
+    catch { fail("HISTORY_CONFLICT"); }
+    const before = sourceText(lease, original.path);
+    if (hash(before) !== expected) fail("HISTORY_CONFLICT");
+    const patch = undo ? { start: m.patch.start, expected: m.patch.replacement, replacement: m.patch.expected } : m.patch;
+    const after = apply(before, patch);
+    if (hash(after) !== targetRevision) fail("HISTORY_CONFLICT");
+    const selectedView = await selection(operation.session);
+    if (!selectedView?.instance) fail("STALE_TARGET");
+    operation.instance = selectedView.instance;
+    const { proof, value } = proofValue(await capture(operation.session, operation.instance), operation.instance);
+    const owner = lease.resolve(b.owner);
+    const parentSite = undo ? b.parent?.siteAfter : b.parent?.siteBefore;
+    if (value !== operation.initial || proof.target.file !== owner.file ||
+        proof.target.revision !== owner.revision || proof.target.site !== (undo ? b.siteAfter : b.siteBefore) ||
+        proof.tag !== b.tag || proof.external !== b.external || proof.index !== b.index ||
+        proof.siblings !== b.siblings || proof.parentCount !== b.parentCount || proof.count !== b.count ||
+        (b.parent ? !proof.parent || proof.parent.file !== lease.resolve(b.parent.path).file ||
+          proof.parent.site !== parentSite : proof.parent !== null)) fail("HISTORY_CONFLICT");
+    // Revalidate the existing source strategy. History restores the exact old
+    // bytes, including removing a caller override introduced by the edit.
+    // A regenerated inverse would incorrectly retain that override.
+    visualSourcePlan(lease, sourceInput(proof, operation.initial));
+    const checked = await assessment(operation.session, operation.instance, operation.value, proof);
+    const liveDeps = await dependencies(lease, checked.dependencies);
+    if (!same(liveDeps, deps)) fail("HISTORY_CONFLICT");
+    const plan = { path: original.path, file: lease.resolve(original.path).file,
+      before, after, revision: expected, afterRevision: targetRevision,
+      owner: b.owner, siteBefore: undo ? b.siteAfter : b.siteBefore,
+      siteAfter: undo ? b.siteBefore : b.siteAfter, tag: b.tag, external: b.external };
+    operation.plan = plan; operation.sourcePreview = previewText(plan);
+    operation.metadata = metadata(operation, lease, proof, plan, deps);
+    editing(operation, "saving"); assertLive(operation);
+    const writer = scopedWriter(operation, plan, operation.metadata);
+    const reservation = writer.begin(plan.path, plan.revision);
+    await writer.submit(reservation.change, plan.after, async () => {
+      await verifySources(lease, deps);
+      const fresh = await assessment(operation.session, operation.instance, operation.value, proof);
+      if (!same(fresh, checked)) fail("STALE_TARGET");
+    });
+    return verifySaved(operation, operation.session);
+  }
+  async function request(session, input) {
+    const parsed = commandRequestSchema.safeParse(input);
+    if (!parsed.success) throwFault("INVALID_INPUT");
+    input = parsed.data;
+    const item = await workspace();
+    if (input.action === "history") return commandResultSchema.parse({ state: "history", history: counts(item),
+      ...(active?.workspace === item ? { active: active.command } : item.outstanding ? { active: item.outstanding } : {}),
+      ...(item.latest ? { latest: item.latest } : {}) });
+    if (input.action === "capabilities") {
+      try { return await available(item, session, input); }
+      catch (error) { throw Object.assign(Error(), { fault: fault(error) }); }
+    }
+    if (["begin", "undo", "redo"].includes(input.action)) {
+      const old = existing(item, input);
+      if (old) return old.work ?? result(old);
+      const operation = newOperation(item, session, input);
+      try {
+        mayStart(item, session);
+        changes.claim(operation.command);
+        active = operation;
+      } catch (error) { return rejected(operation, error); }
+      return launch(operation, canonical(input), () => input.action === "begin"
+        ? start(operation, input) : historyWrite(operation));
+    }
+    const operation = item.operations.get(input.command);
+    if (!operation) throwFault("STALE_TARGET", input.command);
+    if (input.action === "status") return result(operation);
+    if (input.action === "cancel") {
+      operation.cancelled = true;
+      if (operation.work) await operation.work;
+      if (operation.draft && !operation.persistenceEntered &&
+          operation.workspace.blocked?.code === "RESET_FAILED") {
+        if (valid(session, item.project)) operation.session = session;
+        if (!await cleanup(operation)) return result(operation);
+        operation.workspace.blocked = null;
+        operation.workspace.outstanding = undefined;
+        operation.result = { state: "unchanged", command: operation.command, reason: "cancel" };
+        release(operation);
+        return result(operation);
+      }
+      if (operation.result.state !== "editing") return result(operation);
+      return launch(operation, canonical(input), async () => {
+        if (!await cleanup(operation)) fail("RESET_FAILED");
+        operation.result = { state: "unchanged", command: operation.command, reason: "cancel" };
+        return result(operation);
+      });
+    }
+    if (input.action === "verifyAgain") {
+      if (operation.work) return operation.work;
+      if (!savedState(operation.result.state)) return result(operation);
+      if (!valid(session, item.project) || closed) return result(operation);
+      if (active) throwFault("BUSY", operation.command);
+      active = operation; operation.cancelled = false; operation.session = session;
+      return launch(operation, canonical(input), () => verifySaved(operation, session));
+    }
+    if (operation.session !== session && !operation.recovered) throwFault("STALE_TARGET", operation.command);
+    // Bad retries are request errors, not permission to tear down a valid
+    // draft. A known update is absolute and may be acknowledged out of order.
+    if (input.action === "update") {
+      if (operation.updates.has(input.sequence)) {
+        if (operation.updates.get(input.sequence) !== input.value) throwFault("ID_REUSED", operation.command);
+        return result(operation);
+      }
+      if (input.sequence <= operation.sequence) throwFault("STALE_TARGET", operation.command);
+      if (operation.pending) {
+        const pending = JSON.parse(operation.pending);
+        if (pending.action === "update" && pending.sequence === input.sequence && pending.value !== input.value)
+          throwFault("ID_REUSED", operation.command);
+      }
+    }
+    if (input.action === "commit" && input.sequence !== operation.sequence)
+      throwFault("STALE_TARGET", operation.command);
+    if (operation.work) {
+      if (operation.pending === canonical(input)) return operation.work;
+      throwFault("BUSY", operation.command);
+    }
+    if (operation.result.state !== "editing") {
+      if (input.action === "commit" && input.sequence === operation.sequence) return result(operation);
+      throwFault("STALE_TARGET", operation.command);
+    }
+    return launch(operation, canonical(input), () => input.action === "update"
+      ? update(operation, input) : commit(operation, input));
+  }
+  async function reset() {
+    capabilities.clear();
+    const operation = active;
+    if (!operation) return;
+    operation.cancelled = true;
+    if (operation.work) await operation.work;
+    if (operation.result.state === "editing") {
+      await rejected(operation, { reason: "CANCELLED" });
+      release(operation);
+    }
+  }
+  return { request, reset, async close() { closed = true; await reset(); }, busy: () => !!active };
+}

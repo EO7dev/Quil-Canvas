@@ -24,7 +24,7 @@ export function agentSession(registry, selected, app, studio, options) {
     framework,
     liveAdapter: enabled(framework),
     enforced: false,
-    protocol: "0.11",
+    protocol: "0.12",
     scenarios: enabled(framework)
       ? { provider: "offline", reversible: true, maxDefinitions: 64 }
       : null,
