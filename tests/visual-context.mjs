@@ -58,8 +58,9 @@ for (const kind of ["base", "media"])
     if(kind==="media"){
       const width=live.getByLabel("Viewport width");
       await width.fill("768");await width.press("Tab");
-      await frame.getByText("Save").evaluate(el=>new Promise(resolve=>{
-        function ready(){if(innerWidth===768)resolve(true);else requestAnimationFrame(ready);}
+      await frame.getByText("Save").evaluate(()=>new Promise((resolve,reject)=>{
+        const until=performance.now()+3000;
+        function ready(){if(innerWidth===768)resolve(true);else if(performance.now()>until)reject(Error("viewport did not change"));else requestAnimationFrame(ready);}
         ready();
       }));
     }
@@ -220,4 +221,37 @@ test("inactive CSS Module rule cannot authorize a base write",async t=>{
   await live.locator(".visual-size [role=alert]").getByText(/activate/i).waitFor();
   assert.equal(await read(),css);
   assert.equal(await button("Across the product").count(),0);
+});
+
+test("a live hover condition may be edited with keyboard while pointer remains on the target; inactive hover cannot save",{timeout:90000},async t=>{
+  const css=".card {color:red}";
+  const {frame,live,read,button,page}=await setup(t,
+    "<main><article className={s.card}>Card</article></main>",
+    'import s from "./card.module.css";',css);
+  const card=frame.getByText("Card");
+  await card.click();
+  await live.getByLabel("Size property").selectOption("padding");
+  await live.getByLabel("New size in pixels").fill("24");
+  await live.getByLabel("Rule",{exact:true}).selectOption("hover");
+  await button("Choose where to apply").click();
+  await live.locator(".visual-size [role=alert]").waitFor();
+  assert.equal(await read(),css);
+  // Keyboard activation does not move the pointer from the preview. Use the
+  // real browser state, not a fabricated :hover rule or forced CSS match.
+  await card.hover();
+  assert.equal(await card.evaluate(el=>el.matches(":hover")),true);
+  await button("Choose where to apply").press("Enter");
+  await button("Across the product").waitFor();
+  await button("Across the product").press("Enter");
+  await button("Undo size change").waitFor();
+  assert.match(await read(),/\.card:hover \{ padding: 24px; \}/);
+  const fresh=await page.context().browser().newPage();
+  try{
+    await fresh.goto(new URL(await live.locator("iframe").getAttribute("src")).origin);
+    const el=fresh.locator("article");await el.waitFor();
+    assert.notEqual(await el.evaluate(n=>getComputedStyle(n).paddingTop),"24px");
+    await el.hover();assert.equal(await el.evaluate(n=>getComputedStyle(n).paddingTop),"24px");
+  }finally{await fresh.close();}
+  await button("Undo size change").click();await live.getByText("Change undone").waitFor();
+  assert.equal(await read(),css);
 });
