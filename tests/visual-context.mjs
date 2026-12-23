@@ -224,7 +224,7 @@ test("inactive CSS Module rule cannot authorize a base write",async t=>{
 });
 
 test("a live hover condition may be edited with keyboard while pointer remains on the target; inactive hover cannot save",{timeout:90000},async t=>{
-  const css=".card {color:red}";
+  const css=".card {color:red;width:160px;min-height:48px}";
   const {frame,live,read,button,page}=await setup(t,
     "<main><article className={s.card}>Card</article></main>",
     'import s from "./card.module.css";',css);
@@ -238,7 +238,16 @@ test("a live hover condition may be edited with keyboard while pointer remains o
   assert.equal(await read(),css);
   // Keyboard activation does not move the pointer from the preview. Use the
   // real browser state, not a fabricated :hover rule or forced CSS match.
-  await card.hover();
+  // Move through real screen coordinates inside the visible part of the
+  // iframe. Wait for Chromium's asynchronous hover style update, not an
+  // arbitrary sleep or a forced pseudo-state.
+  await card.hover({position:{x:12,y:12}});
+  await card.evaluate(el=>new Promise((resolve,reject)=>{
+    const deadline=performance.now()+2000;
+    const sample=()=>el.matches(":hover")?resolve(true):
+      performance.now()>deadline?reject(Error("Actual browser hover did not activate")):requestAnimationFrame(sample);
+    sample();
+  }));
   assert.equal(await card.evaluate(el=>el.matches(":hover")),true);
   await button("Choose where to apply").press("Enter");
   await button("Across the product").waitFor();

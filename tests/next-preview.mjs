@@ -63,20 +63,36 @@ for (const router of ["pages", "app"])
     assert.equal(await readFile(join(root,file),"utf8"),code.replace("<article>","<article style={{width: "+expected+"}}>"));
     // Next may replace the whole document during development updates.
     const until = Date.now() + 15000;
-    let width, typed;
+    const expectedCss=mode==="fixed"?"230px":mode==="relative"?"50%":"fit-content";
+    const valid=(sample)=>sample?.typed===expectedCss&&sample.width>0&&
+      (mode==="hug"?sample.width<400:Math.abs(sample.width-(mode==="fixed"?230:200))<=0.5);
+    let sample;
     do {
+      // CSS intent and geometry must be sampled from the same mounted
+      // element in the same browser task. Pages Router can reload the
+      // document between two independent Playwright requests.
+      sample=undefined;
       try {
-        const article=frame.locator("article");
-        width=(await article.boundingBox({timeout:1200}))?.width;
-        typed=await article.evaluate(el=>el.computedStyleMap().get("width").toString());
+        sample=await frame.locator("article").evaluate(el=>({
+          typed:el.computedStyleMap().get("width").toString(),
+          width:el.getBoundingClientRect().width
+        }),undefined,{timeout:1200});
       } catch (e) {
-        if (!/navigation|detached|Timeout/.test(e.message)) throw e;
+        if (!/navigation|detached|Timeout|Execution context was destroyed/.test(e.message)) throw e;
       }
-      if(typed!==(mode==="fixed"?"230px":mode==="relative"?"50%":"fit-content"))await page.waitForTimeout(100);
-    } while(typed!==(mode==="fixed"?"230px":mode==="relative"?"50%":"fit-content")&&Date.now()<until);
-    assert.equal(typed,mode==="fixed"?"230px":mode==="relative"?"50%":"fit-content");
-    if(mode!=="hug")assert.equal(width,mode==="fixed"?230:200);
-    else assert.ok(width>0&&width<400);
+      if(!valid(sample))await page.waitForTimeout(100);
+    } while(!valid(sample)&&Date.now()<until);
+    assert.ok(valid(sample),JSON.stringify(sample));
+    const fresh=await page.context().browser().newPage();
+    try{
+      const src=await live.locator("iframe").getAttribute("src");
+      await fresh.goto(new URL(src).origin);
+      const result=await fresh.locator("article").evaluate(el=>({
+        typed:el.computedStyleMap().get("width").toString(),
+        width:el.getBoundingClientRect().width
+      }));
+      assert.ok(valid(result),JSON.stringify(result));
+    }finally{await fresh.close();}
     await button("Undo size change").click();
     await live.getByText("Change undone").waitFor();
     assert.equal(await readFile(join(root,file),"utf8"),code);

@@ -34,7 +34,7 @@ test("sizing intent never silently converts units and grid alignment requires sp
 test("layout probes simulate and restore actual rendered geometry without source or style writes",async t=>{
   const f=await fixture(t);
   await f.write("main.jsx",'import React from "react";import {createRoot} from "react-dom/client";import "./app.css";createRoot(document.getElementById("root")).render(<main><article style={{width:100}}>Card</article><aside>Peer</aside></main>)');
-  await f.write("app.css","main{display:flex;width:360px;gap:10px}article{box-sizing:border-box;max-width:160px;flex:none;padding:4px}aside{width:80px;flex:none}");
+  await f.write("app.css","main{display:flex;width:360px;gap:10px}article{box-sizing:border-box;min-width:0;max-width:160px;flex:none;padding:4px}aside{width:80px;flex:none}");
   const { runtime, frame, live, launch, errors, button }=await studio(t,f.root);
   // The review button is rendered only after the project selection RPC settles.
   await button("Review dev").waitFor();
@@ -51,6 +51,8 @@ test("layout probes simulate and restore actual rendered geometry without source
   assert.equal(context.sourceEditable,false);
   assert.equal(context.constraints.length,4);
   const bounds=await runtime.agent("get_layout_constraints",{instance,property:"width"});
+  assert.equal(bounds.constraints[0].basis,"bounded");
+  assert.equal(bounds.constraints[0].min,8);
   assert.equal(bounds.constraints[0].max,160);
   const result=await runtime.agent("assess_layout_change",{instance,property:"width",value:130});
   assert.equal(result.assessment.measurement,"simulated");
@@ -68,6 +70,22 @@ test("layout probes simulate and restore actual rendered geometry without source
     assert.equal(sized.assessment.measurement,"simulated");
     assert.deepEqual(await snapshot(),before);
   }
+  // An automatic flex minimum depends on content; never invent a finite
+  // bound for it. Still prove the independently authored max through the
+  // actual browser candidate and restore the original layout.
+  await card.evaluate(el=>{el.style.minWidth="auto";});
+  const dynamicBefore=await snapshot();
+  const dynamic=await runtime.agent("get_layout_constraints",{instance,property:"width"});
+  assert.equal(dynamic.constraints[0].basis,"dynamic");
+  assert.equal(dynamic.constraints[0].min,null);
+  assert.equal(dynamic.constraints[0].max,null);
+  const dynamicClamp=await runtime.agent("assess_layout_change",{instance,property:"width",value:200});
+  assert.equal(dynamicClamp.assessment.measurement,"simulated");
+  assert.equal(dynamicClamp.assessment.measured,160);
+  assert.ok(dynamicClamp.assessment.issues.includes("clamped"));
+  assert.deepEqual(await snapshot(),dynamicBefore);
+  await card.evaluate(el=>el.style.removeProperty("min-width"));
+  assert.deepEqual(await snapshot(),before);
   const observed=await runtime.agent("verify_layout",{instance,property:"width",value:130});
   assert.equal(observed.assessment.measurement,"observed");
   assert.equal(observed.assessment.measured,100);
