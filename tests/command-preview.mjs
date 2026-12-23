@@ -115,6 +115,19 @@ async function setup(t) {
   const padding = () =>
     card.evaluate((node) => getComputedStyle(node).paddingTop);
   const sheets = () => card.evaluate(() => document.adoptedStyleSheets.length);
+  const render = (proof, value) =>
+    page.evaluate(
+      ({ proof, value }) =>
+        window.paddingBridge.inspection.verifyRender({
+          ...proof.target,
+          external: proof.external,
+          tag: proof.tag,
+          context: { kind: "base" },
+          property: "padding",
+          value,
+        }),
+      { proof, value },
+    );
   const unchanged = async () => {
     assert.equal(await readFile(join(root, "main.jsx"), "utf8"), source);
     assert.equal(await readFile(join(root, "card.module.css"), "utf8"), css);
@@ -133,6 +146,7 @@ async function setup(t) {
     command,
     padding,
     sheets,
+    render,
     unchanged,
   };
 }
@@ -173,6 +187,7 @@ test(
     assert.equal(await f.padding(), last + "px");
     assert.equal(await f.sheets(), 1);
     assert.equal(await f.card.getAttribute("style"), f.inline);
+    assert.equal((await f.render(begun.value.proof, last)).error.code, "BUSY");
     assert.equal(
       (
         await f.command({
@@ -212,6 +227,11 @@ test(
     assert.equal(await f.padding(), "8px");
     assert.equal(await f.sheets(), 0);
     assert.equal(await f.card.getAttribute("style"), f.inline);
+    assert.equal(
+      (await f.render(finished.value.proof, last)).value,
+      "different",
+    );
+    assert.equal((await f.render(finished.value.proof, 8)).value, "matched");
     const proof = await f.page.evaluate(
       (instance) => window.paddingBridge.inspection.visual(instance, "padding"),
       f.instance,
@@ -228,6 +248,33 @@ test(
       "STALE_TARGET",
     );
     assert.equal((await f.command({ action: "cancel", command })).ok, true);
+    const legacy = randomUUID();
+    const applied = await f.page.evaluate(
+      (command) =>
+        window.paddingBridge.preview({
+          command,
+          sequence: 1,
+          target: window.paddingSelection.observation.target,
+          change: { property: "padding", px: 24 },
+          sourcePreview: "",
+        }),
+      legacy,
+    );
+    assert.equal(applied.ok, true, JSON.stringify(applied));
+    assert.equal(await f.padding(), "24px");
+    assert.equal((await f.render(finished.value.proof, 24)).error.code, "BUSY");
+    assert.equal(
+      (
+        await f.page.evaluate(
+          (command) => window.paddingBridge.clearPreview(command),
+          legacy,
+        )
+      ).ok,
+      true,
+    );
+    assert.equal((await f.render(finished.value.proof, 24)).value, "different");
+    assert.equal((await f.render(finished.value.proof, 8)).value, "matched");
+    assert.equal(await f.card.getAttribute("style"), f.inline);
     await f.unchanged();
   },
 );
@@ -238,10 +285,12 @@ test(
   async (t) => {
     const f = await setup(t),
       command = randomUUID();
-    assert.equal(
-      (await f.command({ action: "begin", command, instance: f.instance })).ok,
-      true,
-    );
+    const begun = await f.command({
+      action: "begin",
+      command,
+      instance: f.instance,
+    });
+    assert.equal(begun.ok, true, JSON.stringify(begun));
     assert.equal(
       (await f.command({ action: "update", command, sequence: 1, value: 24 }))
         .ok,
@@ -407,15 +456,19 @@ test(
       .evaluate((node) => {
         node.style.width = "500px";
       });
-    await f.card.evaluate(() => new Promise((resolve, reject) => {
-      const deadline = performance.now() + 3000;
-      function resized() {
-        if (innerWidth === 500) resolve(true);
-        else if (performance.now() > deadline) reject(Error("Viewport did not resize"));
-        else requestAnimationFrame(resized);
-      }
-      resized();
-    }));
+    await f.card.evaluate(
+      () =>
+        new Promise((resolve, reject) => {
+          const deadline = performance.now() + 3000;
+          function resized() {
+            if (innerWidth === 500) resolve(true);
+            else if (performance.now() > deadline)
+              reject(Error("Viewport did not resize"));
+            else requestAnimationFrame(resized);
+          }
+          resized();
+        }),
+    );
     await rejected(viewport);
     const selection = await begin();
     await f.page.evaluate(() => window.paddingBridge.inspection.select(null));
@@ -427,15 +480,68 @@ test(
 );
 
 test(
-  "unconfirmed restoration blocks editing and explicit cancel can recover only the owned sheet",
+  "real pointer entry invalidates a frozen no-hover padding draft without changing source",
   { timeout: 90000 },
   async (t) => {
     const f = await setup(t),
       command = randomUUID();
     assert.equal(
-      (await f.command({ action: "begin", command, instance: f.instance })).ok,
+      await f.card.evaluate((node) => node.matches(":scope:hover")),
+      false,
+    );
+    const begun = await f.command({
+      action: "begin",
+      command,
+      instance: f.instance,
+    });
+    assert.equal(begun.ok, true, JSON.stringify(begun));
+    assert.equal(begun.value.proof.activeStates.includes("hover"), false);
+    assert.equal(
+      (await f.command({ action: "update", command, sequence: 1, value: 24 }))
+        .ok,
       true,
     );
+    assert.equal(await f.padding(), "24px");
+    await f.card.hover({ position: { x: 2, y: 2 } });
+    assert.equal(
+      await f.card.evaluate((node) => node.matches(":scope:hover")),
+      true,
+    );
+    const update = await f.command({
+      action: "update",
+      command,
+      sequence: 2,
+      value: 28,
+    });
+    assert.equal(update.ok, false);
+    assert.equal(update.error.code, "STALE_TARGET");
+    const finish = await f.command({ action: "finish", command, sequence: 1 });
+    assert.equal(finish.ok, false);
+    assert.equal(finish.error.code, "STALE_TARGET");
+    assert.equal((await f.command({ action: "cancel", command })).ok, true);
+    assert.equal(await f.padding(), "8px");
+    assert.equal(await f.sheets(), 0);
+    assert.equal(await f.card.getAttribute("style"), f.inline);
+    assert.equal(
+      await f.card.evaluate((node) => node.matches(":scope:hover")),
+      true,
+    );
+    await f.unchanged();
+  },
+);
+
+test(
+  "unconfirmed restoration blocks editing and explicit cancel can recover only the owned sheet",
+  { timeout: 90000 },
+  async (t) => {
+    const f = await setup(t),
+      command = randomUUID();
+    const begun = await f.command({
+      action: "begin",
+      command,
+      instance: f.instance,
+    });
+    assert.equal(begun.ok, true, JSON.stringify(begun));
     assert.equal(
       (await f.command({ action: "update", command, sequence: 1, value: 24 }))
         .ok,
@@ -472,6 +578,10 @@ test(
       f.instance,
     );
     assert.equal(denied.error.code, "RESET_FAILED");
+    assert.equal(
+      (await f.render(begun.value.proof, 24)).error.code,
+      "RESET_FAILED",
+    );
     await f.card.evaluate(() => {
       delete document.adoptedStyleSheets;
     });

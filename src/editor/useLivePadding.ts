@@ -12,8 +12,12 @@ type History = { undo: number; redo: number };
 type Pending = "capabilities" | "begin" | "commit" | "cancel" | "undo" | "redo" | "status" | "verifyAgain";
 const saved = (r?: LiveCommandResult) =>
   r?.state === "verified" || r?.state === "saved-unverified";
+const restorationPending = (r?: LiveCommandResult) =>
+  r?.state === "rejected" && r.error.code === "RESET_FAILED";
+const historyRecovery = (r?: LiveCommandResult) =>
+  r?.state === "saved-unverified" && r.error?.code === "RECOVERY_REQUIRED";
 const terminal = (r?: LiveCommandResult) =>
-  saved(r) || r?.state === "unchanged" || r?.state === "rejected";
+  saved(r) || r?.state === "unchanged" || (r?.state === "rejected" && !restorationPending(r));
 const valid = (text: string) => /^\d{1,5}$/.test(text) && Number(text) <= 10000;
 
 /** Owns the command outside the keyed inspector. A lost response is recovered
@@ -67,16 +71,23 @@ export function useLivePadding({ api, session, identity, instance, onSaved }: {
     if (mounted.current) showError(text);
   }
   function accept(value: LiveCommandResult, expected?: string) {
-    if (!mounted.current || (expected && command.current !== expected)) return;
-    if ("command" in value && value.command !== command.current) return;
+    if (!mounted.current || (expected && command.current !== expected)) return false;
+    if ("command" in value && value.command !== command.current) return false;
     // A delayed update/status response cannot reopen a completed command.
-    if (expected && terminal(latest.current) && !terminal(value)) return;
+    if (expected && terminal(latest.current) && !terminal(value)) return false;
+    if (restorationPending(latest.current) && ["preparing", "editing", "saving", "verifying"].includes(value.state)) return false;
+    // Status snapshots may arrive after a newer command phase. Preparation
+    // carries no value or instance, and cannot replace an acknowledged draft.
+    const phase = latest.current?.state;
+    if (value.state === "preparing" && phase && !["available", "preparing"].includes(phase)) return false;
+    if (value.state === "editing" && ["saving", "verifying", "uncertain"].includes(phase ?? "")) return false;
+    if (value.state === "saving" && ["verifying", "uncertain"].includes(phase ?? "")) return false;
     if (value.state === "editing" || value.state === "saving" || value.state === "verifying") {
       if (acknowledgedCommand.current === value.command) {
-        if (value.sequence < acknowledged.current) return;
+        if (value.sequence < acknowledged.current) return false;
         if (value.sequence === acknowledged.current && value.value !== acknowledgedValue.current) {
           lost(value.command, "The preview returned conflicting values for the same update.");
-          return;
+          return false;
         }
       } else {
         acknowledgedCommand.current = value.command;
@@ -87,6 +98,7 @@ export function useLivePadding({ api, session, identity, instance, onSaved }: {
     show(value);
     showHistory(value.history);
     setUncertain(value.state === "uncertain");
+    if (value.state === "preparing") showOperation(value.intent);
     if (value.state === "editing" || value.state === "saving" || value.state === "verifying") {
       acknowledged.current = Math.max(acknowledged.current, value.sequence);
       nextSequence.current = Math.max(nextSequence.current, value.sequence);
@@ -94,20 +106,37 @@ export function useLivePadding({ api, session, identity, instance, onSaved }: {
       owner.current = value.instance;
       if (!draftNow.current) setDraft(String(value.value));
     }
-    if (value.state === "rejected" || value.state === "uncertain") {
+    if (value.state === "rejected" || value.state === "uncertain" ||
+        (value.state === "saved-unverified" && value.error)) {
       queued.current = undefined;
-      message(value.error.message + " " + value.error.nextAction);
+      message(value.error!.message + " " + value.error!.nextAction);
     } else message("");
     if ((value.state === "verified" || value.state === "saved-unverified") &&
         !notifiedReceipts.current.has(value.receipt.transaction)) {
       notifiedReceipts.current.add(value.receipt.transaction);
+      showOperation(value.receipt.intent);
       savedCallback.current();
     }
+    return true;
   }
   async function send(input: LiveCommandRequest) {
     if (!api.command) return null;
     try { return await api.command(session, JSON.stringify(input)); }
     catch { return null; }
+  }
+  function refusedStart(response: Awaited<ReturnType<typeof send>>) {
+    // These explicit refusals occur before a new command is registered. A
+    // transport failure still keeps its ID for read-only status recovery.
+    if (!response || response.ok || !["BUSY", "STALE_TARGET", "INVALID_INPUT", "ID_REUSED", "PROJECT_INVALID", "SELECT_PROJECT", "OUTSIDE_ROOT"].includes(response.error.code)) return false;
+    if (terminal(latest.current)) return true;
+    if (restorationPending(latest.current)) return false;
+    command.current = undefined;
+    latest.current = undefined;
+    show(undefined);
+    cancelRequested.current = commitSent.current = false;
+    setUncertain(false);
+    message(response.error.message + " " + response.error.nextAction);
+    return true;
   }
   function lost(id: string, text: string) {
     if (command.current !== id || terminal(latest.current)) return;
@@ -129,8 +158,8 @@ export function useLivePadding({ api, session, identity, instance, onSaved }: {
           : "The adjustment status is unavailable. Check status again before continuing.");
         return;
       }
-      accept(response.value, id);
-      if (response.value.state === "editing" && !pendingNow.current) {
+      const accepted = accept(response.value, id);
+      if (accepted && response.value.state === "editing" && !pendingNow.current) {
         commitSent.current = false;
         cancelRequested.current = false;
       }
@@ -139,9 +168,14 @@ export function useLivePadding({ api, session, identity, instance, onSaved }: {
     try { await work; } finally { if (recovering.current === work) recovering.current = undefined; }
   }
   async function prepare(target: string) {
-    if (!api.command || pendingNow.current ||
+    if (!api.command || pendingNow.current || historyRecovery(latest.current) ||
         (command.current && !terminal(latest.current) && latest.current?.state !== "available")) return;
     const token = ++epoch.current, captured = identityNow.current;
+    command.current = undefined;
+    latest.current = undefined;
+    show(undefined);
+    cancelRequested.current = commitSent.current = false;
+    setUncertain(false);
     setPending("capabilities");
     message("");
     const response = await send({ action: "capabilities", instance: target, property: "padding", context: { kind: "base" } });
@@ -185,8 +219,9 @@ export function useLivePadding({ api, session, identity, instance, onSaved }: {
     message("");
     const response = await send({ action: "begin", command: id, capability: available.capability, scope });
     if (command.current !== id || !mounted.current) return;
-    setPending(undefined);
+    if (pendingNow.current === "begin") setPending(undefined);
     if (!response?.ok) {
+      if (refusedStart(response)) return;
       lost(id, response && !response.ok ? response.error.message : "The preview response was lost.");
       return;
     }
@@ -271,7 +306,9 @@ export function useLivePadding({ api, session, identity, instance, onSaved }: {
     }
     const id = command.current;
     // Cancellation cannot promise that a persistence operation was stopped.
-    if (commitSent.current || ["saving", "verifying", "uncertain"].includes(latest.current?.state ?? "")) {
+    if (!restorationPending(latest.current) && (commitSent.current ||
+        ["saving", "verifying", "uncertain"].includes(latest.current?.state ?? "") ||
+        (latest.current?.state === "preparing" && latest.current.intent !== "edit"))) {
       await recover();
       return;
     }
@@ -280,7 +317,6 @@ export function useLivePadding({ api, session, identity, instance, onSaved }: {
     queued.current = undefined;
     const work = (async () => {
       if (pumping.current) await pumping.current;
-      if (pendingNow.current === "begin") return; // begin observes cancelRequested before returning
       setPending("cancel");
       const response = await send({ action: "cancel", command: id });
       if (command.current !== id || !mounted.current) return;
@@ -294,8 +330,8 @@ export function useLivePadding({ api, session, identity, instance, onSaved }: {
     }
   }
   async function beforeChange() {
-    if (pendingNow.current || uncertainNow.current ||
-        ["editing", "available", "saving", "verifying", "uncertain"].includes(latest.current?.state ?? "")) {
+    if (pendingNow.current || uncertainNow.current || restorationPending(latest.current) ||
+        ["preparing", "editing", "available", "saving", "verifying", "uncertain"].includes(latest.current?.state ?? "")) {
       await cancel();
       return !pendingNow.current && !uncertainNow.current &&
         (!latest.current || terminal(latest.current));
@@ -303,8 +339,8 @@ export function useLivePadding({ api, session, identity, instance, onSaved }: {
     return true;
   }
   async function moveHistory(action: "undo" | "redo") {
-    if (pendingNow.current || finishing.current || uncertainNow.current ||
-        ["editing", "available", "saving", "verifying", "uncertain"].includes(latest.current?.state ?? "")) return;
+    if (pendingNow.current || finishing.current || uncertainNow.current || restorationPending(latest.current) || historyRecovery(latest.current) ||
+        ["preparing", "editing", "available", "saving", "verifying", "uncertain"].includes(latest.current?.state ?? "")) return;
     const id = crypto.randomUUID();
     command.current = id;
     owner.current = undefined;
@@ -320,12 +356,14 @@ export function useLivePadding({ api, session, identity, instance, onSaved }: {
     const response = await send({ action, command: id });
     if (command.current !== id || !mounted.current) return;
     setPending(undefined);
-    if (!response?.ok) lost(id, "The history reply was lost. Its outcome is unknown.");
+    if (!response?.ok) {
+      if (!refusedStart(response)) lost(id, "The history reply was lost. Its outcome is unknown.");
+    }
     else accept(response.value, id);
   }
   async function verifyAgain() {
     const id = command.current;
-    if (!id || !saved(latest.current) || pendingNow.current) return;
+    if (!id || !saved(latest.current) || historyRecovery(latest.current) || pendingNow.current) return;
     setPending("verifyAgain");
     const response = await send({ action: "verifyAgain", command: id });
     if (command.current !== id || !mounted.current) return;
@@ -351,13 +389,14 @@ export function useLivePadding({ api, session, identity, instance, onSaved }: {
       ++epoch.current;
       queued.current = undefined;
       cancelRequested.current = true;
-      if (command.current && !commitSent.current && !terminal(latest.current))
+      if (command.current && (restorationPending(latest.current) || (!commitSent.current && !terminal(latest.current))))
         void send({ action: "cancel", command: command.current });
     };
   }, [api, session]);
   useEffect(() => {
     if (ownerIdentity.current && ownerIdentity.current !== identity &&
-        (latest.current?.state === "editing" || latest.current?.state === "available")) {
+        (latest.current?.state === "editing" || latest.current?.state === "available" ||
+          (latest.current?.state === "preparing" && latest.current.intent === "edit"))) {
       const id = command.current;
       void cancel().then(() => {
         if (command.current === id && latest.current?.state === "unchanged")
@@ -366,7 +405,7 @@ export function useLivePadding({ api, session, identity, instance, onSaved }: {
     }
   }, [identity]);
   useEffect(() => {
-    if (!uncertain && result?.state !== "saving" && result?.state !== "verifying" && result?.state !== "uncertain") return;
+    if (!uncertain && result?.state !== "preparing" && result?.state !== "saving" && result?.state !== "verifying" && result?.state !== "uncertain") return;
     let stopped = false;
     const id = command.current;
     void (async () => {
@@ -382,18 +421,25 @@ export function useLivePadding({ api, session, identity, instance, onSaved }: {
 
   const available = result?.state === "available" ? result : undefined;
   const editing = result?.state === "editing" && !uncertain && !pending && !draining;
-  const locked = !!pending || uncertain || draining ||
-    ["available", "editing", "saving", "verifying", "uncertain"].includes(result?.state ?? "");
+  const restoring = restorationPending(result);
+  const recoveryRequired = historyRecovery(result);
+  const locked = !!pending || uncertain || draining || restoring || recoveryRequired ||
+    ["available", "preparing", "editing", "saving", "verifying", "uncertain"].includes(result?.state ?? "");
   const recoveredElsewhere = editing && owner.current !== instance;
   const historyPrefix = operation === "undo" ? "Padding undone" : operation === "redo" ? "Padding redone" : "Saved padding";
   const status = pending === "capabilities" ? "Checking padding controls…"
-    : pending === "begin" ? "Preparing live padding…"
-    : pending === "commit" || pending === "undo" || pending === "redo" || result?.state === "saving" ? "Saving padding…"
     : pending === "cancel" ? "Restoring padding…"
-    : draining ? "Finishing the latest preview…"
     : uncertain || result?.state === "uncertain" ? "Adjustment outcome unknown. Check status before continuing."
+    : restoring ? "Padding restoration is unconfirmed. Retry restoring before continuing."
+    : pending === "begin" ? "Preparing live padding…"
+    : result?.state === "preparing" ? result.intent === "edit" ? "Preparing live padding…" : result.intent === "undo" ? "Preparing padding undo…" : "Preparing padding redo…"
+    : pending === "undo" ? "Applying padding undo…"
+    : pending === "redo" ? "Applying padding redo…"
+    : pending === "commit" || result?.state === "saving" ? "Saving padding…"
+    : draining ? "Finishing the latest preview…"
     : result?.state === "verifying" ? "Checking the saved padding…"
     : result?.state === "verified" ? historyPrefix + " · Live value matches"
+    : recoveryRequired ? historyPrefix + " · History recovery required"
     : result?.state === "saved-unverified" ? historyPrefix + (result.verification === "different" ? " · Live value differs" : " · Render unverified")
     : result?.state === "unchanged" ? result.reason === "cancel" ? "Padding adjustment cancelled" : "Padding unchanged"
     : result?.state === "editing" ? recoveredElsewhere ? "Recovered adjustment. Select its element or cancel before continuing." : "Live preview · changes are not saved"
@@ -404,7 +450,10 @@ export function useLivePadding({ api, session, identity, instance, onSaved }: {
     pending, locked, editing: editing && !recoveredElsewhere, owner: owner.current,
     value: valid(draft) ? Number(draft) : acknowledgedValue.current,
     valid: valid(draft), visible: !!result || !!pending || !!error || uncertain,
-    recoverable: uncertain || result?.state === "saving" || result?.state === "verifying" || result?.state === "uncertain",
+    restoring, recoveryRequired,
+    cancellable: restoring || (!recoveryRequired && !commitSent.current && !["saving", "verifying", "uncertain"].includes(result?.state ?? "") &&
+      !(result?.state === "preparing" && result.intent !== "edit")),
+    recoverable: restoring || recoveryRequired || uncertain || result?.state === "preparing" || result?.state === "saving" || result?.state === "verifying" || result?.state === "uncertain",
     prepare, begin, change, nudge, commit, cancel, recover, beforeChange,
     undo: () => moveHistory("undo"), redo: () => moveHistory("redo"), verifyAgain,
   };

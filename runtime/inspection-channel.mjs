@@ -143,7 +143,15 @@ const tools = {
 // One outstanding query with a unique reply token. A waiting browser poll
 // does not take the mutation lock or block runtime status and shutdown.
 export function inspectionChannel() {
-  let poll, job;
+  let poll, job, resetting = false;
+  const commands = [];
+  function nextCommand() {
+    if (job || resetting || !commands.length) return;
+    const next = commands.shift();
+    clearTimeout(next.timer);
+    try { ask(...next.args).then(next.resolve, next.fail); }
+    catch (error) { next.fail(error); nextCommand(); }
+  }
   function dispatch() {
     if (job && !job.sent && poll?.session === job.session) {
       job.sent = true;
@@ -151,8 +159,31 @@ export function inspectionChannel() {
     }
   }
   function reset() {
+    resetting = true;
+    for (const next of commands.splice(0)) {
+      clearTimeout(next.timer);
+      next.fail(Object.assign(Error("STALE_TARGET"), {reason:"STALE_TARGET"}));
+    }
     job?.finish("STALE_TARGET");
     poll?.finish(null);
+    resetting = false;
+  }
+  // Existing read callers retain their bounded BUSY semantics. A command
+  // waits for an already dispatched read instead of mistaking contention for
+  // a failed preview/restoration. Once queued it gets the next channel slot.
+  function askCommand(...args) {
+    if (commands.length >= 8) reject("BUSY");
+    return new Promise((resolve, fail) => {
+      const next = {args,resolve,fail};
+      next.timer = setTimeout(() => {
+        const index = commands.indexOf(next);
+        if (index < 0) return;
+        commands.splice(index,1);
+        fail(Object.assign(Error("TIMEOUT"), {reason:"TIMEOUT"}));
+      },5000);
+      commands.push(next);
+      nextCommand();
+    });
   }
   function ask(session, tool, instance, scenario, mapping, layout, command, check) {
     if (!Object.hasOwn(tools, tool)) reject("UNSUPPORTED");
@@ -186,6 +217,7 @@ export function inspectionChannel() {
         job = undefined;
         if (code) fail(Object.assign(Error(code), { reason: code }));
         else resolve(value);
+        nextCommand();
       }
       job = { query, session, finish, sent: false };
       dispatch();
@@ -253,5 +285,5 @@ export function inspectionChannel() {
     }
     return null;
   }
-  return { ask, reset, exchange };
+  return { ask, askCommand, reset, exchange };
 }

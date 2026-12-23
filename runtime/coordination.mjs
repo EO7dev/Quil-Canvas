@@ -51,36 +51,61 @@ function journal(root, state) {
   const pending = join(dir, "pending.json");
   function readEntry(file) {
     const stat = lstatSync(file);
-    if (!stat.isFile() || stat.nlink !== 1 || stat.size > 1048576 || realpathSync(file) !== file)
+    if (
+      !stat.isFile() ||
+      stat.nlink !== 1 ||
+      stat.size > 1048576 ||
+      realpathSync(file) !== file
+    )
       reject("RECOVERY_REQUIRED");
     let entry;
-    try { entry = JSON.parse(readFileSync(file, "utf8")); }
-    catch { reject("RECOVERY_REQUIRED"); }
-    if (!entry || entry.root !== hash(root) ||
-        typeof entry.change !== "string" || !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(entry.change) ||
-        !Number.isSafeInteger(entry.pid) || entry.pid < 1 ||
-        !safe(entry.path) || !authored.test(entry.path) ||
-        ![entry.before, entry.after].every((v) => typeof v === "string" && /^[a-f0-9]{64}$/.test(v)) ||
-        entry.before === entry.after)
+    try {
+      entry = JSON.parse(readFileSync(file, "utf8"));
+    } catch {
+      reject("RECOVERY_REQUIRED");
+    }
+    if (
+      !entry ||
+      entry.root !== hash(root) ||
+      typeof entry.change !== "string" ||
+      !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(entry.change) ||
+      !Number.isSafeInteger(entry.pid) ||
+      entry.pid < 1 ||
+      !safe(entry.path) ||
+      !authored.test(entry.path) ||
+      ![entry.before, entry.after].every(
+        (v) => typeof v === "string" && /^[a-f0-9]{64}$/.test(v),
+      ) ||
+      entry.before === entry.after
+    )
       reject("RECOVERY_REQUIRED");
     if (entry.liveCommand !== undefined) {
       const parsed = commandJournalSchema.safeParse(entry.liveCommand);
-      if (!parsed.success || !safe(parsed.data.binding.owner) ||
-          (parsed.data.binding.parent && !safe(parsed.data.binding.parent.path)) ||
-          parsed.data.dependencies.some((d) => !safe(d.path) || !authored.test(d.path)))
+      if (
+        !parsed.success ||
+        !safe(parsed.data.binding.owner) ||
+        (parsed.data.binding.parent &&
+          !safe(parsed.data.binding.parent.path)) ||
+        parsed.data.dependencies.some(
+          (d) => !safe(d.path) || !authored.test(d.path),
+        )
+      )
         reject("RECOVERY_REQUIRED");
       entry.liveCommand = parsed.data;
     }
     return entry;
   }
   function entries() {
-    const files = readdirSync(dir).filter((name) => /^[0-9a-f-]{36}-(?:saved|unchanged)\.json$/.test(name));
+    const files = readdirSync(dir).filter((name) =>
+      /^[0-9a-f-]{36}-(?:saved|unchanged)\.json$/.test(name),
+    );
     if (files.length > 4096) reject("RECOVERY_REQUIRED");
     const results = [];
     for (const name of files) {
       const entry = readEntry(join(dir, name));
       const outcome = name.endsWith("-saved.json") ? "saved" : "unchanged";
-      if (name !== entry.change + "-" + outcome + ".json") reject("RECOVERY_REQUIRED");
+      if (name !== entry.change + "-" + outcome + ".json")
+        reject("RECOVERY_REQUIRED");
       if (entry.liveCommand) results.push({ ...entry, outcome });
     }
     if (existsSync(pending)) {
@@ -125,7 +150,10 @@ function journal(root, state) {
     settle,
     entries,
     outcome(change) {
-      if (typeof change !== "string" || !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(change))
+      if (
+        typeof change !== "string" ||
+        !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(change)
+      )
         reject("INVALID_INPUT");
       for (const outcome of ["saved", "unchanged"]) {
         const file = join(dir, change + "-" + outcome + ".json");
@@ -193,7 +221,10 @@ export function coordinator(
     } else if (owner?.project === selected()) reject("BUSY");
   }
   function claim(command) {
-    if (typeof command !== "string" || !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(command))
+    if (
+      typeof command !== "string" ||
+      !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(command)
+    )
       reject("INVALID_INPUT");
     const l = lease();
     if (owner) {
@@ -201,14 +232,16 @@ export function coordinator(
       reject("BUSY");
     }
     for (const [key, item] of held) {
-      if (item.expires <= now() || item.project !== selected()) held.delete(key);
+      if (item.expires <= now() || item.project !== selected())
+        held.delete(key);
       else reject("BUSY");
     }
     owner = { command, project: l.catalog.id };
   }
   function release(command) {
     if (owner?.command !== command) return;
-    for (const [key, item] of held) if (item.owner === command) held.delete(key);
+    for (const [key, item] of held)
+      if (item.owner === command) held.delete(key);
     owner = undefined;
   }
   function begin(path, revision, command) {
@@ -263,10 +296,17 @@ export function coordinator(
       let liveCommand;
       if (metadata !== undefined) {
         const parsed = commandJournalSchema.safeParse(metadata);
-        if (!parsed.success || !command || parsed.data.command !== command ||
-            !safe(parsed.data.binding.owner) ||
-            (parsed.data.binding.parent && !safe(parsed.data.binding.parent.path)) ||
-            parsed.data.dependencies.some((d) => !safe(d.path) || !authored.test(d.path)))
+        if (
+          !parsed.success ||
+          !command ||
+          parsed.data.command !== command ||
+          !safe(parsed.data.binding.owner) ||
+          (parsed.data.binding.parent &&
+            !safe(parsed.data.binding.parent.path)) ||
+          parsed.data.dependencies.some(
+            (d) => !safe(d.path) || !authored.test(d.path),
+          )
+        )
           reject("INVALID_PATCH");
         liveCommand = parsed.data;
       }
@@ -284,7 +324,7 @@ export function coordinator(
       // Studio visual edits supply an internal layout guard. Agent callers
       // cannot submit a function or obtain visual authorization. A failed
       // guard consumes the reservation before any journal or source write.
-      if(guard)await guard();
+      if (guard) await guard();
       authorizeOwner(command);
       return await registry.trackWrite(project, () => {
         authorizeOwner(command);
@@ -297,9 +337,15 @@ export function coordinator(
         if (liveCommand) {
           const beforeText = readFileSync(original.file, "utf8");
           const p = liveCommand.patch;
-          if (hash(beforeText) !== item.revision ||
-              beforeText.slice(p.start, p.start + p.expected.length) !== p.expected ||
-              beforeText.slice(0, p.start) + p.replacement + beforeText.slice(p.start + p.expected.length) !== content)
+          if (
+            hash(beforeText) !== item.revision ||
+            beforeText.slice(p.start, p.start + p.expected.length) !==
+              p.expected ||
+            beforeText.slice(0, p.start) +
+              p.replacement +
+              beforeText.slice(p.start + p.expected.length) !==
+              content
+          )
             reject("INVALID_PATCH");
         }
         const stage = join(dirname(original.file), ".quil-" + change + ".tmp");

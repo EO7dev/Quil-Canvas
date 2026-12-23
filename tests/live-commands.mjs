@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import { mkdtemp, readFile, readdir, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fixture, studio } from "./live-support.mjs";
 
@@ -13,6 +14,12 @@ function commandRequest(request) {
   const data = request.postDataJSON();
   if (!Array.isArray(data) || data[0] !== "command") return null;
   return { request, tuple: data, payload: JSON.parse(data[2]) };
+}
+function inspectionReply(request) {
+  if (request.method() !== "POST" || !request.url().endsWith("/rpc")) return null;
+  const data = request.postDataJSON();
+  if (!Array.isArray(data) || data[0] !== "inspection" || data[2] === "poll") return null;
+  return JSON.parse(data[2]);
 }
 async function responseFor(app, action, act) {
   const pending = app.page.waitForResponse((response) => commandRequest(response.request())?.payload.action === action);
@@ -28,7 +35,9 @@ async function setup(t, source = main, extra = {}) {
   await f.write("main.jsx", source);
   await f.write("app.css", css);
   for (const [name, text] of Object.entries(extra)) await f.write(name, text);
-  const app = await studio(t, f.root);
+  const state = await mkdtemp(join(tmpdir(), "quil-command-history-"));
+  t.after(() => rm(state, { recursive: true, force: true }));
+  const app = await studio(t, f.root, { state });
   const commands = [];
   app.page.on("request", (request) => {
     const item = commandRequest(request);
@@ -58,7 +67,7 @@ async function setup(t, source = main, extra = {}) {
       payload,
     });
   };
-  return { ...app, f, commands, panel, field, read, origin, rpc };
+  return { ...app, f, state, commands, panel, field, read, origin, rpc };
 }
 async function begin(app, scope = "This instance") {
   await app.live.getByLabel("Size property").selectOption("padding");
@@ -93,7 +102,7 @@ async function settled(app, command) {
   do {
     result = await app.rpc({ action: "status", command });
     assert.equal(result.ok, true, JSON.stringify(result.error));
-    if (!["editing", "saving", "verifying"].includes(result.value.state)) return result.value;
+    if (!["preparing", "editing", "saving", "verifying"].includes(result.value.state)) return result.value;
     await new Promise((resolve) => setTimeout(resolve, 100));
   } while (Date.now() < end);
   assert.fail("command did not settle: " + JSON.stringify(result));
@@ -110,7 +119,7 @@ async function reloadValues(app, path) {
   try {
     await page.goto(app.origin + path);
     await page.locator("article").first().waitFor();
-    return page.locator("article").evaluateAll((nodes) => nodes.map((node) => Number.parseFloat(getComputedStyle(node).paddingTop)));
+    return await page.locator("article").evaluateAll((nodes) => nodes.map((node) => Number.parseFloat(getComputedStyle(node).paddingTop)));
   } finally { await page.close(); }
 }
 
@@ -201,7 +210,29 @@ for (const [kind, zoom] of [["scrubber", 1], ["handle", 1], ["handle", 0.5]]) {
     await rendered(app, [16, 24, 8]);
     assert.equal(await app.read(), main);
     assert.equal(await app.read("Card.jsx"), component);
+    let releaseCommit;
+    let commitRequested;
+    const releasedAt = await control.boundingBox();
+    if (kind === "handle") {
+      const gate = new Promise((resolve) => { releaseCommit = resolve; });
+      t.after(() => releaseCommit());
+      await app.page.route("**/rpc", async (route) => {
+        if (commandRequest(route.request())?.payload.action === "commit") await gate;
+        await route.continue();
+      });
+      commitRequested = app.page.waitForRequest((request) => commandRequest(request)?.payload.action === "commit");
+    }
     await app.page.mouse.up();
+    if (commitRequested) {
+      await commitRequested;
+      await app.page.waitForFunction(() => document.querySelector('[aria-label="Padding handle"]')?.matches(":disabled"));
+      const retained = await control.boundingBox();
+      assert.ok(retained && releasedAt);
+      for (const key of ["x", "y", "width", "height"]) assert.ok(Math.abs(retained[key] - releasedAt[key]) < 0.25, key + " moved during completion");
+      assert.equal(await control.evaluate((node) => getComputedStyle(node).pointerEvents), "auto");
+      assert.equal(await app.frame.locator("article").nth(1).evaluate((node) => node.matches(":scope:hover")), false);
+      releaseCommit();
+    }
     await assertSaved(app, started.command);
     assert.equal(await app.read(), main.replace("<Card/><Card/>", "<Card/><Card padding={24}/>"));
     assert.equal(await app.read("Card.jsx"), component);
@@ -257,6 +288,112 @@ test("M06 Escape, pointer cancellation, lost capture and a no-op preserve source
   assert.equal(noOp.reason, "no-op");
   assert.equal(await app.read(), main);
   assert.deepEqual(await history(app), { undo: 0, redo: 0 });
+  assert.deepEqual(app.errors, []);
+});
+
+test("M06 cancellation during preview preparation ignores a late begin response", { timeout: 90000 }, async (t) => {
+  const app = await setup(t);
+  let release, announce;
+  const gate = new Promise((resolve) => { release = resolve; });
+  const held = new Promise((resolve) => { announce = resolve; });
+  t.after(() => release());
+  await app.page.route("**/rpc", async (route) => {
+    const item = commandRequest(route.request());
+    if (item?.payload.action !== "begin") return route.continue();
+    const response = await route.fetch();
+    const result = await response.json();
+    announce(result);
+    await gate;
+    await route.fulfill({ response });
+  });
+  const capabilities = await responseFor(app, "capabilities", () => app.button("Adjust padding live").click());
+  assert.equal(capabilities.state, "available");
+  await app.panel.getByRole("button", { name: "This instance", exact: true }).click();
+  const beginReply = await held;
+  assert.equal(beginReply.ok, true);
+  assert.equal(beginReply.value.state, "editing");
+  await app.panel.getByText("Preparing live padding…", { exact: true }).waitFor();
+  assert.equal(await app.field.count(), 0);
+  await app.panel.getByRole("button", { name: "Cancel padding adjustment", exact: true }).click();
+  await app.panel.getByText("Padding adjustment cancelled", { exact: true }).waitFor();
+  const cancelled = await settled(app, beginReply.value.command);
+  assert.equal(cancelled.state, "unchanged");
+  assert.equal(cancelled.reason, "cancel");
+  const lateResponse = app.page.waitForResponse((response) => commandRequest(response.request())?.payload.action === "begin");
+  release();
+  await (await lateResponse).finished();
+  await app.page.evaluate(() => new Promise(requestAnimationFrame));
+  assert.equal(await app.panel.getAttribute("data-state"), "unchanged");
+  assert.equal(await app.field.count(), 0);
+  await rendered(app, [16, 16, 8]);
+  assert.equal(await app.read(), main);
+  assert.equal(await app.read("Card.jsx"), component);
+  assert.deepEqual(await history(app), { undo: 0, redo: 0 });
+  assert.equal(app.commands.filter((item) => item.payload.action === "begin").length, 1);
+  assert.equal(app.commands.filter((item) => item.payload.action === "commit").length, 0);
+  assert.deepEqual(app.errors, []);
+});
+
+test("M06 a lost restoration acknowledgement stays locked until cancellation is confirmed", { timeout: 90000 }, async (t) => {
+  const app = await setup(t);
+  const started = await begin(app);
+  await app.field.fill("24");
+  await rendered(app, [16, 24, 8]);
+  let dropCleanupReplies = true, dropped = 0;
+  await app.page.route("**/rpc", async (route) => {
+    const reply = inspectionReply(route.request());
+    if (dropCleanupReplies && reply?.value?.action === "cancel" && reply.value.command === started.command) {
+      dropped++;
+      await route.abort("failed");
+    } else await route.continue();
+  });
+  await app.panel.getByRole("button", { name: "Cancel padding adjustment", exact: true }).click();
+  await app.panel.getByText("Padding restoration is unconfirmed. Retry restoring before continuing.", { exact: true }).waitFor();
+  const rejected = await settled(app, started.command);
+  assert.ok(dropped > 0);
+  assert.equal(rejected.state, "rejected");
+  assert.equal(rejected.error.code, "RESET_FAILED");
+  assert.equal(await app.button("Adjust padding live").count(), 0);
+  assert.equal(await app.panel.getByText(/Saved padding/).count(), 0);
+  await app.panel.getByText("Requested padding: 24px. Your desired value is retained.", { exact: true }).waitFor();
+  dropCleanupReplies = false;
+  await app.panel.getByRole("button", { name: "Retry restoring padding", exact: true }).click();
+  await app.panel.getByText("Padding adjustment cancelled", { exact: true }).waitFor();
+  const cancelled = await settled(app, started.command);
+  assert.equal(cancelled.state, "unchanged");
+  assert.equal(cancelled.reason, "cancel");
+  await rendered(app, [16, 16, 8]);
+  assert.equal(await app.read(), main);
+  assert.equal(await app.read("Card.jsx"), component);
+  assert.deepEqual(await history(app), { undo: 0, redo: 0 });
+  assert.equal(app.commands.filter((item) => item.payload.action === "begin").length, 1);
+  assert.equal(app.commands.filter((item) => item.payload.action === "commit").length, 0);
+  assert.equal(app.commands.filter((item) => item.payload.action === "cancel").length, 2);
+  assert.deepEqual(app.errors, []);
+});
+
+test("M06 host shutdown acknowledges draft cleanup before closing the transport", { timeout: 90000 }, async (t) => {
+  const app = await setup(t);
+  const started = await begin(app);
+  await app.field.fill("24");
+  await rendered(app, [16, 24, 8]);
+  assert.equal(await app.frame.locator("body").evaluate(() => document.adoptedStyleSheets.length), 1);
+  assert.deepEqual(await history(app), { undo: 0, redo: 0 });
+  const acknowledgement = app.page.waitForResponse((response) => {
+    const reply = inspectionReply(response.request());
+    return reply?.value?.action === "cancel" && reply.value.command === started.command;
+  });
+  const stopped = app.runtime.stop();
+  assert.equal((await acknowledgement).status(), 200);
+  await stopped;
+  // Inspect immediately after shutdown. A watchdog cleanup several seconds
+  // later cannot satisfy the acknowledged restoration above.
+  assert.equal(await app.frame.locator("body").evaluate(() => document.adoptedStyleSheets.length), 0);
+  assert.deepEqual(await app.frame.locator("article").evaluateAll((nodes) => nodes.map((node) => Number.parseFloat(getComputedStyle(node).paddingTop))), [16, 16, 8]);
+  assert.equal(await app.read(), main);
+  assert.equal(await app.read("Card.jsx"), component);
+  assert.deepEqual((await readdir(app.state, { recursive: true })).filter((name) => name.endsWith(".json")), []);
+  assert.equal(app.commands.filter((item) => item.payload.action === "commit").length, 0);
   assert.deepEqual(app.errors, []);
 });
 

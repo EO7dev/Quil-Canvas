@@ -100,3 +100,34 @@ test("command reset and restoration failures are explicit and do not poison the 
   channel.reset();
   await stale;
 });
+
+test("a command waits for an existing inspection read without losing its cleanup slot", async t => {
+  const channel = inspectionChannel();
+  t.after(channel.reset);
+  const read = channel.ask("s","get_selection");
+  const first = await channel.exchange("s","poll");
+  const payload = {action:"cancel",command:uuid()};
+  const clear = channel.askCommand("s","command_preview",undefined,undefined,undefined,undefined,payload);
+  assert.throws(() => channel.ask("s","get_selection"),/BUSY/);
+  await channel.exchange("s",JSON.stringify({request:first.request,value:null}));
+  assert.equal(await read,null);
+  const next = await channel.exchange("s","poll");
+  assert.equal(next.tool,"command_preview");
+  assert.deepEqual(next.command,payload);
+  await channel.exchange("s",JSON.stringify({request:next.request,value:payload}));
+  assert.deepEqual(await clear,payload);
+});
+
+test("reset rejects both in-flight and queued command queries without dispatching an old session", async () => {
+  const channel = inspectionChannel();
+  const active = channel.ask("s","get_selection");
+  const failedActive = assert.rejects(active,/STALE_TARGET/);
+  const queued = channel.askCommand("s","command_capture",uuid());
+  const failedQueued = assert.rejects(queued,/STALE_TARGET/);
+  channel.reset();
+  await Promise.all([failedActive,failedQueued]);
+  const next = channel.ask("next","get_selection");
+  const query = await channel.exchange("next","poll");
+  await channel.exchange("next",JSON.stringify({request:query.request,value:null}));
+  assert.equal(await next,null);
+});

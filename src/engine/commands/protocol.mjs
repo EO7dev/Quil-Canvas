@@ -17,14 +17,19 @@ const fault = z.strictObject({
   file: id.optional(),
 });
 const version = z.strictObject({ file: id, revision: digest });
-export const commandReceiptSchema = z.strictObject({
-  project: id,
-  command: id,
-  transaction: id,
-  intent: z.enum(["edit", "undo", "redo"]),
-  before: version,
-  after: version,
-}).refine((r) => r.before.file === r.after.file && r.before.revision !== r.after.revision);
+export const commandReceiptSchema = z
+  .strictObject({
+    project: id,
+    command: id,
+    transaction: id,
+    intent: z.enum(["edit", "undo", "redo"]),
+    before: version,
+    after: version,
+  })
+  .refine(
+    (r) =>
+      r.before.file === r.after.file && r.before.revision !== r.after.revision,
+  );
 const check = z.strictObject({
   file: id,
   revision: digest,
@@ -80,68 +85,99 @@ const saved = {
   command: id,
   receipt: commandReceiptSchema,
   check: check.optional(),
-  verification: z.enum(["waiting", "matched", "different", "inactive", "unverified"]),
+  verification: z.enum([
+    "waiting",
+    "matched",
+    "different",
+    "inactive",
+    "unverified",
+  ]),
   history,
 };
-export const commandResultSchema = z.discriminatedUnion("state", [
-  z.strictObject({
-    state: z.literal("preparing"), command: id,
-    intent: z.enum(["edit", "undo", "redo"]), history,
-  }),
-  z.strictObject({
-    state: z.literal("available"),
-    capability: id,
-    instance: id,
-    value: pixels,
-    scopes: z.array(scope).min(1).max(3).refine((v) => new Set(v).size === v.length),
-    expires: integer,
-    history,
-  }),
-  ...["editing", "saving", "verifying"].map((state) =>
-    z.strictObject({ state: z.literal(state), ...editing }),
-  ),
-  z.strictObject({
-    state: z.literal("unchanged"),
-    command: id,
-    reason: z.enum(["cancel", "no-op"]),
-    history,
-  }),
-  ...["saved-unverified", "verified"].map((state) =>
-    z.strictObject({ state: z.literal(state), ...saved }),
-  ),
-  z.strictObject({
-    state: z.literal("rejected"),
-    command: id,
-    error: fault,
-    value: pixels.optional(),
-    history,
-  }),
-  z.strictObject({
-    state: z.literal("uncertain"),
-    command: id,
-    transaction: id,
-    error: fault,
-    history,
-  }),
-  z.strictObject({
-    state: z.literal("history"),
-    history,
-    active: id.optional(),
-    latest: id.optional(),
-  }),
-]).superRefine((value, context) => {
-  if (value.state === "verified" || value.state === "saved-unverified") {
-    if (value.receipt.command !== value.command ||
-        (value.state === "verified" && (value.verification !== "matched" || !value.check)) ||
-        (value.state === "saved-unverified" && value.verification === "matched") ||
-        (value.check && (value.check.file !== value.receipt.after.file ||
-          value.check.revision !== value.receipt.after.revision)))
-      context.addIssue({ code: "custom", message: "Unbound source or render receipt." });
-  }
-  if ((value.state === "rejected" || value.state === "uncertain") &&
-      value.error.command && value.error.command !== value.command)
-    context.addIssue({ code: "custom", message: "Unbound command error." });
-});
+export const commandResultSchema = z
+  .discriminatedUnion("state", [
+    z.strictObject({
+      state: z.literal("preparing"),
+      command: id,
+      intent: z.enum(["edit", "undo", "redo"]),
+      history,
+    }),
+    z.strictObject({
+      state: z.literal("available"),
+      capability: id,
+      instance: id,
+      value: pixels,
+      scopes: z
+        .array(scope)
+        .min(1)
+        .max(3)
+        .refine((v) => new Set(v).size === v.length),
+      expires: integer,
+      history,
+    }),
+    ...["editing", "saving", "verifying"].map((state) =>
+      z.strictObject({ state: z.literal(state), ...editing }),
+    ),
+    z.strictObject({
+      state: z.literal("unchanged"),
+      command: id,
+      reason: z.enum(["cancel", "no-op"]),
+      history,
+    }),
+    ...["saved-unverified", "verified"].map((state) =>
+      z.strictObject({
+        state: z.literal(state),
+        ...saved,
+        ...(state === "saved-unverified" ? { error: fault.optional() } : {}),
+      }),
+    ),
+    z.strictObject({
+      state: z.literal("rejected"),
+      command: id,
+      error: fault,
+      value: pixels.optional(),
+      history,
+    }),
+    z.strictObject({
+      state: z.literal("uncertain"),
+      command: id,
+      transaction: id,
+      error: fault,
+      history,
+    }),
+    z.strictObject({
+      state: z.literal("history"),
+      history,
+      active: id.optional(),
+      latest: id.optional(),
+    }),
+  ])
+  .superRefine((value, context) => {
+    if (value.state === "verified" || value.state === "saved-unverified") {
+      if (
+        value.receipt.command !== value.command ||
+        (value.state === "verified" &&
+          (value.verification !== "matched" || !value.check)) ||
+        (value.state === "saved-unverified" &&
+          value.verification === "matched") ||
+        (value.check &&
+          (value.check.file !== value.receipt.after.file ||
+            value.check.revision !== value.receipt.after.revision))
+      )
+        context.addIssue({
+          code: "custom",
+          message: "Unbound source or render receipt.",
+        });
+    }
+    if (
+      (value.state === "rejected" ||
+        value.state === "uncertain" ||
+        value.state === "saved-unverified") &&
+      value.error?.command &&
+      value.error.command !== value.command
+    )
+      context.addIssue({ code: "custom", message: "Unbound command error." });
+  });
 
 // Private recovery data in the existing coordinator journal. Only the host
 // constructs it; replay still validates source revisions and the same mapper.
@@ -157,11 +193,13 @@ export const commandJournalSchema = z.strictObject({
   scope,
   valueBefore: pixels,
   valueAfter: pixels,
-  patch: z.strictObject({
-    start: integer,
-    expected: z.string().max(65536),
-    replacement: z.string().max(65536),
-  }).refine((p) => p.expected !== p.replacement),
+  patch: z
+    .strictObject({
+      start: integer,
+      expected: z.string().max(65536),
+      replacement: z.string().max(65536),
+    })
+    .refine((p) => p.expected !== p.replacement),
   binding: z.strictObject({
     owner: z.string().min(1).max(1024),
     siteBefore: id,
@@ -169,18 +207,26 @@ export const commandJournalSchema = z.strictObject({
     tag: z.string().min(1).max(64),
     external: z.boolean(),
     verifiable: z.boolean(),
-    parent: z.strictObject({
-      path: z.string().min(1).max(1024),
-      siteBefore: id,
-      siteAfter: id,
-    }).nullable(),
+    parent: z
+      .strictObject({
+        path: z.string().min(1).max(1024),
+        siteBefore: id,
+        siteAfter: id,
+      })
+      .nullable(),
     index: integer,
     siblings: integer.min(1),
     parentCount: integer,
     count: integer.min(1),
   }),
-  dependencies: z.array(z.strictObject({
-    path: z.string().min(1).max(1024),
-    revision: digest,
-  })).min(1).max(512).refine((items) => new Set(items.map((d) => d.path)).size === items.length),
+  dependencies: z
+    .array(
+      z.strictObject({
+        path: z.string().min(1).max(1024),
+        revision: digest,
+      }),
+    )
+    .min(1)
+    .max(512)
+    .refine((items) => new Set(items.map((d) => d.path)).size === items.length),
 });

@@ -1,4 +1,4 @@
-import { Inspector, Outlines } from "./LiveInspector";
+import { Inspector, LivePadding, Outlines } from "./LiveInspector";
 import { emptySelection } from "../engine/inspection/live";
 import { share, explain } from "../engine/inspection/share";
 import { useEffect, useRef, useState } from "react";
@@ -482,7 +482,6 @@ export function LivePreview({
         )}
         {(padding.history.undo > 0 || padding.history.redo > 0) && (
           <span className="live-padding-history">
-            {!editing && padding.status && <span role="status">{padding.status}</span>}
             <button disabled={saving || padding.locked || padding.history.undo === 0} onClick={() => void padding.undo()}>Undo padding adjustment</button>
             <button disabled={saving || padding.locked || padding.history.redo === 0} onClick={() => void padding.redo()}>Redo padding adjustment</button>
           </span>
@@ -523,7 +522,7 @@ export function LivePreview({
           {server.owned ? "Stop preview" : "Disconnect"}
         </button>
       </header>
-      <section className={editing ? "inspecting" : ""}>
+      <section className={editing || padding.visible ? "inspecting" : ""}>
         <div className="routes">
           <b>Pages</b>
           {catalog.pages.map((p) => (
@@ -663,13 +662,13 @@ export function LivePreview({
                 src={server.origin + route}
                 onLoad={loaded}
               />
-              {editing && status === "Live" && (
-                <Outlines value={selection} zoom={zoom} onPoint={point} padding={padding} />
+              {((editing && status === "Live") || padding.locked) && (
+                <Outlines value={editing && status === "Live" ? selection : emptySelection} zoom={zoom} onPoint={point} padding={padding} />
               )}
             </div>
           </div>
         </div>
-        {editing && (
+        {editing ? (
           <Inspector
             visual={visual}
             saving={saving || padding.locked}
@@ -687,7 +686,11 @@ export function LivePreview({
             lost={selection.lost || status !== "Live"}
             select={(id) => void inspect("select", id)}
           />
-        )}
+        ) : padding.visible ? (
+          <aside className="inspect-panel" aria-label="Live adjustment">
+            <LivePadding padding={padding} />
+          </aside>
+        ) : null}
       </section>
     </dialog>
   );

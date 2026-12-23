@@ -41,6 +41,8 @@ jobs:
         run: npm run check:coordination
       - if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: npm run check:runtime
+      - if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: npm run check:local
       - name: Install supported Next 16 profile
         id: next
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}

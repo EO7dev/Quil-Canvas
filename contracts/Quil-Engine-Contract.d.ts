@@ -577,7 +577,7 @@ export type LiveCommandResult = {history:LiveCommandHistory} & (
   | {state:"available";capability:string;instance:string;value:number;scopes:EditScope[];expires:number}
   | {state:"editing"|"saving"|"verifying";command:string;instance:string;sequence:number;value:number;scope:EditScope;sourcePreview?:string}
   | {state:"unchanged";command:string;reason:"cancel"|"no-op"}
-  | {state:"saved-unverified"|"verified";command:string;receipt:Receipt;check?:RenderCheck;verification:"waiting"|"matched"|"different"|"inactive"|"unverified"}
+  | {state:"saved-unverified"|"verified";command:string;receipt:Receipt;check?:RenderCheck;verification:"waiting"|"matched"|"different"|"inactive"|"unverified";error?:Fault}
   | {state:"rejected";command:string;error:Fault;value?:number}
   | {state:"uncertain";command:string;transaction:string;error:Fault}
   | {state:"history";active?:string;latest?:string}

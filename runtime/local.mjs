@@ -83,12 +83,17 @@ export async function startLocal(
   function close() {
     if (!closing) {
       clearInterval(timer);
-      pairing = token = undefined;
+      pairing = undefined;
       closing = (async () => {
-        await commands?.close();
-        agent?.reset();
-        await app.close();
-        await session.close();
+        try {
+          // Keep only the already authenticated inspection exchange alive
+          // until owned draft cleanup has received its acknowledgement.
+          await commands?.close();
+        } finally {
+          token = undefined;
+          agent?.reset();
+          await app.close().finally(() => session.close());
+        }
       })();
     }
     return closing;
@@ -123,8 +128,10 @@ export async function startLocal(
     const args = await body(req);
     if (!args) return send(400);
     if (args[0] === "command" && h["x-quil-version"] !== "0.12") return send(400);
-    if (now() >= deadline) await close();
-    if (closing) return send(401);
+    if (now() >= deadline && !closing) void close().catch(() => {
+      console.error("Quil shutdown failed. Check the local session before reopening the project.");
+    });
+    if (closing && args[0] !== "inspection") return send(401);
     if (args[0] === "pair") {
       if (
         args.length !== 1 ||
@@ -138,7 +145,7 @@ export async function startLocal(
       return send(200, { token });
     }
     if (!token || h.authorization !== "Bearer " + token) return send(401);
-    deadline = now() + 15 * minute;
+    if (!closing) deadline = now() + 15 * minute;
     if (
       args[0] === "mapping" &&
       args.length === 3 &&
@@ -196,7 +203,7 @@ export async function startLocal(
           current.session,
           args[2],
         );
-        if (closing) return send(401);
+        if (!token) return send(401);
         return send(200, { ok: true, value });
       } catch {
         return send(400);
@@ -430,7 +437,7 @@ export async function startLocal(
     const cleanup = preview?.action === "cancel";
     if (!validCommand(runtime, project, cleanup))
       throw Object.assign(Error(), {reason:"STALE_TARGET"});
-    const value = await agent.inspections.ask(runtime, tool, instance, undefined, undefined, layout, preview, check);
+    const value = await agent.inspections.askCommand(runtime, tool, instance, undefined, undefined, layout, preview, check);
     if (!validCommand(runtime, project, cleanup))
       throw Object.assign(Error(), {reason:"STALE_TARGET"});
     return value;
@@ -445,7 +452,9 @@ export async function startLocal(
     verify:(runtime,check)=>query(runtime,"command_verify",undefined,undefined,undefined,check),
   });
   timer = setInterval(() => {
-    if (now() >= deadline) void close();
+    if (now() >= deadline) void close().catch(() => {
+      console.error("Quil shutdown failed. Check the local session before reopening the project.");
+    });
   }, 5000);
   return {
     async agent(name, args = {}) {
@@ -476,11 +485,12 @@ export async function startLocal(
     },
     url: origin + "/#quil=" + port + "." + pairing,
     async stop() {
-      const result = close();
-      const stopped = new Promise((resolve) => server.close(resolve));
-      server.closeAllConnections();
-      await stopped;
-      return result;
+      try { await close(); }
+      finally {
+        const stopped = new Promise((resolve) => server.close(resolve));
+        server.closeAllConnections();
+        await stopped;
+      }
     },
   };
 }

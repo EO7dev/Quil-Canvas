@@ -622,6 +622,8 @@ function createInspection(send, live, excluded = "#root,#app", canProbe = () => 
       case "context":
         return { value: context() };
       case "render-check": {
+        if (layoutResetFailed) return { error: "RESET_FAILED" };
+        if (!canProbe()) return { error: "BUSY" };
         const check = m.check;
         const modules = new Map(previewDriver.modules() ?? []);
         const changed = modules.get(check.file);
