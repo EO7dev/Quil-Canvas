@@ -490,7 +490,7 @@ function externalCall(path, sheet) {
     unsupported();
   return child;
 }
-function choices(lease, project, proof, property, value, context, intent) {
+function choices(lease, project, proof, property, value, context, intent, unchanged = false) {
   const fixed=intent.mode==="fixed";
   // A number-only public prop cannot be widened to CSS strings without a
   // proven component contract. Explicit non-pixel edits use supported CSS.
@@ -528,7 +528,7 @@ function choices(lease, project, proof, property, value, context, intent) {
     let text = source.text;
     for (const p of patches.sort((a, b) => b.start - a.start))
       text = text.slice(0, p.start) + p.render(value) + text.slice(p.end);
-    if (text === source.text) return;
+    if (text === source.text && !unchanged) return;
     if (!source.file.endsWith(".css")) ast({ ...source, text });
     // All supported rewrites preserve JSX opening order. Recompute the
     // marker against the new revision before saving. No DOM index is reused.
@@ -556,7 +556,7 @@ function choices(lease, project, proof, property, value, context, intent) {
         lease.resolve(s.file).file === sheet.file,
     );
     const text = modulePatch(owner, path, source, property, context, value, proof, intent);
-    if (text !== source.text) options.set("global", { source, text });
+    if (text !== source.text || unchanged) options.set("global", { source, text });
     return options;
   }
   if (context.kind !== "base")
@@ -705,6 +705,64 @@ function choices(lease, project, proof, property, value, context, intent) {
   }
   return options;
 }
+
+// Host-only planning for a live command. It shares the existing source
+// strategies, but may retain an unchanged candidate to assess capabilities.
+// It grants no write permission; commit still uses visualSession and M05.
+export function visualSourcePlan(lease, input) {
+  const parsed = request.safeParse(input);
+  if (!parsed.success || parsed.data.commit)
+    refuse("INVALID_INPUT", "Choose a supported visual change.");
+  const { proof, property, value, strategy, context } = parsed.data;
+  const intent = sizingIntent(property, value, strategy);
+  if (!intent) refuse("INVALID_INPUT", "Choose a supported size.");
+  const names = new Map(lease.authored.map((name) => [lease.resolve(name).file, name]));
+  const refs = [proof.target, proof.parent, proof.styles.sheet, proof.compiled]
+    .filter((item) => item?.file);
+  const files = [];
+  for (const ref of refs) {
+    const name = names.get(ref.file);
+    if (!name || lease.resolve(name).revision !== ref.revision) stale();
+    if (!files.includes(name)) files.push(name);
+  }
+  const project = openSources(lease.root, files, [], true, lease);
+  try {
+    const options = choices(lease, project, proof, property, value, context, intent, true);
+    project.check();
+    if (!options.size) unsupported();
+    return new Map([...options].map(([scope, patch]) => [scope, Object.freeze({
+      path: patch.source.file,
+      file: lease.resolve(patch.source.file).file,
+      before: patch.source.text,
+      after: patch.text,
+      revision: patch.source.revision,
+      afterRevision: hash(patch.text),
+      owner: names.get(proof.target.file),
+      siteBefore: proof.target.site,
+      siteAfter: patch.site ?? proof.target.site,
+      tag: proof.tag,
+      external: proof.external,
+    })]));
+  } finally {
+    project.close();
+  }
+}
+
+// These strategies preserve authored JSX opening order. History needs the
+// parent marker too, including multi-span changes before and inside a caller.
+export function remapVisualSite(source, site, text) {
+  const starts = (item) => {
+    const list = [];
+    walk(ast(item), { JSXOpeningElement(path) { list.push(path.node.start); } });
+    return list.sort((a, b) => a - b);
+  };
+  const before = starts(source), next = { ...source, text, revision: hash(text) };
+  const index = before.findIndex((start) => marker(source, start) === site);
+  const after = starts(next);
+  if (index < 0 || after.length !== before.length) stale();
+  return marker(next, after[index]);
+}
+
 export function visualSession(now) {
   const tickets = new Map();
   let undo;

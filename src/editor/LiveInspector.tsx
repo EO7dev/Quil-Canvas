@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
 import type {
   MappingTrace,
   VisualRequest,
@@ -15,6 +15,7 @@ import type {
   LiveObservation as Observation,
 } from "../../contracts/Quil-Engine-Contract";
 import type { Selection } from "../engine/inspection/live";
+import type { LivePaddingController } from "./useLivePadding";
 
 const fields = {
   "Size & position": [
@@ -97,11 +98,13 @@ function ChangeSize({
   visual,
   saving,
   interaction,
+  padding,
 }: {
   value: Observation;
   visual: Visual;
   saving: boolean;
   interaction: PreviewInteraction;
+  padding: LivePaddingController;
 }) {
   const [property, choose] = useState<SizeProperty>("width");
   const [strategy,setStrategy]=useState<SizingStrategy|"existing">("existing");
@@ -262,6 +265,11 @@ function ChangeSize({
           CSS Modules only. Activate the matching state or viewport before saving.
         </small>
       )}
+      {property === "padding" && kind === "base" && padding.supported && !padding.locked && (
+        <button disabled={busy || saving || !!pinned} onClick={() => { clear(); void padding.prepare(value.target.instance); }}>
+          Adjust padding live
+        </button>
+      )}
       {!plan ? (
         <button disabled={!valid || busy || saving || mismatch} onClick={() => void run()}>
           Choose where to apply
@@ -320,6 +328,169 @@ function ChangeSize({
         </>
       )}
       {error && <p role="alert">{error}</p>}
+    </section>
+  );
+}
+
+function PaddingScrubber({ padding, axis = "x", scale = 1, style, canvas = false }: {
+  padding: LivePaddingController;
+  axis?: "x" | "y";
+  scale?: number;
+  style?: CSSProperties;
+  canvas?: boolean;
+}) {
+  const controller = useRef(padding);
+  controller.current = padding;
+  const drag = useRef<{ pointer: number; start: number; value: number; last: number; scale: number } | null>(null);
+  const releasedBounds = useRef<{ left: number; top: number; width: number; height: number } | null>(null);
+  function holdPosition(node: HTMLButtonElement) {
+    if (!canvas) return;
+    const { left, top, width, height } = node.getBoundingClientRect();
+    releasedBounds.current = { left, top, width, height };
+  }
+  useEffect(() => () => {
+    if (drag.current) void controller.current.cancel();
+  }, []);
+  return (
+    <button
+      type="button"
+      role="slider"
+      aria-label={canvas ? "Padding handle" : "Padding scrubber"}
+      aria-valuemin={0}
+      aria-valuemax={10000}
+      aria-valuenow={padding.value}
+      aria-valuetext={padding.value + " pixels"}
+      aria-orientation={axis === "y" ? "vertical" : "horizontal"}
+      disabled={!padding.editing}
+      className={canvas ? "live-padding-handle" : "live-padding-scrubber"}
+      style={canvas && !padding.editing && releasedBounds.current
+        ? { ...style, ...releasedBounds.current, position: "fixed" }
+        : style}
+      title="Drag to adjust padding. Enter applies; Escape cancels."
+      onPointerDown={(event) => {
+        if (!padding.editing || event.button !== 0 || !event.isPrimary || drag.current) return;
+        releasedBounds.current = null;
+        event.preventDefault();
+        event.currentTarget.focus();
+        try { event.currentTarget.setPointerCapture(event.pointerId); }
+        catch { void padding.cancel(); return; }
+        drag.current = {
+          pointer: event.pointerId,
+          start: axis === "y" ? event.clientY : event.clientX,
+          value: padding.value,
+          last: padding.value,
+          scale,
+        };
+      }}
+      onPointerMove={(event) => {
+        const active = drag.current;
+        if (!active || active.pointer !== event.pointerId) return;
+        const position = axis === "y" ? event.clientY : event.clientX;
+        const next = Math.max(0, Math.min(10000, Math.round(active.value + (position - active.start) / active.scale)));
+        if (next === active.last) return;
+        active.last = next;
+        controller.current.change(String(next));
+      }}
+      onPointerUp={(event) => {
+        if (drag.current?.pointer !== event.pointerId) return;
+        // Native pointer-up releases capture too; it must not cancel a commit.
+        holdPosition(event.currentTarget);
+        drag.current = null;
+        if (event.currentTarget.hasPointerCapture(event.pointerId))
+          event.currentTarget.releasePointerCapture(event.pointerId);
+        void controller.current.commit();
+      }}
+      onPointerCancel={(event) => {
+        if (drag.current?.pointer !== event.pointerId) return;
+        drag.current = null;
+        void controller.current.cancel();
+      }}
+      onLostPointerCapture={() => {
+        if (!drag.current) return;
+        drag.current = null;
+        void controller.current.cancel();
+      }}
+      onKeyDown={(event) => {
+        if (["ArrowUp", "ArrowRight", "ArrowDown", "ArrowLeft"].includes(event.key)) {
+          event.preventDefault();
+          const sign = event.key === "ArrowUp" || event.key === "ArrowRight" ? 1 : -1;
+          padding.nudge(sign * (event.shiftKey ? 10 : 1));
+        } else if (event.key === "Enter") {
+          event.preventDefault();
+          holdPosition(event.currentTarget);
+          void padding.commit();
+        } else if (event.key === "Escape") {
+          event.preventDefault();
+          event.stopPropagation();
+          drag.current = null;
+          void padding.cancel();
+        }
+      }}
+    >
+      {canvas ? <span /> : "Drag padding"}
+    </button>
+  );
+}
+
+export function LivePadding({ padding }: { padding: LivePaddingController }) {
+  if (!padding.visible) return null;
+  const result = padding.result;
+  const persisting = padding.recoverable || ["commit", "undo", "redo"].includes(padding.pending ?? "");
+  const sourcePreview = result && "sourcePreview" in result ? result.sourcePreview : undefined;
+  return (
+    <section className="live-padding" aria-label="Live padding adjustment" data-state={result?.state ?? padding.pending ?? "unavailable"}>
+      <h4>Live padding</h4>
+      {padding.status && <p role="status">{padding.status}</p>}
+      {padding.available && (
+        <div className="live-padding-actions">
+          {padding.available.scopes.map((scope) => (
+            <button key={scope} disabled={!!padding.pending} onClick={() => void padding.begin(scope)}>{labels[scope]}</button>
+          ))}
+        </div>
+      )}
+      {result?.state === "editing" && (
+        <>
+          <small>Applies to {labels[result.scope].toLowerCase()}.</small>
+          <label className="live-padding-value">
+            Padding
+            <input
+              type="number"
+              min={0}
+              max={10000}
+              step={1}
+              aria-label="Live padding in pixels"
+              aria-invalid={!padding.valid}
+              value={padding.draft}
+              disabled={!padding.editing}
+              onChange={(event) => padding.change(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === "ArrowUp" || event.key === "ArrowDown") {
+                  event.preventDefault();
+                  padding.nudge((event.key === "ArrowUp" ? 1 : -1) * (event.shiftKey ? 10 : 1));
+                } else if (event.key === "Enter") {
+                  event.preventDefault();
+                  void padding.commit();
+                } else if (event.key === "Escape") {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  void padding.cancel();
+                }
+              }}
+            />
+            px
+          </label>
+          {!padding.valid && <small>Enter a whole number from 0 to 10,000.</small>}
+          <PaddingScrubber padding={padding} />
+          <button disabled={!padding.editing || !padding.valid} onClick={() => void padding.commit()}>Apply padding</button>
+          <small>The preview checks this element. Other routes and states have not been verified.</small>
+        </>
+      )}
+      {sourcePreview && <details className="live-padding-source"><summary>View source change</summary><pre>{sourcePreview}</pre></details>}
+      {padding.locked && padding.cancellable && <button disabled={padding.pending === "cancel"} onClick={() => void padding.cancel()}>{padding.restoring ? "Retry restoring padding" : "Cancel padding adjustment"}</button>}
+      {persisting && <button onClick={() => void padding.recover()}>Check padding status</button>}
+      {result?.state === "saved-unverified" && !padding.recoveryRequired && <button disabled={!!padding.pending} onClick={() => void padding.verifyAgain()}>Verify padding again</button>}
+      {(result?.state === "rejected" || (result?.state === "unchanged" && padding.error)) && padding.draft && <p>Requested padding: {padding.draft}px. Your desired value is retained.</p>}
+      {padding.error && <p role="alert">{padding.error}</p>}
     </section>
   );
 }
@@ -415,6 +586,7 @@ export function Inspector({
   visual,
   saving,
   interaction,
+  padding,
   map,
   value,
   lost,
@@ -423,6 +595,7 @@ export function Inspector({
   visual: Visual;
   saving: boolean;
   interaction: PreviewInteraction;
+  padding: LivePaddingController;
   map: Mapper;
   value: Observation | null;
   lost: boolean;
@@ -431,6 +604,7 @@ export function Inspector({
   return (
     <aside className="inspect-panel" aria-label="Properties">
       <h3>Properties</h3>
+      <LivePadding padding={padding} />
       {!value ? (
         <p>
           {lost
@@ -458,6 +632,7 @@ export function Inspector({
               visual={visual}
               saving={saving}
               interaction={interaction}
+              padding={padding}
             />
           )}
           <Source
@@ -532,13 +707,32 @@ export function Outlines({
   value,
   zoom,
   onPoint,
+  padding,
 }: {
   value: Selection;
   zoom: number;
   onPoint: (x: number, y: number) => void;
+  padding: LivePaddingController;
 }) {
   const v = value.observation;
   const clip = value.outline;
+  const handle = useRef<{ command: string; scale: number; style: CSSProperties } | null>(null);
+  const command = padding.result && "command" in padding.result ? padding.result.command : undefined;
+  const handleReady = padding.editing && v && clip && padding.owner === v.target.instance &&
+    ["exact", "derived"].includes(v.confidence) && !v.corners &&
+    v.bounds.width === clip.width && v.bounds.height === clip.height;
+  if (handleReady && command) {
+    handle.current = {
+      command,
+      scale: zoom,
+      style: {
+        left: (v.bounds.x + v.bounds.width / 2) * zoom - 16,
+        top: Math.max(0, (v.bounds.y + (Number.parseFloat(v.computed["border-top"] ?? "") || 0) + padding.value / 2) * zoom - 6),
+      },
+    };
+  }
+  const completing = padding.restoring || ["preparing", "editing", "saving", "verifying", "uncertain"].includes(padding.result?.state ?? "");
+  if (!completing || handle.current?.command !== command) handle.current = null;
   const css = (box: Box) => ({
     left: box.x * zoom,
     top: box.y * zoom,
@@ -554,7 +748,7 @@ export function Outlines({
           "px",
       )
       .join(" ");
-  return (
+  return (<>
     <div
       className="inspect-layers"
       style={{ height: zoom * 100 + "%", overflow: "hidden" }}
@@ -640,5 +834,15 @@ export function Outlines({
         <div className="inspect-flash" style={css(value.highlight)} />
       )}
     </div>
-  );
+    {handle.current && (
+        <PaddingScrubber
+          key={handle.current.command}
+          padding={handleReady ? padding : { ...padding, editing: false }}
+          canvas
+          axis="y"
+          scale={handle.current.scale}
+          style={handle.current.style}
+        />
+      )}
+  </>);
 }

@@ -1,4 +1,5 @@
 import { visualSession } from "./visual.mjs";
+import { commandSession } from "./commands.mjs";
 import { layoutTools } from "./layout-tools.mjs";
 import { mappingSession } from "./mapping.mjs";
 import { createServer } from "node:http";
@@ -66,7 +67,7 @@ export async function startLocal(
     pinned,
     chooseFolder: () => pinned.path,
     changed(id) {
-      agent?.invalidate();
+      agent?.invalidate(true);
       cursor++;
       project = id;
     },
@@ -74,16 +75,26 @@ export async function startLocal(
   let pairing = secret(),
     token,
     deadline = now() + 5 * minute;
-  let closing, timer, host, origin, healthCheck;
+  let closing, timer, host, origin, healthCheck, pendingRead;
   let agent,
+    commands,
     app,
     pending = false;
   function close() {
     if (!closing) {
       clearInterval(timer);
-      pairing = token = undefined;
-      agent?.reset();
-      closing = app.close().then(() => session.close());
+      pairing = undefined;
+      closing = (async () => {
+        try {
+          // Keep only the already authenticated inspection exchange alive
+          // until owned draft cleanup has received its acknowledgement.
+          await commands?.close();
+        } finally {
+          token = undefined;
+          agent?.reset();
+          await app.close().finally(() => session.close());
+        }
+      })();
     }
     return closing;
   }
@@ -112,12 +123,15 @@ export async function startLocal(
       );
       return send(204);
     }
-    if (req.method !== "POST" || h["x-quil-version"] !== "0.11")
+    if (req.method !== "POST" || !["0.11", "0.12"].includes(h["x-quil-version"]))
       return send(400);
     const args = await body(req);
     if (!args) return send(400);
-    if (now() >= deadline) await close();
-    if (closing) return send(401);
+    if (args[0] === "command" && h["x-quil-version"] !== "0.12") return send(400);
+    if (now() >= deadline && !closing) void close().catch(() => {
+      console.error("Quil shutdown failed. Check the local session before reopening the project.");
+    });
+    if (closing && args[0] !== "inspection") return send(401);
     if (args[0] === "pair") {
       if (
         args.length !== 1 ||
@@ -131,7 +145,7 @@ export async function startLocal(
       return send(200, { token });
     }
     if (!token || h.authorization !== "Bearer " + token) return send(401);
-    deadline = now() + 15 * minute;
+    if (!closing) deadline = now() + 15 * minute;
     if (
       args[0] === "mapping" &&
       args.length === 3 &&
@@ -189,7 +203,7 @@ export async function startLocal(
           current.session,
           args[2],
         );
-        if (closing) return send(401);
+        if (!token) return send(401);
         return send(200, { ok: true, value });
       } catch {
         return send(400);
@@ -201,12 +215,63 @@ export async function startLocal(
         project,
         preview: app.running ? session.selected() : null,
       });
+    // The controller owns serialization and duplicate identity. A status read
+    // or duplicate completion must not disappear behind the generic RPC lock.
+    if (args[0] === "command" && args.length === 3 && typeof args[1] === "string" && typeof args[2] === "string") {
+      try {
+        const input = JSON.parse(args[2]);
+        const owner = session.selected();
+        const control = ["status", "history", "cancel"].includes(input?.action);
+        const current = () => {
+          const view = app.snapshot(owner);
+          return !closing && now() < deadline && session.selected() === owner &&
+            view?.instrumented && view.session === args[1] && view.phase === "running";
+        };
+        const stale = () => { throw Object.assign(Error(), {reason:"STALE_TARGET"}); };
+        const busy = () => { throw Object.assign(Error(), {reason:"BUSY"}); };
+        if (!control && !current()) stale();
+        // Background status/heartbeat/index reads share the generic RPC
+        // lock. Let the first command wait for that read to finish rather
+        // than reject an otherwise valid user gesture. Never wait behind a
+        // writer, replay a command, or reuse an earlier runtime's authority.
+        // The command coordinator still owns duplicate IDs and history proof.
+        if (!control) {
+          const until = performance.now() + 3000;
+          while (pending && !commands.busy()) {
+            const read = pendingRead, remaining = until - performance.now();
+            if (!read || remaining <= 0) busy();
+            let timeout;
+            try {
+              await Promise.race([
+                read.promise,
+                new Promise((_, reject) => {
+                  timeout = setTimeout(() => reject(Object.assign(Error(), {reason:"BUSY"})), remaining);
+                }),
+              ]);
+            } finally { clearTimeout(timeout); }
+            if (!current()) stale();
+          }
+          if (!current()) stale();
+        } else if (closing) stale();
+        const value = await commands.request(args[1], input);
+        return send(200, {ok:true,value});
+      } catch (error) {
+        return send(200, {ok:false,error:error.fault ?? {
+          module:"commands",code:error.reason ?? "INVALID_INPUT",
+          message:error.reason === "BUSY" ? "Another change is in progress." : "Could not confirm this live edit.",
+          nextAction:"Check the command status before starting another edit.",retryable:true,
+        }});
+      }
+    }
     if (args[0] === "select" && args[2] === null) args[2] = undefined;
     if (healthCheck && ["stop", "visual", "authorize_case"].includes(args[0])) {
       await healthCheck.promise;
       if (closing || now() >= deadline) return send(401);
     }
-    if (pending)
+    const commandBlocked = ["visual", "authorize_case"].includes(args[0]) &&
+      await commands.mutationBlocked();
+    if (closing) return send(401);
+    if (pending || commandBlocked)
       return send(200, {
         ok: false,
         error: {
@@ -220,6 +285,12 @@ export async function startLocal(
     // A bounded read-only external health probe must not randomly reject
     // agent reconnection or playback. Never queue behind an in-flight write.
     if (args[0] === "status") healthCheck = Promise.withResolvers();
+    // These operations do not write authored files or change the selected
+    // workspace/runtime. A rescan only refreshes the catalog; frame/evidence
+    // reports update observational state. Everything else remains exclusive.
+    const read = ["status", "rescan", "frame", "evidence"].includes(args[0])
+      ? Promise.withResolvers() : undefined;
+    pendingRead = read;
     const before = cursor;
     let result;
     pending = true;
@@ -317,8 +388,10 @@ export async function startLocal(
         ["review", "launch", "attach", "recover", "status", "stop"].includes(
           args[0],
         )
-      )
+      ) {
+        if (args[0] === "stop") await commands.reset();
         result = { ok: true, value: await app.handle(...args) };
+      }
       else if (app.running && ["choose", "select", "close"].includes(args[0]))
         result = {
           ok: false,
@@ -346,18 +419,25 @@ export async function startLocal(
       healthCheck?.resolve();
       healthCheck = undefined;
       pending = false;
+      pendingRead = undefined;
+      read?.resolve();
     }
 
     if (closing) return send(401);
-    if (result.ok && args[0] === "stop") agent.invalidate();
+    if (result.ok && args[0] === "stop") {
+      await commands.reset();
+      agent.invalidate();
+    }
     if (result.ok && args[0] === "status")
       result.value = {
         ...result.value,
         cases: result.value.instrumented ? agent.cases() : [],
         probe: agent.request(args[1]),
       };
-    if (result.ok && ["close", "choose", "select"].includes(args[0]))
+    if (result.ok && ["close", "choose", "select"].includes(args[0])) {
+      await commands.reset();
       agent.reset();
+    }
     if (result.ok && ["close", "choose"].includes(args[0])) project = null;
     if (result.ok && args[0] === "rescan" && cursor === before) project = null;
     send(200, result);
@@ -384,14 +464,47 @@ export async function startLocal(
     state,
     now,
   });
+  const validCommand = (runtime, project, cleanup = false) => {
+    const current = app.snapshot(project);
+    return (cleanup || !closing) && project === session.selected() &&
+      current?.session === runtime && current.instrumented && current.phase === "running";
+  };
+  const query = async (runtime, tool, instance, layout, preview, check, history) => {
+    const project = session.selected();
+    const cleanup = preview?.action === "cancel";
+    if (!validCommand(runtime, project, cleanup))
+      throw Object.assign(Error(), {reason:"STALE_TARGET"});
+    const value = await agent.inspections.askCommand(runtime, tool, instance, undefined, undefined, layout, preview, check, history);
+    if (!validCommand(runtime, project, cleanup))
+      throw Object.assign(Error(), {reason:"STALE_TARGET"});
+    return value;
+  };
+  commands = commandSession({
+    changes:agent.changes,visual,now,cases:()=>agent.cases(),
+    valid:validCommand,
+    selection:runtime=>query(runtime,"get_selection"),
+    capture:(runtime,instance)=>query(runtime,"command_capture",instance),
+    restoreHistory:(runtime,history)=>query(runtime,"command_history_target",undefined,undefined,undefined,undefined,history),
+    inspect:(runtime,instance,layout)=>query(runtime,"visual_preflight",instance,layout),
+    preview:(runtime,payload)=>query(runtime,"command_preview",payload.instance,undefined,payload),
+    verify:(runtime,check)=>query(runtime,"command_verify",undefined,undefined,undefined,check),
+  });
   timer = setInterval(() => {
-    if (now() >= deadline) void close();
+    if (now() >= deadline) void close().catch(() => {
+      console.error("Quil shutdown failed. Check the local session before reopening the project.");
+    });
   }, 5000);
   return {
     async agent(name, args = {}) {
       if (healthCheck) await healthCheck.promise;
       if (closing || now() >= deadline)
         throw Object.assign(Error(), { reason: "SESSION_ENDED" });
+      const commandBlocked = ["connect", "disconnect", "begin_change", "submit_patch", "register_runtime", "activate_scenario", "reset_scenario"].includes(name) &&
+        await commands.mutationBlocked();
+      if (closing || now() >= deadline)
+        throw Object.assign(Error(), { reason: "SESSION_ENDED" });
+      if (commandBlocked)
+        throw Object.assign(Error(), {reason:"BUSY"});
       if (
         Object.hasOwn(layoutTools, name) || [
           "explain_property",
@@ -414,11 +527,12 @@ export async function startLocal(
     },
     url: origin + "/#quil=" + port + "." + pairing,
     async stop() {
-      const result = close();
-      const stopped = new Promise((resolve) => server.close(resolve));
-      server.closeAllConnections();
-      await stopped;
-      return result;
+      try { await close(); }
+      finally {
+        const stopped = new Promise((resolve) => server.close(resolve));
+        server.closeAllConnections();
+        await stopped;
+      }
     },
   };
 }

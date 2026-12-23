@@ -11,6 +11,7 @@ const core =
     "layout-guest",
     "playback",
     "inspection",
+    "draft-guest",
     "guest",
   ]
     .map((name) =>

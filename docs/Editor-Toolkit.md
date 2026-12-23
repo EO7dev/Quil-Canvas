@@ -8,6 +8,8 @@ Select a dashboard card, drag its horizontal padding from 16 to 24 px, set the g
 
 Build this path first. Use the same controls for direct manipulation and inspector entry. Keep source details behind **Explain source**.
 
+The [M06 live command plan](M06-Plan.md) implements the first part of this task: existing uniform pixel padding in the base rule, with numeric/arrows, scrubber and canvas spacing entry, cancellation, one save, recovery and guarded undo/redo. The broader box-spacing checklist below remains open: independent edges/axes, margins, tokens and conditional live edits are separate slices. A proven scope in one source strategy does not imply the same scope in another.
+
 ## Essential controls
 
 ### Layout and spacing

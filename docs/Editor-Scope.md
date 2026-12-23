@@ -15,6 +15,8 @@ Use this decision alongside the [editor toolkit](Editor-Toolkit.md) when plannin
 
 **Page scope stays in the MVP.** Use existing props, styles and scoped overrides to change one instance, a page or a shared default wherever Quil can prove the scope. An independent page-level inheritance system is fully deferred. A page edit must preserve explicit instance decisions, even when their values happen to match the current default.
 
+**M06 live-edit boundary.** The first [command lifecycle slice](M06-Plan.md) handles existing uniform integer pixel padding in the base rule. It reuses current single-file source strategies and advertises only proved scopes. Existing discrete responsive/state edits remain separate; a live base edit never silently removes an active scenario or CSS state pin. Complete cancellation, duplicate-request handling, conflict detection, journal recovery and undo/redo are required before extending the live control set.
+
 ## MVP acceptance scenario
 
 Use an imported card on Checkout and Reports. Give one Checkout card an explicit compact style.

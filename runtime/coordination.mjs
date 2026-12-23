@@ -8,6 +8,7 @@ import {
   lstatSync,
   mkdirSync,
   openSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   renameSync,
@@ -15,6 +16,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { hash, safe, authored } from "../src/engine/project/disk.ts";
+import { commandJournalSchema } from "../src/engine/commands/protocol.mjs";
 
 export function reject(code) {
   throw Object.assign(Error(code), { reason: code });
@@ -47,6 +49,71 @@ function journal(root, state) {
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   if (realpathSync(dir) !== dir) reject("INVALID_JOURNAL");
   const pending = join(dir, "pending.json");
+  function readEntry(file) {
+    const stat = lstatSync(file);
+    if (
+      !stat.isFile() ||
+      stat.nlink !== 1 ||
+      stat.size > 1048576 ||
+      realpathSync(file) !== file
+    )
+      reject("RECOVERY_REQUIRED");
+    let entry;
+    try {
+      entry = JSON.parse(readFileSync(file, "utf8"));
+    } catch {
+      reject("RECOVERY_REQUIRED");
+    }
+    if (
+      !entry ||
+      entry.root !== hash(root) ||
+      typeof entry.change !== "string" ||
+      !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(entry.change) ||
+      !Number.isSafeInteger(entry.pid) ||
+      entry.pid < 1 ||
+      !safe(entry.path) ||
+      !authored.test(entry.path) ||
+      ![entry.before, entry.after].every(
+        (v) => typeof v === "string" && /^[a-f0-9]{64}$/.test(v),
+      ) ||
+      entry.before === entry.after
+    )
+      reject("RECOVERY_REQUIRED");
+    if (entry.liveCommand !== undefined) {
+      const parsed = commandJournalSchema.safeParse(entry.liveCommand);
+      if (
+        !parsed.success ||
+        !safe(parsed.data.binding.owner) ||
+        (parsed.data.binding.parent &&
+          !safe(parsed.data.binding.parent.path)) ||
+        parsed.data.dependencies.some(
+          (d) => !safe(d.path) || !authored.test(d.path),
+        )
+      )
+        reject("RECOVERY_REQUIRED");
+      entry.liveCommand = parsed.data;
+    }
+    return entry;
+  }
+  function entries() {
+    const files = readdirSync(dir).filter((name) =>
+      /^[0-9a-f-]{36}-(?:saved|unchanged)\.json$/.test(name),
+    );
+    if (files.length > 4096) reject("RECOVERY_REQUIRED");
+    const results = [];
+    for (const name of files) {
+      const entry = readEntry(join(dir, name));
+      const outcome = name.endsWith("-saved.json") ? "saved" : "unchanged";
+      if (name !== entry.change + "-" + outcome + ".json")
+        reject("RECOVERY_REQUIRED");
+      if (entry.liveCommand) results.push({ ...entry, outcome });
+    }
+    if (existsSync(pending)) {
+      const entry = readEntry(pending);
+      if (entry.liveCommand) results.push({ ...entry, outcome: "uncertain" });
+    }
+    return results;
+  }
   function settle(entry) {
     const revision = current(root, entry.path).revision;
     const outcome =
@@ -81,30 +148,21 @@ function journal(root, state) {
   return {
     pending,
     settle,
+    entries,
+    outcome(change) {
+      if (
+        typeof change !== "string" ||
+        !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(change)
+      )
+        reject("INVALID_INPUT");
+      for (const outcome of ["saved", "unchanged"]) {
+        const file = join(dir, change + "-" + outcome + ".json");
+        if (existsSync(file)) return { ...readEntry(file), outcome };
+      }
+    },
     recover() {
       if (!existsSync(pending)) return;
-      const stat = lstatSync(pending);
-      if (!stat.isFile() || stat.nlink !== 1 || stat.size > 32768)
-        reject("RECOVERY_REQUIRED");
-      let entry;
-      try {
-        entry = JSON.parse(readFileSync(pending, "utf8"));
-      } catch {
-        reject("RECOVERY_REQUIRED");
-      }
-      if (
-        !entry ||
-        typeof entry.change !== "string" ||
-        !Number.isSafeInteger(entry.pid) ||
-        entry.pid < 1 ||
-        ![entry.before, entry.after].every(
-          (value) => typeof value === "string" && /^[a-f0-9]{64}$/.test(value),
-        ) ||
-        entry.before === entry.after
-      )
-        reject("RECOVERY_REQUIRED");
-      if (!/^[0-9a-f-]{36}$/.test(entry.change) || entry.root !== hash(root))
-        reject("RECOVERY_REQUIRED");
+      const entry = readEntry(pending);
       try {
         process.kill(entry.pid, 0);
         reject("BUSY");
@@ -128,9 +186,11 @@ export function coordinator(
 ) {
   const held = new Map(),
     conflicts = [];
+  let owner;
   function reset() {
     held.clear();
     conflicts.length = 0;
+    owner = undefined;
   }
   function lease() {
     const id = selected();
@@ -152,7 +212,40 @@ export function coordinator(
       return lease();
     }
   }
-  function begin(path, revision) {
+  function owned(command) {
+    return !!owner && owner.command === command && owner.project === selected();
+  }
+  function authorizeOwner(command) {
+    if (command !== undefined) {
+      if (!owned(command)) reject("STALE_TARGET");
+    } else if (owner?.project === selected()) reject("BUSY");
+  }
+  function claim(command) {
+    if (
+      typeof command !== "string" ||
+      !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(command)
+    )
+      reject("INVALID_INPUT");
+    const l = lease();
+    if (owner) {
+      if (owned(command)) return;
+      reject("BUSY");
+    }
+    for (const [key, item] of held) {
+      if (item.expires <= now() || item.project !== selected())
+        held.delete(key);
+      else reject("BUSY");
+    }
+    owner = { command, project: l.catalog.id };
+  }
+  function release(command) {
+    if (owner?.command !== command) return;
+    for (const [key, item] of held)
+      if (item.owner === command) held.delete(key);
+    owner = undefined;
+  }
+  function begin(path, revision, command) {
+    authorizeOwner(command);
     const l = lease(),
       project = l.catalog.id;
     if (!l.authored.includes(path) || !safe(path) || !authored.test(path))
@@ -177,13 +270,16 @@ export function coordinator(
     };
     held.set(item.change, {
       ...item,
+      owner: command,
       file: original.file,
       manifest: l.catalog.manifest,
     });
     return item;
   }
-  async function submit(change, content, guard) {
+  async function submit(change, content, guard, metadata, command) {
+    authorizeOwner(command);
     const item = held.get(change);
+    if (item && item.owner !== command) reject("BUSY");
     held.delete(change);
     if (!item || item.project !== selected() || item.expires <= now())
       reject("STALE_CHANGE");
@@ -197,6 +293,23 @@ export function coordinator(
         reject("INVALID_PATCH");
       const after = hash(content);
       if (after === item.revision) reject("NO_CHANGE");
+      let liveCommand;
+      if (metadata !== undefined) {
+        const parsed = commandJournalSchema.safeParse(metadata);
+        if (
+          !parsed.success ||
+          !command ||
+          parsed.data.command !== command ||
+          !safe(parsed.data.binding.owner) ||
+          (parsed.data.binding.parent &&
+            !safe(parsed.data.binding.parent.path)) ||
+          parsed.data.dependencies.some(
+            (d) => !safe(d.path) || !authored.test(d.path),
+          )
+        )
+          reject("INVALID_PATCH");
+        liveCommand = parsed.data;
+      }
       const { path, project } = item;
       // A different coordinated write may have retired the index. Never rebase
       // the target. Recheck its original identity and revision after refresh.
@@ -211,14 +324,30 @@ export function coordinator(
       // Studio visual edits supply an internal layout guard. Agent callers
       // cannot submit a function or obtain visual authorization. A failed
       // guard consumes the reservation before any journal or source write.
-      if(guard)await guard();
+      if (guard) await guard();
+      authorizeOwner(command);
       return await registry.trackWrite(project, () => {
+        authorizeOwner(command);
         if (!l.inputsCurrent() || selected() !== project)
           reject("STALE_REVISION");
         const log = journal(l.root, state);
         if (existsSync(log.pending)) reject("RECOVERY_REQUIRED");
         const original = current(l.root, path);
         if (original.revision !== item.revision) reject("STALE_REVISION");
+        if (liveCommand) {
+          const beforeText = readFileSync(original.file, "utf8");
+          const p = liveCommand.patch;
+          if (
+            hash(beforeText) !== item.revision ||
+            beforeText.slice(p.start, p.start + p.expected.length) !==
+              p.expected ||
+            beforeText.slice(0, p.start) +
+              p.replacement +
+              beforeText.slice(p.start + p.expected.length) !==
+              content
+          )
+            reject("INVALID_PATCH");
+        }
         const stage = join(dirname(original.file), ".quil-" + change + ".tmp");
         const entry = {
           root: hash(l.root),
@@ -228,8 +357,11 @@ export function coordinator(
           before: item.revision,
           after,
           at: now(),
+          ...(liveCommand ? { liveCommand } : {}),
         };
-        durable(log.pending, JSON.stringify(entry));
+        const record = JSON.stringify(entry);
+        if (Buffer.byteLength(record) > 1048576) reject("INVALID_PATCH");
+        durable(log.pending, record);
 
         try {
           durable(stage, content, original.mode);
@@ -263,9 +395,9 @@ export function coordinator(
           path,
           receipt: {
             project,
-            command: change,
+            command: liveCommand?.command ?? change,
             transaction: change,
-            intent: "edit",
+            intent: liveCommand?.intent ?? "edit",
             before,
             after: { file: item.file, revision: after },
           },
@@ -285,6 +417,18 @@ export function coordinator(
     reset,
     lease,
     refreshedLease,
+    claim,
+    release,
+    owned,
+    project: selected,
+    async events() {
+      const l = await refreshedLease();
+      return journal(l.root, state).entries();
+    },
+    async outcome(change) {
+      const l = await refreshedLease();
+      return journal(l.root, state).outcome(change);
+    },
     cancel: (change) => held.delete(change),
     conflicts,
     recover: () => journal(lease().root, state).recover(),

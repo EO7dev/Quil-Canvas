@@ -17,12 +17,23 @@ export async function share(
   session: SessionId,
   query: InspectionQuery,
   api: StudioRuntime,
+  allowHistoryRestore?: (command: string) => boolean,
 ) {
   const { request, tool, instance } = query;
   const unavailable = { request, error: "BRIDGE_UNAVAILABLE" };
-  if (!bridge?.inspection.available) return unavailable;
+  // Only known frame retirement/readiness is waiting; a lost reply is not.
+  const waiting = { request, value: "waiting" };
+  const notReady = tool === "command_verify" ? waiting : unavailable;
+  if (!bridge?.inspection.available) return notReady;
   const frame = await bridge.current(session);
-  if (!frame.ok) return unavailable;
+  if (!frame.ok) return notReady;
+  const frameRetired = async () => {
+    const current = await bridge.current(session);
+    return !current.ok ||
+      current.value.document !== frame.value.document ||
+      current.value.generation !== frame.value.generation ||
+      current.value.viewport !== frame.value.viewport;
+  };
   const context = (c: LiveContext) => ({
     document: frame.value.document,
     generation: frame.value.generation,
@@ -32,6 +43,32 @@ export async function share(
     viewport: { width: c.viewport.width, height: c.viewport.height },
   });
   const read = bridge.inspection;
+  if (tool === "command_history_target") {
+    if (!query.history || !allowHistoryRestore?.(query.history.command))
+      return {request,error:"STALE_TARGET"};
+    if (!read.commandHistoryTargetAvailable)
+      return await frameRetired() ? unavailable : {request,error:"UNSUPPORTED"};
+    // Wait for the current generation's authenticated selection intent.
+    if (read.historyIntentReady === false) return unavailable;
+    const result = await read.restoreHistory(query.history);
+    if (!allowHistoryRestore(query.history.command)) return {request,error:"STALE_TARGET"};
+    if (await frameRetired()) return unavailable;
+    if (!allowHistoryRestore(query.history.command)) return {request,error:"STALE_TARGET"};
+    return result.ok ? {request,value:result.value} : {request,error:result.error.code};
+  }
+  if (["command_capture", "command_preview", "command_verify"].includes(tool) && !read.commandPreviewAvailable)
+    return await frameRetired() ? notReady : {request,error:"UNSUPPORTED"};
+  // Cleanup and verification belong to the command identity/receipt, so they
+  // must still work after the selected element disappears or HMR remounts it.
+  if (tool === "command_preview" && query.command) {
+    const result = await read.commandPreview(query.command);
+    return result.ok ? {request,value:result.value} : {request,error:result.error.code};
+  }
+  if (tool === "command_verify" && query.check) {
+    const result = await read.verifyRender(query.check);
+    if (await frameRetired()) return waiting;
+    return result.ok ? {request,value:result.value} : {request,error:result.error.code};
+  }
   if (
     tool === "activate_scenario" ||
     tool === "verify_scenario" ||
@@ -49,10 +86,17 @@ export async function share(
       : { request, error: result.error.code };
   }
   const response = await read.selected();
+  if (["get_selection", "command_capture"].includes(tool) && await frameRetired())
+    return unavailable;
   if (!response.ok) return { request, error: response.error.code };
   const item = response.value;
   if (tool !== "get_selection" && (!item || instance !== item.target.instance))
     return { request, error: "STALE_TARGET" };
+  if (tool === "command_capture" && instance) {
+    const result = await read.visual(instance, "padding");
+    if (await frameRetired()) return unavailable;
+    return result.ok ? {request,value:result.value} : {request,error:result.error.code};
+  }
   if (tool==="visual_preflight"&&query.layout&&instance) {
     const result=await read.visualPreflight(instance,query.layout);
     return result.ok?{request,value:result.value}:{request,error:result.error.code};

@@ -92,7 +92,57 @@ const trace = z.strictObject({
   coverage: z.literal("mounted-only"),
   editable: z.literal(false),
 });
+const commandId = z.uuid();
+const commandSequence = z.int().min(0).max(Number.MAX_SAFE_INTEGER);
+const commandValue = z.int().min(0).max(10000);
+const historyRef = z.strictObject({file:commandId,site:commandId,revision:z.string().regex(/^[a-f0-9]{64}$/)});
+export const commandHistoryTargetSchema = z.strictObject({
+  command:commandId,target:historyRef,parent:historyRef.nullable(),
+  tag:z.string().regex(/^[a-zA-Z][\w-]{0,63}$/),external:z.boolean(),
+  index:commandSequence,siblings:commandSequence.positive(),
+  parentCount:commandSequence,count:commandSequence.positive(),value:commandValue,
+}).refine(value=>value.index<value.siblings);
+export const commandPreviewRequestSchema = z.discriminatedUnion("action", [
+  z.strictObject({action:z.literal("begin"),command:commandId,instance:commandId}),
+  z.strictObject({action:z.literal("update"),command:commandId,sequence:commandSequence.positive(),value:commandValue}),
+  z.strictObject({action:z.literal("finish"),command:commandId,sequence:commandSequence}),
+  z.strictObject({action:z.literal("cancel"),command:commandId}),
+]);
+const commandPreviewResult = z.discriminatedUnion("action", [
+  z.strictObject({action:z.literal("begin"),command:commandId,instance:commandId,value:commandValue,proof:visualPreflightSchema.shape.proof}),
+  z.strictObject({action:z.literal("update"),command:commandId,instance:commandId,sequence:commandSequence.positive(),value:commandValue}),
+  z.strictObject({action:z.literal("finish"),command:commandId,instance:commandId,sequence:commandSequence,value:commandValue,proof:visualPreflightSchema.shape.proof}),
+  z.strictObject({action:z.literal("cancel"),command:commandId}),
+]);
+const commandRenderCheck = z.strictObject({
+  site:commandId,file:commandId,revision:z.string().regex(/^[a-f0-9]{64}$/),
+  external:z.boolean(),tag:z.string().regex(/^[a-zA-Z][\w-]{0,63}$/),
+  context:z.strictObject({kind:z.literal("base")}),property:z.literal("padding"),
+  value:commandValue,strategy:z.literal("fixed").optional(),
+  expectedMeasured:dimension.optional(),interactionPreview:z.boolean().optional(),
+  viewport:z.strictObject({width:dimension,height:dimension}).optional(),
+});
+function matchesCommandPreview(value, query) {
+  const request = query.command;
+  return value.command === request.command && value.action === request.action &&
+    (!request.instance || value.instance === request.instance) &&
+    (request.sequence === undefined || value.sequence === request.sequence) &&
+    (request.value === undefined || value.value === request.value) &&
+    (!value.proof || value.proof.instance === value.instance);
+}
+function matchesCommandHistory(value, query) {
+  const expected = query.history;
+  const sameRef = (a,b) => a === null || b === null ? a === b :
+    a.file === b.file && a.site === b.site && a.revision === b.revision;
+  return sameRef(value.target,expected.target) && sameRef(value.parent,expected.parent) &&
+    ["tag","external","index","siblings","parentCount","count"].every(key=>value[key]===expected[key]) &&
+    value.current === expected.value + "px";
+}
 const tools = {
+  command_history_target:visualPreflightSchema.shape.proof,
+  command_capture:visualPreflightSchema.shape.proof,
+  command_preview:commandPreviewResult,
+  command_verify:z.enum(["matched","different","inactive","waiting"]),
   visual_preflight:visualPreflightSchema,
   ...Object.fromEntries(Object.keys(layoutTools).map(name => [name, layoutReport])),
   explain_property: trace,
@@ -109,19 +159,91 @@ const tools = {
 // One outstanding query with a unique reply token. A waiting browser poll
 // does not take the mutation lock or block runtime status and shutdown.
 export function inspectionChannel() {
-  let poll, job;
+  let poll, job, resetting = false;
+  const commands = [];
+  function nextCommand() {
+    if (job || resetting || !commands.length) return;
+    const next = commands.shift();
+    clearTimeout(next.timer);
+    try { ask(...next.args).then(next.resolve, next.fail); }
+    catch (error) { next.fail(error); nextCommand(); }
+  }
   function dispatch() {
     if (job && !job.sent && poll?.session === job.session) {
       job.sent = true;
       poll.finish(job.query);
     }
   }
-  function reset() {
-    job?.finish("STALE_TARGET");
+  // A filesystem notification retires every outstanding proof just as a
+  // hard reset does. Mark its cause internally so fresh, read-only queries
+  // can distinguish it from a user/target refusal or a lost browser reply.
+  function reset(sourceChanged = false) {
+    const sourceInvalidated = sourceChanged === true;
+    resetting = true;
+    for (const next of commands.splice(0)) {
+      clearTimeout(next.timer);
+      next.fail(Object.assign(Error("STALE_TARGET"), {
+        reason:"STALE_TARGET", sourceInvalidated,
+      }));
+    }
+    job?.finish("STALE_TARGET", undefined, sourceInvalidated);
     poll?.finish(null);
+    resetting = false;
   }
-  function ask(session, tool, instance, scenario, mapping, layout) {
+  async function readSelection(session, stillCurrent) {
+    const deadline = performance.now() + 2000;
+    for (let attempt = 0; ; attempt++) {
+      if (!stillCurrent()) reject("STALE_TARGET");
+      try {
+        const value = await ask(session, "get_selection");
+        if (!stillCurrent()) reject("STALE_TARGET");
+        return value;
+      } catch (error) {
+        // This query asks for the current selection, not an earlier mount.
+        // Never retry target-bound inspection, mapping, writes or a hard reset.
+        if (!error?.sourceInvalidated || !stillCurrent() ||
+            attempt >= 7 || performance.now() >= deadline) throw error;
+        await new Promise(resolve => setTimeout(resolve, 50));
+        if (performance.now() >= deadline) throw error;
+      }
+    }
+  }
+  // Existing read callers retain their bounded BUSY semantics. A command
+  // waits for an already dispatched read instead of mistaking contention for
+  // a failed preview/restoration. Once queued it gets the next channel slot.
+  function askCommand(...args) {
+    if (commands.length >= 8) reject("BUSY");
+    return new Promise((resolve, fail) => {
+      const next = {args,resolve,fail};
+      next.timer = setTimeout(() => {
+        const index = commands.indexOf(next);
+        if (index < 0) return;
+        commands.splice(index,1);
+        fail(Object.assign(Error("TIMEOUT"), {reason:"TIMEOUT"}));
+      },5000);
+      commands.push(next);
+      nextCommand();
+    });
+  }
+  function ask(session, tool, instance, scenario, mapping, layout, command, check, history) {
     if (!Object.hasOwn(tools, tool)) reject("UNSUPPORTED");
+    if (tool === "command_preview") {
+      const parsed = commandPreviewRequestSchema.safeParse(command);
+      if (!parsed.success) reject("INVALID_INPUT");
+      command = parsed.data;
+    }
+    if (tool === "command_capture" && !commandId.safeParse(instance).success)
+      reject("INVALID_INPUT");
+    if (tool === "command_verify") {
+      const parsed = commandRenderCheck.safeParse(check);
+      if (!parsed.success) reject("INVALID_INPUT");
+      check = parsed.data;
+    }
+    if (tool === "command_history_target") {
+      const parsed = commandHistoryTargetSchema.safeParse(history);
+      if (!parsed.success) reject("INVALID_INPUT");
+      history = parsed.data;
+    }
     if (job) reject("BUSY");
     const query = {
       request: crypto.randomUUID(),
@@ -130,14 +252,18 @@ export function inspectionChannel() {
       scenario,
       mapping,
       layout,
+      command,
+      check,
+      history,
     };
     return new Promise((resolve, fail) => {
       const timer = setTimeout(() => finish("BRIDGE_UNAVAILABLE"), 2200);
-      function finish(code, value) {
+      function finish(code, value, sourceInvalidated = false) {
         clearTimeout(timer);
         job = undefined;
-        if (code) fail(Object.assign(Error(code), { reason: code }));
+        if (code) fail(Object.assign(Error(code), { reason: code, sourceInvalidated }));
         else resolve(value);
+        nextCommand();
       }
       job = { query, session, finish, sent: false };
       dispatch();
@@ -181,6 +307,7 @@ export function inspectionChannel() {
         "UNSAFE_LAYOUT",
         "WRONG_ROUTE",
         "BUSY",
+        "ID_REUSED",
       ].includes(reply.error)
     )
       job.finish(reply.error);
@@ -188,6 +315,9 @@ export function inspectionChannel() {
       const parsed = tools[job.query.tool].safeParse(reply.value);
       if (
         !parsed.success ||
+        (job.query.tool==="command_capture"&&parsed.data.instance!==job.query.instance) ||
+        (job.query.tool==="command_preview"&&!matchesCommandPreview(parsed.data,job.query)) ||
+        (job.query.tool==="command_history_target"&&!matchesCommandHistory(parsed.data,job.query)) ||
         (job.query.tool==="visual_preflight"&&!matchesVisualPreflight(parsed.data,job.query)) ||
         (Object.hasOwn(layoutTools, job.query.tool) && !matchesLayout(parsed.data, job.query)) ||
         (job.query.mapping &&
@@ -202,5 +332,5 @@ export function inspectionChannel() {
     }
     return null;
   }
-  return { ask, reset, exchange };
+  return { ask, askCommand, readSelection, reset, exchange };
 }

@@ -11,6 +11,9 @@ import type {
   InspectionMode,
   InteractionState,
   InteractionPreview,
+  CommandPreviewRequest,
+  CommandPreviewResult,
+  CommandHistoryTarget,
   InspectionPort,
   LiveContext,
   Box,
@@ -19,7 +22,24 @@ import type {
   Code,
 } from "../../../contracts/Quil-Engine-Contract";
 
+export interface SelectionIntent {
+  document: string;
+  epoch: number;
+}
+
+// Frame invalidation is not an explicit user action.
+export function selectionIntentChanged(
+  previous: SelectionIntent | undefined,
+  next: SelectionIntent,
+  selected: string | null,
+) {
+  return previous?.document === next.document
+    ? previous.epoch !== next.epoch
+    : next.epoch !== 0 || selected !== null;
+}
+
 export interface Selection {
+  intent?: SelectionIntent;
   mode: InspectionMode;
   observation: Observation | null;
   outline: Box | null;
@@ -135,8 +155,33 @@ export function liveInspection(
   notify: (value: Selection) => void,
 ) {
   let enabled = false,
+    commandsEnabled = false,
+    historyEnabled = false,
     epoch = "",
     sequence = 0;
+  let listenerFailed = false;
+  let selectionIntent: number | undefined;
+  function publish(value: Selection) {
+    try { notify(value); }
+    catch {
+      listenerFailed = true;
+      console.error("Quil inspection listener failed; command results remain available.");
+    }
+  }
+  const previews = new Map<string, {
+    doc: string; generation: number; route: string | undefined; routeInstance: string;
+    instance: string; uncertain: boolean;
+  }>();
+  function abortPreview(command: string) {
+    const item = previews.get(command);
+    if (!item) return;
+    item.uncertain = true;
+    port.postMessage({
+      kind: "command-preview", request: crypto.randomUUID(),
+      doc: item.doc, generation: item.generation, route: item.route,
+      routeInstance: item.routeInstance, preview: { action: "cancel", command },
+    });
+  }
   const pending = new Map<
     string,
     { cancel: () => void; receive: (m: MessageEvent["data"]) => void }
@@ -206,6 +251,30 @@ export function liveInspection(
           const v = m.value;
           const ok = (value: unknown) =>
             finish({ ok: true, value: value as T });
+          if (action === "command-preview") {
+            const intent = fields.preview as CommandPreviewRequest;
+            if (!v || v.command !== intent.command || v.action !== intent.action)
+              return finish(failure("BRIDGE_UNAVAILABLE"));
+            const keys = {
+              begin: "action,command,instance,proof,value",
+              update: "action,command,instance,sequence,value",
+              finish: "action,command,instance,proof,sequence,value",
+              cancel: "action,command",
+            };
+            if (Object.keys(v).sort().join() !== keys[intent.action])
+              return finish(failure("BRIDGE_UNAVAILABLE"));
+            if (intent.action === "cancel") return ok(v);
+            const expected = intent.action === "begin" ? intent.instance : previews.get(intent.command)?.instance;
+            if (!id(v.instance) || v.instance !== expected ||
+                !Number.isSafeInteger(v.value) || v.value < 0 || v.value > 10000 ||
+                (intent.action !== "begin" && v.sequence !== intent.sequence) ||
+                (intent.action === "update" && v.value !== intent.value))
+              return finish(failure("BRIDGE_UNAVAILABLE"));
+            if (intent.action === "update") return ok(v);
+            if (v.proof?.instance !== v.instance || v.proof.routeInstance !== epoch || !id(v.proof.target?.site))
+              return finish(failure("BRIDGE_UNAVAILABLE"));
+            return ok({ ...v, proof: { ...v.proof, generation: frame.generation, document: frame.document } });
+          }
           if (
             action === "render-check" &&
             ["waiting", "matched", "inactive", "different"].includes(v)
@@ -249,6 +318,22 @@ export function liveInspection(
               generation: frame.generation,
               document: frame.document,
             });
+          if (action === "history-target") {
+            if (fields.intent !== selectionIntent)
+              return finish(failure("STALE_TARGET"));
+            const expected = fields.history as CommandHistoryTarget;
+            const sameRef = (a: {file: string; revision: string; site: string} | null | undefined,
+              b: CommandHistoryTarget["parent"]) => a === null || b === null ? a === b :
+              !!a && a.file === b.file && a.revision === b.revision && a.site === b.site;
+            if (!v || !id(v.instance) || v.routeInstance !== epoch ||
+                !sameRef(v.target, expected.target) || !sameRef(v.parent, expected.parent) ||
+                v.tag !== expected.tag || v.external !== expected.external ||
+                v.index !== expected.index || v.siblings !== expected.siblings ||
+                v.count !== expected.count || v.parentCount !== expected.parentCount ||
+                v.current !== expected.value + "px" || v.activation || v.interactionPreview)
+              return finish(failure("BRIDGE_UNAVAILABLE"));
+            return ok({ ...v, generation: frame.generation, document: frame.document });
+          }
           if (
             action === "mapping" &&
             v?.data?.instance === fields.instance &&
@@ -295,10 +380,10 @@ export function liveInspection(
         },
       });
       port.postMessage({
-        kind: "inspection",
+        ...(action === "command-preview"
+          ? { kind: "command-preview", preview: fields.preview }
+          : { kind: "inspection", action, ...fields }),
         request,
-        action,
-        ...fields,
         doc: frame.document,
         generation: frame.generation,
         route: route(),
@@ -338,6 +423,27 @@ export function liveInspection(
       request<unknown>("visual", { instance, property }),
     mapping: (instance: string, property: string) =>
       request<unknown>("mapping", { instance, property }),
+    restoreHistory(history: CommandHistoryTarget): Task<unknown> {
+      if (!enabled || !historyEnabled) return Promise.resolve(failure("UNSUPPORTED"));
+      const exact = (value: unknown, keys: string) => value && typeof value === "object" &&
+        !Array.isArray(value) && Object.keys(value).sort().join() === keys;
+      const ref = (value: CommandHistoryTarget["target"] | null | undefined) =>
+        !!value && exact(value, "file,revision,site") && id(value.file) && id(value.site) &&
+        typeof value.revision === "string" && /^[a-f0-9]{64}$/.test(value.revision);
+      const integer = (value: number, min: number) => Number.isSafeInteger(value) && value >= min;
+      if (!exact(history, "command,count,external,index,parent,parentCount,siblings,tag,target,value") ||
+          !id(history.command) || !ref(history.target) || (history.parent !== null && !ref(history.parent)) ||
+          typeof history.tag !== "string" || !/^[a-zA-Z][\w-]{0,63}$/.test(history.tag) ||
+          typeof history.external !== "boolean" || !integer(history.index, 0) ||
+          !integer(history.siblings, 1) || history.index >= history.siblings ||
+          !integer(history.parentCount, 0) || !integer(history.count, 1) ||
+          !integer(history.value, 0) || history.value > 10000)
+        return Promise.resolve(failure("INVALID_INPUT"));
+      // The first current-generation selection packet supplies this epoch.
+      // Capability negotiation alone is not evidence of current user intent.
+      if (selectionIntent === undefined) return Promise.resolve(failure("STALE_TARGET"));
+      return request<unknown>("history-target", { history, intent: selectionIntent });
+    },
     configure: (cases: RegisteredCase[]) =>
       request<string>("configure", { cases }),
     scenario: (action: ScenarioAction, scenario?: RegisteredCase) =>
@@ -345,19 +451,65 @@ export function liveInspection(
     motion: (instance: string) => request<string>("motion", { instance }),
     interaction:(instance:string,state:InteractionState|"clear")=>
       request<InteractionPreview|null>("interaction-preview",{instance,state}),
+    async commandPreview(preview: CommandPreviewRequest): Task<CommandPreviewResult> {
+      if (!enabled || !commandsEnabled) return failure("UNSUPPORTED");
+      const keys = {
+        begin: "action,command,instance", update: "action,command,sequence,value",
+        finish: "action,command,sequence", cancel: "action,command",
+      };
+      if (!preview || !id(preview.command) || Object.keys(preview).sort().join() !== keys[preview.action] ||
+          (preview.action === "begin" && !id(preview.instance)) ||
+          ((preview.action === "update" || preview.action === "finish") &&
+            (!Number.isSafeInteger(preview.sequence) || preview.sequence < (preview.action === "update" ? 1 : 0))) ||
+          (preview.action === "update" && (!Number.isSafeInteger(preview.value) || preview.value < 0 || preview.value > 10000)))
+        return failure("INVALID_INPUT");
+      const frame = current();
+      if (!frame || !epoch) return failure("STALE_TARGET");
+      if (preview.action === "begin") {
+        if (previews.size) return failure("BUSY");
+        previews.set(preview.command, { doc: frame.document, generation: frame.generation,
+          route: route(), routeInstance: epoch, instance: preview.instance, uncertain: false });
+      } else if (preview.action !== "cancel") {
+        const active = previews.get(preview.command);
+        if (!active) return failure("STALE_TARGET");
+        if (active.uncertain) return failure("UNVERIFIED");
+      }
+      const result = await request<CommandPreviewResult>("command-preview", { preview });
+      if (result.ok) {
+        if (preview.action === "finish" || preview.action === "cancel") previews.delete(preview.command);
+      } else if (["TIMEOUT", "BRIDGE_UNAVAILABLE"].includes(result.error.code)) {
+        // A lost acknowledgement is not evidence that the override vanished.
+        // Retain recovery state until an explicit cancel is acknowledged.
+        abortPreview(preview.command);
+      } else if (preview.action === "begin") previews.delete(preview.command);
+      return result;
+    },
     select: (instance: string | null) => request<void>("select", { instance }),
     highlight: (instance: string) => request<void>("highlight", { instance }),
     selected: () => request<Observation | null>("selected"),
     context: () => request<LiveContext>("context"),
-    enable(value: boolean) {
+    enable(value: boolean, commands = false, history = false) {
       enabled = value;
+      commandsEnabled = commands;
+      historyEnabled = history;
     },
     get available() {
       return enabled && !!epoch && !!current();
     },
+    get commandPreviewAvailable() {
+      return enabled && commandsEnabled && !!epoch && !!current();
+    },
+    get commandHistoryTargetAvailable() {
+      return enabled && historyEnabled && !!epoch && !!current();
+    },
+    get historyIntentReady() {
+      return selectionIntent !== undefined && !!epoch && !!current();
+    },
+    get listenerFailed() { return listenerFailed; },
     sync(frame: Frame, location: string, instance: string) {
       if (!enabled || !id(instance)) return;
       epoch = instance;
+      selectionIntent = undefined;
       port.postMessage({
         kind: "sync",
         doc: frame.document,
@@ -366,9 +518,12 @@ export function liveInspection(
       });
     },
     invalidate() {
+      for (const command of previews.keys()) abortPreview(command);
+      previews.clear();
       epoch = "";
+      selectionIntent = undefined;
       for (const job of pending.values()) job.cancel();
-      notify(emptySelection);
+      publish(emptySelection);
     },
     receive(m: MessageEvent["data"]) {
       if (!enabled) return;
@@ -384,6 +539,9 @@ export function liveInspection(
         m.routeInstance !== epoch ||
         !Number.isSafeInteger(m.sequence) ||
         m.sequence <= sequence ||
+        (m.intent !== undefined &&
+          (!Number.isSafeInteger(m.intent) || m.intent < 0 ||
+            (selectionIntent !== undefined && m.intent < selectionIntent))) ||
         !["edit", "interact"].includes(m.mode) ||
         (m.shields !== undefined &&
           (!Array.isArray(m.shields) ||
@@ -395,7 +553,11 @@ export function liveInspection(
       )
         return;
       sequence = m.sequence;
-      notify({
+      selectionIntent = historyEnabled ? m.intent : undefined;
+      publish({
+        ...(selectionIntent === undefined ? {} : {
+          intent: { document: frame.document, epoch: selectionIntent },
+        }),
         mode: m.mode,
         shields: m.shields ?? [],
         observation: m.observation ? bind(m.observation, frame) : null,

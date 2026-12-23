@@ -64,6 +64,14 @@ export function connectFrame(
   let last = Date.now(),
     draft: Draft | undefined;
   let interrupted: Draft | undefined;
+  let listenerFailed = false;
+  function publish(next: View) {
+    try { notify(next); }
+    catch {
+      listenerFailed = true;
+      console.error("Quil preview listener failed; command results remain available.");
+    }
+  }
   const retired = new Set<string>();
   const pending = new Map<
     string,
@@ -160,7 +168,8 @@ export function connectFrame(
         m.session !== server.session
       )
         return;
-      inspection.enable(m.inspection === true);
+      inspection.enable(m.inspection === true, m.commandPreview === "padding-v1",
+        m.commandHistoryTarget === "padding-v1");
       frame = {
         project: server.project,
         session: server.session,
@@ -215,7 +224,7 @@ export function connectFrame(
       scenarios: m.scenarios,
     };
     if (changed) inspection.sync(frame, m.route, m.routeInstance);
-    notify(view);
+    publish(view);
   };
   target.postMessage(
     {
@@ -367,6 +376,7 @@ export function connectFrame(
     ...operations,
     inspection,
     interruptedDraft: () => structuredClone(interrupted),
+    get listenerFailed() { return listenerFailed || inspection.listenerFailed; },
     invalidate,
     expired: () => Date.now() - last > 2600,
     dispose() {

@@ -1,0 +1,782 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { mkdtemp, readFile, readdir, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fixture, studio } from "./live-support.mjs";
+import { createRegistry } from "../dist/project.cjs";
+
+const component = 'import React from "react";export function Card({padding=16}){return <article style={{padding}}>Card</article>}';
+const main = 'import React from "react";import {createRoot} from "react-dom/client";import {Card} from "./Card";import "./app.css";createRoot(document.getElementById("root")).render(location.pathname==="/other"?<main><Card/></main>:<main><Card/><Card/><Card padding={8}/></main>)';
+const uniqueMain = 'import React from "react";import {createRoot} from "react-dom/client";import {Card} from "./Card";import "./app.css";createRoot(document.getElementById("root")).render(<main><Card/></main>)';
+const css = "main{width:400px}article{box-sizing:border-box;width:200px;min-height:48px;color:black}body{margin:8px}";
+
+function commandRequest(request) {
+  if (request.method() !== "POST" || !request.url().endsWith("/rpc")) return null;
+  const data = request.postDataJSON();
+  if (!Array.isArray(data) || data[0] !== "command") return null;
+  return { request, tuple: data, payload: JSON.parse(data[2]) };
+}
+function inspectionReply(request) {
+  if (request.method() !== "POST" || !request.url().endsWith("/rpc")) return null;
+  const data = request.postDataJSON();
+  if (!Array.isArray(data) || data[0] !== "inspection" || data[2] === "poll") return null;
+  return JSON.parse(data[2]);
+}
+async function responseFor(app, action, act) {
+  const pending = app.page.waitForResponse((response) => commandRequest(response.request())?.payload.action === action);
+  await act();
+  const response = await pending;
+  const result = await response.json();
+  assert.equal(result.ok, true, JSON.stringify(result.error));
+  return result.value;
+}
+async function setup(t, source = main, extra = {}, selected = 1, options = {}) {
+  const f = await fixture(t);
+  await f.write("Card.jsx", component);
+  await f.write("main.jsx", source);
+  await f.write("app.css", css);
+  for (const [name, text] of Object.entries(extra)) await f.write(name, text);
+  const state = await mkdtemp(join(tmpdir(), "quil-command-history-"));
+  t.after(() => rm(state, { recursive: true, force: true }));
+  const app = await studio(t, f.root, { ...options, state });
+  const commands = [];
+  app.page.on("request", (request) => {
+    const item = commandRequest(request);
+    if (item) commands.push(item);
+  });
+  await app.launch();
+  await app.live.getByRole("button", { name: "Edit", exact: true }).click();
+  await app.frame.locator("article").nth(selected).click();
+  await app.live.getByLabel("Size property").selectOption("padding");
+  const read = (file = "main.jsx") => readFile(join(f.root, file), "utf8");
+  const panel = app.live.getByRole("region", { name: "Live padding adjustment" });
+  const field = panel.getByLabel("Live padding in pixels");
+  const origin = new URL(await app.live.locator("iframe").getAttribute("src")).origin;
+  const rpc = async (payload) => {
+    const captured = commands[0];
+    assert.ok(captured, "a real studio command establishes the session");
+    return app.page.evaluate(async ({ tuple, headers, payload }) => {
+      const response = await fetch("/rpc", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Quil-Version": headers.version, Authorization: headers.authorization },
+        body: JSON.stringify(["command", tuple[1], JSON.stringify(payload)]),
+      });
+      return response.json();
+    }, {
+      tuple: captured.tuple,
+      headers: { version: captured.request.headers()["x-quil-version"], authorization: captured.request.headers().authorization },
+      payload,
+    });
+  };
+  return { ...app, f, state, commands, panel, field, read, origin, rpc };
+}
+async function begin(app, scope = "This instance") {
+  await app.live.getByLabel("Size property").selectOption("padding");
+  const capabilities = await responseFor(app, "capabilities", () => app.button("Adjust padding live").click());
+  assert.equal(capabilities.state, "available");
+  assert.equal(capabilities.value, 16);
+  const started = await responseFor(app, "begin", () => app.panel.getByRole("button", { name: scope, exact: true }).click());
+  assert.equal(started.state, "editing", JSON.stringify(started));
+  assert.equal(started.sequence, 0);
+  assert.equal(started.value, 16);
+  await app.field.waitFor();
+  return { ...started, capabilities };
+}
+async function rendered(app, values) {
+  const frame = app.page.frames().find((f) => f !== app.page.mainFrame() && f.url().startsWith(app.origin));
+  assert.ok(frame);
+  await frame.waitForFunction((expected) => {
+    const nodes = [...document.querySelectorAll("article")];
+    return nodes.length === expected.length && nodes.every((node, i) =>
+      ["paddingTop", "paddingRight", "paddingBottom", "paddingLeft"].every((key) => getComputedStyle(node)[key] === expected[i] + "px"));
+  }, values);
+}
+async function history(app) {
+  const result = await app.rpc({ action: "history" });
+  assert.equal(result.ok, true, JSON.stringify(result.error));
+  assert.equal(result.value.state, "history");
+  return result.value.history;
+}
+async function settled(app, command) {
+  const end = Date.now() + 15000;
+  let result;
+  do {
+    result = await app.rpc({ action: "status", command });
+    assert.equal(result.ok, true, JSON.stringify(result.error));
+    if (!["preparing", "editing", "saving", "verifying"].includes(result.value.state)) return result.value;
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  } while (Date.now() < end);
+  assert.fail("command did not settle: " + JSON.stringify(result));
+}
+async function assertSaved(app, command) {
+  const result = await settled(app, command);
+  assert.ok(["verified", "saved-unverified"].includes(result.state), JSON.stringify(result));
+  assert.ok(result.receipt?.transaction);
+  await app.panel.getByText(/Saved padding|Padding undone|Padding redone/).waitFor();
+  return result;
+}
+async function reloadValues(app, path) {
+  const page = await app.page.context().browser().newPage();
+  try {
+    await page.goto(app.origin + path);
+    await page.locator("article").first().waitFor();
+    return await page.locator("article").evaluateAll((nodes) => nodes.map((node) => Number.parseFloat(getComputedStyle(node).paddingTop)));
+  } finally { await page.close(); }
+}
+async function journal(app) {
+  const files = (await readdir(app.state, { recursive: true })).filter((name) => name.endsWith(".json")).sort();
+  return Promise.all(files.map(async (file) => ({ file, text: await readFile(join(app.state, file), "utf8") })));
+}
+async function selectCurrent(app, index) {
+  await app.live.getByText("Live", { exact: true }).waitFor();
+  const edit = app.live.getByRole("button", { name: "Edit", exact: true });
+  if (await edit.count()) await edit.click();
+  await app.frame.locator("article").nth(index).click();
+}
+
+test("M06 page padding uses 150 absolute input updates, one commit, scoped reload and exact undo/redo", { timeout: 180000 }, async (t) => {
+  const app = await setup(t);
+  const started = await begin(app, "This page");
+  for (let i = 0; i < 149; i++) await app.field.press(i % 2 ? "ArrowDown" : "ArrowUp");
+  await app.field.fill("24");
+  await rendered(app, [16, 24, 8]);
+  assert.equal(await app.read(), main);
+  assert.equal(await app.read("Card.jsx"), component);
+  assert.deepEqual(await reloadValues(app, "/other"), [16]);
+  await app.panel.getByText("View source change", { exact: true }).click();
+  await app.panel.locator("pre").filter({ hasText: "24" }).waitFor();
+  assert.match(await app.panel.locator("pre").innerText(), /24/);
+  assert.deepEqual(await history(app), { undo: 0, redo: 0 });
+
+  await app.field.press("Enter");
+  const saved = await assertSaved(app, started.command);
+  const expected = main.replace("<Card/><Card/>", "<Card padding={24}/><Card padding={24}/>");
+  assert.equal(await app.read(), expected);
+  assert.equal(await app.read("Card.jsx"), component);
+  assert.deepEqual(await reloadValues(app, "/"), [24, 24, 8]);
+  assert.deepEqual(await reloadValues(app, "/other"), [16]);
+  assert.deepEqual(await history(app), { undo: 1, redo: 0 });
+  const commits = app.commands.filter((item) => item.payload.action === "commit");
+  assert.equal(commits.length, 1);
+  assert.equal(commits[0].payload.command, started.command);
+  assert.ok(commits[0].payload.sequence > 0);
+  const repeated = await app.rpc(commits[0].payload);
+  assert.equal(repeated.ok, true);
+  assert.equal(repeated.value.receipt.transaction, saved.receipt.transaction);
+  assert.deepEqual(await history(app), { undo: 1, redo: 0 });
+  assert.equal(await app.read(), expected);
+
+  const undo = await responseFor(app, "undo", () => app.button("Undo padding adjustment").click());
+  const undone = await settled(app, undo.command);
+  assert.ok(["verified", "saved-unverified"].includes(undone.state), JSON.stringify(undone));
+  assert.equal(await app.read(), main);
+  assert.equal(await app.read("Card.jsx"), component);
+  assert.deepEqual(await reloadValues(app, "/"), [16, 16, 8]);
+  assert.deepEqual(await history(app), { undo: 0, redo: 1 });
+  const redo = await responseFor(app, "redo", () => app.button("Redo padding adjustment").click());
+  const redone = await settled(app, redo.command);
+  assert.ok(["verified", "saved-unverified"].includes(redone.state), JSON.stringify(redone));
+  assert.equal(await app.read(), expected);
+  assert.deepEqual(await reloadValues(app, "/"), [24, 24, 8]);
+  assert.deepEqual(await reloadValues(app, "/other"), [16]);
+  assert.deepEqual(await history(app), { undo: 1, redo: 0 });
+  assert.deepEqual(app.errors, []);
+});
+
+test("M06 CSS Module padding offers only its proven shared scope and preserves an explicit override", { timeout: 90000 }, async (t) => {
+  const source = 'import React from "react";import {createRoot} from "react-dom/client";import s from "./card.module.css";import "./app.css";createRoot(document.getElementById("root")).render(location.pathname==="/other"?<main><article className={s.card}>Card</article></main>:<main><article className={s.card}>Card</article><article className={s.card}>Card</article><article className={s.card+" "+s.compact}>Compact</article></main>)';
+  const styles = ".card {padding:16px;color:black}\n.compact {padding:8px}";
+  const app = await setup(t, source, { "card.module.css": styles });
+  const started = await begin(app, "Across the product");
+  assert.equal(started.scope, "global");
+  assert.deepEqual(started.capabilities.scopes, ["global"]);
+  await app.field.fill("24");
+  await rendered(app, [16, 24, 8]);
+  assert.equal(await app.read("card.module.css"), styles);
+  await app.panel.getByRole("button", { name: "Apply padding", exact: true }).click();
+  await assertSaved(app, started.command);
+  assert.equal(await app.read("card.module.css"), styles.replace("16px", "24px"));
+  assert.equal(await app.read(), source);
+  assert.deepEqual(await reloadValues(app, "/"), [24, 24, 8]);
+  assert.deepEqual(await reloadValues(app, "/other"), [24]);
+  const undo = await responseFor(app, "undo", () => app.button("Undo padding adjustment").click());
+  const undone = await settled(app, undo.command);
+  assert.ok(["verified", "saved-unverified"].includes(undone.state), JSON.stringify(undone));
+  assert.equal(await app.read("card.module.css"), styles);
+  assert.equal(await app.read(), source);
+  assert.deepEqual(await reloadValues(app, "/"), [16, 16, 8]);
+  assert.deepEqual(app.errors, []);
+});
+
+for (const change of ["selection", "Interact mode", "route"]) test(`M06 history recovery preserves an explicit change of ${change}`, { timeout: 90000 }, async (t) => {
+  const app = await setup(t);
+  const started = await begin(app);
+  await app.field.fill("24");
+  await rendered(app, [16, 24, 8]);
+  await app.panel.getByRole("button", { name: "Apply padding", exact: true }).click();
+  await assertSaved(app, started.command);
+  const expected = main.replace("<Card/><Card/>", "<Card/><Card padding={24}/>");
+  assert.equal(await app.read(), expected);
+  await rendered(app, [16, 24, 8]);
+  await app.live.getByText("Live", { exact: true }).waitFor();
+  const savedEvents = await journal(app);
+  assert.equal(savedEvents.length, 1);
+
+  const properties = app.live.getByRole("complementary", { name: "Properties" });
+  const selectedPadding = properties.locator("dl > div").filter({
+    has: app.page.locator("dt").filter({ hasText: /^padding-top$/ }),
+  }).locator("dd");
+  // Each case starts with its own saved command. A prior user action must not
+  // retire the recovery ticket before the guard under test is exercised.
+  if (change === "selection") {
+    await selectCurrent(app, 2);
+    await properties.getByText("Spacing", { exact: true }).click();
+    await selectedPadding.filter({ hasText: /^8px$/ }).waitFor();
+  } else if (change === "Interact mode") {
+    const edit = app.live.getByRole("button", { name: "Edit", exact: true });
+    if (await edit.count()) await edit.click();
+    await app.live.getByRole("button", { name: "Interact", exact: true }).click();
+    await edit.waitFor();
+  } else {
+    const navigated = app.page.waitForEvent("framenavigated", (frame) => frame.url() === app.origin + "/other");
+    await app.live.getByLabel("Local route").fill("/other");
+    await app.live.getByRole("button", { name: "Go", exact: true }).click();
+    await navigated;
+    await rendered(app, [16]);
+    await app.live.getByText("Live", { exact: true }).waitFor();
+  }
+  const undo = await responseFor(app, "undo", () => app.button("Undo padding adjustment").click());
+  const rejected = await settled(app, undo.command);
+  assert.equal(rejected.state, "rejected", JSON.stringify(rejected));
+  assert.equal(rejected.error.code, change === "selection" ? "HISTORY_CONFLICT" : "STALE_TARGET", JSON.stringify(rejected));
+  if (change === "selection") assert.equal(await selectedPadding.innerText(), "8px");
+  else {
+    assert.equal(await app.live.getByRole("button", { name: "Edit", exact: true }).count(), 1);
+    assert.equal(await properties.count(), 0);
+  }
+  if (change === "route") assert.equal(await app.live.getByLabel("Local route").inputValue(), "/other");
+  assert.equal(await app.read(), expected);
+  assert.equal(await app.read("Card.jsx"), component);
+  assert.deepEqual(await journal(app), savedEvents);
+  assert.deepEqual(await history(app), { undo: 1, redo: 0 });
+  assert.equal(app.commands.filter((item) => item.payload.action === "commit").length, 1);
+  assert.equal(app.commands.filter((item) => item.payload.action === "undo").length, 1);
+  assert.deepEqual(app.errors, []);
+});
+
+test("M06 React global padding preserves explicit overrides across routes and round-trips undo/redo", { timeout: 120000 }, async (t) => {
+  const app = await setup(t);
+  const started = await begin(app, "Across the product");
+  assert.equal(started.scope, "global");
+  await app.field.fill("24");
+  await rendered(app, [16, 24, 8]);
+  assert.equal(await app.read(), main);
+  assert.equal(await app.read("Card.jsx"), component);
+  assert.deepEqual(await reloadValues(app, "/other"), [16]);
+  await app.panel.getByRole("button", { name: "Apply padding", exact: true }).click();
+  const saved = await assertSaved(app, started.command);
+  assert.equal(saved.state, "saved-unverified");
+  assert.equal(saved.check, undefined, "a repeated source site cannot establish unique render evidence");
+  const expected = component.replace("padding=16", "padding=24");
+  assert.equal(await app.read("Card.jsx"), expected);
+  assert.equal(await app.read(), main);
+  assert.deepEqual(await reloadValues(app, "/"), [24, 24, 8]);
+  assert.deepEqual(await reloadValues(app, "/other"), [24]);
+  assert.deepEqual(await history(app), { undo: 1, redo: 0 });
+  assert.equal((await journal(app)).length, 1);
+
+  await rendered(app, [24, 24, 8]);
+  await selectCurrent(app, 1);
+  const undo = await responseFor(app, "undo", () => app.button("Undo padding adjustment").click());
+  assert.equal((await settled(app, undo.command)).state, "saved-unverified");
+  assert.equal(await app.read("Card.jsx"), component);
+  assert.equal(await app.read(), main);
+  assert.deepEqual(await reloadValues(app, "/"), [16, 16, 8]);
+  assert.deepEqual(await reloadValues(app, "/other"), [16]);
+  assert.deepEqual(await history(app), { undo: 0, redo: 1 });
+
+  await rendered(app, [16, 16, 8]);
+  await selectCurrent(app, 1);
+  const redo = await responseFor(app, "redo", () => app.button("Redo padding adjustment").click());
+  assert.equal((await settled(app, redo.command)).state, "saved-unverified");
+  assert.equal(await app.read("Card.jsx"), expected);
+  assert.equal(await app.read(), main);
+  assert.deepEqual(await reloadValues(app, "/"), [24, 24, 8]);
+  assert.deepEqual(await reloadValues(app, "/other"), [24]);
+  assert.deepEqual(await history(app), { undo: 1, redo: 0 });
+  assert.equal((await journal(app)).length, 3);
+  assert.equal(app.commands.filter((item) => item.payload.action === "commit").length, 1);
+  assert.deepEqual(app.errors, []);
+});
+
+test("M06 a unique mounted source target is verified against the actual rebuilt browser", { timeout: 90000 }, async (t) => {
+  const app = await setup(t, uniqueMain, {}, 0);
+  const started = await begin(app, "Across the product");
+  await app.field.fill("24");
+  await rendered(app, [24]);
+  assert.equal(await app.read("Card.jsx"), component);
+  assert.equal(await app.frame.locator("body").evaluate(() => document.adoptedStyleSheets.length), 1);
+  await app.panel.getByRole("button", { name: "Apply padding", exact: true }).click();
+  const saved = await assertSaved(app, started.command);
+  assert.equal(saved.state, "verified", JSON.stringify(saved));
+  assert.equal(saved.verification, "matched");
+  assert.equal(saved.check?.revision, saved.receipt.after.revision);
+  assert.equal(saved.check?.file, saved.receipt.after.file);
+  assert.equal(saved.check?.value, 24);
+  assert.equal(await app.frame.locator("body").evaluate(() => document.adoptedStyleSheets.length), 0);
+  await app.panel.getByText("Saved padding · Live value matches", { exact: true }).waitFor();
+  assert.equal(await app.read("Card.jsx"), component.replace("padding=16", "padding=24"));
+  assert.equal(await app.read(), uniqueMain);
+  assert.deepEqual(await reloadValues(app, "/"), [24]);
+  assert.deepEqual(await history(app), { undo: 1, redo: 0 });
+  const events = await journal(app);
+  assert.equal(events.length, 1);
+  assert.match(events[0].file, /-saved\.json$/);
+  assert.equal(JSON.parse(events[0].text).change, saved.receipt.transaction);
+  assert.equal(app.commands.filter((item) => item.payload.action === "commit").length, 1);
+  assert.deepEqual(app.errors, []);
+});
+
+test("M06 unavailable render evidence preserves a saved receipt and read-only retry verifies without another write", { timeout: 120000 }, async (t) => {
+  const app = await setup(t, uniqueMain, {}, 0);
+  const started = await begin(app, "Across the product");
+  await app.field.fill("24");
+  await rendered(app, [24]);
+  const expected = component.replace("padding=16", "padding=24");
+  let unavailable = true, requestId, dropped = false, savedAtVerification;
+  await app.page.route("**/rpc", async (route) => {
+    const request = route.request();
+    const tuple = request.postDataJSON();
+    if (unavailable && tuple[0] === "inspection" && tuple[2] === "poll") {
+      const response = await route.fetch();
+      const data = await response.json();
+      if (unavailable && data.ok && data.value?.tool === "command_verify") {
+        requestId = data.value.request;
+        savedAtVerification = await journal(app);
+        assert.equal(savedAtVerification.length, 1);
+        assert.match(savedAtVerification[0].file, /-saved\.json$/);
+        const event = JSON.parse(savedAtVerification[0].text);
+        assert.equal(event.liveCommand.command, started.command);
+        assert.equal(event.after, data.value.check.revision);
+        assert.equal(await app.read("Card.jsx"), expected);
+      }
+      await route.fulfill({ response });
+    } else if (unavailable && requestId && inspectionReply(request)?.request === requestId) {
+      // Withhold the actual render reply before it reaches the host. The
+      // source transaction above is already durable; only evidence is lost.
+      dropped = true;
+      await route.abort("failed");
+    } else await route.continue();
+  });
+  await app.panel.getByRole("button", { name: "Apply padding", exact: true }).click();
+  const saved = await assertSaved(app, started.command);
+  assert.equal(dropped, true, "the real command render reply was withheld");
+  assert.equal(saved.state, "saved-unverified", JSON.stringify(saved));
+  assert.equal(saved.verification, "unverified");
+  assert.equal(saved.check?.value, 24);
+  assert.equal(saved.check?.revision, saved.receipt.after.revision);
+  assert.deepEqual(saved.history, { undo: 1, redo: 0 });
+  await app.panel.getByText("Saved padding · Render unverified", { exact: true }).waitFor();
+  const known = await app.rpc({ action: "status", command: started.command });
+  assert.equal(known.ok, true);
+  assert.equal(known.value.state, "saved-unverified");
+  assert.equal(known.value.receipt.transaction, saved.receipt.transaction);
+  assert.equal(JSON.parse(savedAtVerification[0].text).change, saved.receipt.transaction);
+  assert.equal(await app.read("Card.jsx"), expected);
+  assert.equal(await app.read(), uniqueMain);
+  assert.deepEqual(await journal(app), savedAtVerification);
+  assert.equal(await app.frame.locator("body").evaluate(() => document.adoptedStyleSheets.length), 0);
+
+  unavailable = false;
+  await rendered(app, [24]);
+  await app.live.getByText("Live", { exact: true }).waitFor();
+  const verified = await responseFor(app, "verifyAgain", () => app.panel.getByRole("button", { name: "Verify padding again", exact: true }).click());
+  assert.equal(verified.state, "verified", JSON.stringify(verified));
+  assert.equal(verified.verification, "matched");
+  assert.deepEqual(verified.receipt, saved.receipt);
+  assert.deepEqual(verified.history, { undo: 1, redo: 0 });
+  await app.panel.getByText("Saved padding · Live value matches", { exact: true }).waitFor();
+  assert.equal(await app.read("Card.jsx"), expected);
+  assert.equal(await app.read(), uniqueMain);
+  assert.deepEqual(await journal(app), savedAtVerification);
+  assert.equal(await app.frame.locator("body").evaluate(() => document.adoptedStyleSheets.length), 0);
+  assert.equal(app.commands.filter((item) => item.payload.action === "begin").length, 1);
+  assert.equal(app.commands.filter((item) => item.payload.action === "commit").length, 1);
+  assert.equal(app.commands.filter((item) => item.payload.action === "verifyAgain").length, 1);
+  assert.deepEqual(app.errors, []);
+});
+
+for (const [kind, zoom] of [["scrubber", 1], ["handle", 1], ["handle", 0.5]]) {
+  test(`M06 ${kind} at ${zoom * 100}% previews 16 to 24 and persists only its instance`, { timeout: 90000 }, async (t) => {
+    const app = await setup(t);
+    await app.live.getByLabel("Canvas zoom").selectOption(String(zoom));
+    const started = await begin(app);
+    const control = app.page.getByRole("slider", { name: kind === "handle" ? "Padding handle" : "Padding scrubber", exact: true });
+    await control.waitFor();
+    const box = await control.boundingBox();
+    assert.ok(box);
+    const x = box.x + box.width / 2, y = box.y + box.height / 2;
+    await app.page.mouse.move(x, y);
+    await app.page.mouse.down();
+    await app.page.mouse.move(x + (kind === "scrubber" ? 8 : 0), y + (kind === "handle" ? 8 * zoom : 0), { steps: 8 });
+    await rendered(app, [16, 24, 8]);
+    assert.equal(await app.read(), main);
+    assert.equal(await app.read("Card.jsx"), component);
+    let releaseCommit;
+    let commitRequested;
+    const releasedAt = await control.boundingBox();
+    if (kind === "handle") {
+      const gate = new Promise((resolve) => { releaseCommit = resolve; });
+      t.after(() => releaseCommit());
+      await app.page.route("**/rpc", async (route) => {
+        if (commandRequest(route.request())?.payload.action === "commit") await gate;
+        await route.continue();
+      });
+      commitRequested = app.page.waitForRequest((request) => commandRequest(request)?.payload.action === "commit");
+    }
+    await app.page.mouse.up();
+    if (commitRequested) {
+      await commitRequested;
+      await app.page.waitForFunction(() => document.querySelector('[aria-label="Padding handle"]')?.matches(":disabled"));
+      const retained = await control.boundingBox();
+      assert.ok(retained && releasedAt);
+      for (const key of ["x", "y", "width", "height"]) assert.ok(Math.abs(retained[key] - releasedAt[key]) < 0.25, key + " moved during completion");
+      assert.equal(await control.evaluate((node) => getComputedStyle(node).pointerEvents), "auto");
+      assert.equal(await app.frame.locator("article").nth(1).evaluate((node) => node.matches(":scope:hover")), false);
+      releaseCommit();
+    }
+    await assertSaved(app, started.command);
+    assert.equal(await app.read(), main.replace("<Card/><Card/>", "<Card/><Card padding={24}/>"));
+    assert.equal(await app.read("Card.jsx"), component);
+    assert.deepEqual(await reloadValues(app, "/"), [16, 24, 8]);
+    assert.deepEqual(await reloadValues(app, "/other"), [16]);
+    assert.equal(app.commands.filter((item) => item.payload.action === "commit").length, 1);
+    assert.deepEqual(await history(app), { undo: 1, redo: 0 });
+    assert.deepEqual(app.errors, []);
+  });
+}
+
+test("M06 Escape, pointer cancellation, lost capture and a no-op preserve source and history", { timeout: 180000 }, async (t) => {
+  const app = await setup(t);
+  for (const cancel of ["Escape", "pointercancel", "lostcapture"]) {
+    const started = await begin(app);
+    if (cancel === "Escape") {
+      await app.field.fill("24");
+      await rendered(app, [16, 24, 8]);
+      await app.field.press("Escape");
+    } else {
+      const control = app.page.getByRole("slider", { name: "Padding scrubber", exact: true });
+      await control.evaluate((node) => node.addEventListener("pointerdown", (event) => { window.testPaddingPointer = event.pointerId; }, { once: true }));
+      const box = await control.boundingBox();
+      assert.ok(box);
+      const x = box.x + box.width / 2, y = box.y + box.height / 2;
+      await app.page.mouse.move(x, y);
+      await app.page.mouse.down();
+      await app.page.mouse.move(x + 8, y);
+      await rendered(app, [16, 24, 8]);
+      if (cancel === "pointercancel") {
+        await control.evaluate((node) => node.dispatchEvent(new PointerEvent("pointercancel", { pointerId: window.testPaddingPointer, bubbles: true })));
+      } else {
+        await control.evaluate((node) => node.releasePointerCapture(window.testPaddingPointer));
+        await app.page.mouse.move(x + 9, y);
+      }
+      await app.panel.getByText("Padding adjustment cancelled", { exact: true }).waitFor();
+      await app.page.mouse.up();
+    }
+    await app.panel.getByText("Padding adjustment cancelled", { exact: true }).waitFor();
+    await rendered(app, [16, 16, 8]);
+    const result = await settled(app, started.command);
+    assert.equal(result.state, "unchanged");
+    assert.equal(result.reason, "cancel");
+    assert.equal(await app.read(), main);
+    assert.equal(await app.read("Card.jsx"), component);
+    assert.deepEqual(await history(app), { undo: 0, redo: 0 });
+  }
+  const started = await begin(app);
+  await app.panel.getByRole("button", { name: "Apply padding", exact: true }).click();
+  await app.panel.getByText("Padding unchanged", { exact: true }).waitFor();
+  const noOp = await settled(app, started.command);
+  assert.equal(noOp.state, "unchanged");
+  assert.equal(noOp.reason, "no-op");
+  assert.equal(await app.read(), main);
+  assert.deepEqual(await history(app), { undo: 0, redo: 0 });
+  assert.deepEqual(app.errors, []);
+});
+
+test("M06 cancellation during preview preparation ignores a late begin response", { timeout: 90000 }, async (t) => {
+  const app = await setup(t);
+  let release, announce;
+  const gate = new Promise((resolve) => { release = resolve; });
+  const held = new Promise((resolve) => { announce = resolve; });
+  t.after(() => release());
+  await app.page.route("**/rpc", async (route) => {
+    const item = commandRequest(route.request());
+    if (item?.payload.action !== "begin") return route.continue();
+    const response = await route.fetch();
+    const result = await response.json();
+    announce(result);
+    await gate;
+    await route.fulfill({ response });
+  });
+  const capabilities = await responseFor(app, "capabilities", () => app.button("Adjust padding live").click());
+  assert.equal(capabilities.state, "available");
+  await app.panel.getByRole("button", { name: "This instance", exact: true }).click();
+  const beginReply = await held;
+  assert.equal(beginReply.ok, true);
+  assert.equal(beginReply.value.state, "editing");
+  await app.panel.getByText("Preparing live padding…", { exact: true }).waitFor();
+  assert.equal(await app.field.count(), 0);
+  await app.panel.getByRole("button", { name: "Cancel padding adjustment", exact: true }).click();
+  await app.panel.getByText("Padding adjustment cancelled", { exact: true }).waitFor();
+  const cancelled = await settled(app, beginReply.value.command);
+  assert.equal(cancelled.state, "unchanged");
+  assert.equal(cancelled.reason, "cancel");
+  const lateResponse = app.page.waitForResponse((response) => commandRequest(response.request())?.payload.action === "begin");
+  release();
+  await (await lateResponse).finished();
+  await app.page.evaluate(() => new Promise(requestAnimationFrame));
+  assert.equal(await app.panel.getAttribute("data-state"), "unchanged");
+  assert.equal(await app.field.count(), 0);
+  await rendered(app, [16, 16, 8]);
+  assert.equal(await app.read(), main);
+  assert.equal(await app.read("Card.jsx"), component);
+  assert.deepEqual(await history(app), { undo: 0, redo: 0 });
+  assert.equal(app.commands.filter((item) => item.payload.action === "begin").length, 1);
+  assert.equal(app.commands.filter((item) => item.payload.action === "commit").length, 0);
+  assert.deepEqual(app.errors, []);
+});
+
+test("M06 a lost restoration acknowledgement stays locked until cancellation is confirmed", { timeout: 90000 }, async (t) => {
+  const app = await setup(t);
+  const started = await begin(app);
+  await app.field.fill("24");
+  await rendered(app, [16, 24, 8]);
+  let dropCleanupReplies = true, dropped = 0;
+  await app.page.route("**/rpc", async (route) => {
+    const reply = inspectionReply(route.request());
+    if (dropCleanupReplies && reply?.value?.action === "cancel" && reply.value.command === started.command) {
+      dropped++;
+      await route.abort("failed");
+    } else await route.continue();
+  });
+  await app.panel.getByRole("button", { name: "Cancel padding adjustment", exact: true }).click();
+  await app.panel.getByText("Padding restoration is unconfirmed. Retry restoring before continuing.", { exact: true }).waitFor();
+  const rejected = await settled(app, started.command);
+  assert.ok(dropped > 0);
+  assert.equal(rejected.state, "rejected");
+  assert.equal(rejected.error.code, "RESET_FAILED");
+  assert.equal(await app.button("Adjust padding live").count(), 0);
+  assert.equal(await app.panel.getByText(/Saved padding/).count(), 0);
+  await app.panel.getByText("Requested padding: 24px. Your desired value is retained.", { exact: true }).waitFor();
+  dropCleanupReplies = false;
+  await app.panel.getByRole("button", { name: "Retry restoring padding", exact: true }).click();
+  await app.panel.getByText("Padding adjustment cancelled", { exact: true }).waitFor();
+  const cancelled = await settled(app, started.command);
+  assert.equal(cancelled.state, "unchanged");
+  assert.equal(cancelled.reason, "cancel");
+  await rendered(app, [16, 16, 8]);
+  assert.equal(await app.read(), main);
+  assert.equal(await app.read("Card.jsx"), component);
+  assert.deepEqual(await history(app), { undo: 0, redo: 0 });
+  assert.equal(app.commands.filter((item) => item.payload.action === "begin").length, 1);
+  assert.equal(app.commands.filter((item) => item.payload.action === "commit").length, 0);
+  assert.equal(app.commands.filter((item) => item.payload.action === "cancel").length, 2);
+  assert.deepEqual(app.errors, []);
+});
+
+test("M06 host shutdown acknowledges draft cleanup before closing the transport", { timeout: 90000 }, async (t) => {
+  const app = await setup(t);
+  const started = await begin(app);
+  await app.field.fill("24");
+  await rendered(app, [16, 24, 8]);
+  assert.equal(await app.frame.locator("body").evaluate(() => document.adoptedStyleSheets.length), 1);
+  assert.deepEqual(await history(app), { undo: 0, redo: 0 });
+  const acknowledgement = app.page.waitForResponse((response) => {
+    const reply = inspectionReply(response.request());
+    return reply?.value?.action === "cancel" && reply.value.command === started.command;
+  });
+  const stopped = app.runtime.stop();
+  assert.equal((await acknowledgement).status(), 200);
+  await stopped;
+  // Inspect immediately after shutdown. A watchdog cleanup several seconds
+  // later cannot satisfy the acknowledged restoration above.
+  assert.equal(await app.frame.locator("body").evaluate(() => document.adoptedStyleSheets.length), 0);
+  assert.deepEqual(await app.frame.locator("article").evaluateAll((nodes) => nodes.map((node) => Number.parseFloat(getComputedStyle(node).paddingTop))), [16, 16, 8]);
+  assert.equal(await app.read(), main);
+  assert.equal(await app.read("Card.jsx"), component);
+  assert.deepEqual((await readdir(app.state, { recursive: true })).filter((name) => name.endsWith(".json")), []);
+  assert.equal(app.commands.filter((item) => item.payload.action === "commit").length, 0);
+  assert.deepEqual(app.errors, []);
+});
+
+test("M06 a changed parent rejects a draft and retains its desired value without a write", { timeout: 90000 }, async (t) => {
+  const app = await setup(t);
+  const started = await begin(app);
+  await app.field.fill("24");
+  await rendered(app, [16, 24, 8]);
+  await app.frame.locator("main").evaluate((node) => { node.style.width = "180px"; });
+  await app.panel.getByRole("button", { name: "Apply padding", exact: true }).click();
+  await app.panel.getByRole("alert").waitFor();
+  const result = await settled(app, started.command);
+  assert.equal(result.state, "rejected", JSON.stringify(result));
+  assert.equal(result.error.code, "STALE_TARGET");
+  assert.ok(result.error.nextAction);
+  assert.equal(result.value, 24);
+  await app.panel.getByText("Requested padding: 24px. Your desired value is retained.", { exact: true }).waitFor();
+  assert.equal(await app.frame.locator("main").evaluate((node) => node.style.width), "180px");
+  assert.equal(await app.read(), main);
+  assert.equal(await app.read("Card.jsx"), component);
+  assert.deepEqual(await history(app), { undo: 0, redo: 0 });
+  assert.deepEqual(app.errors, []);
+});
+
+test("M06 an external source change survives draft invalidation and creates no history entry", { timeout: 90000 }, async (t) => {
+  const app = await setup(t);
+  const started = await begin(app);
+  await app.field.fill("24");
+  await rendered(app, [16, 24, 8]);
+  const external = main + "\n// external work must survive";
+  await app.f.write("main.jsx", external);
+  await app.panel.getByRole("alert").waitFor();
+  const result = await settled(app, started.command);
+  assert.ok(["rejected", "unchanged"].includes(result.state), JSON.stringify(result));
+  assert.equal(await app.read(), external);
+  assert.equal(await app.read("Card.jsx"), component);
+  assert.deepEqual(await history(app), { undo: 0, redo: 0 });
+  assert.equal(await app.panel.getByText(/Requested padding: 24px/).count(), 1);
+  assert.equal(await app.panel.getByText(/Saved padding/).count(), 0);
+  assert.deepEqual(app.errors, []);
+});
+
+test("M06 a lost commit reply recovers the original receipt without another commit", { timeout: 120000 }, async (t) => {
+  const app = await setup(t);
+  const started = await begin(app);
+  await app.field.fill("24");
+  await rendered(app, [16, 24, 8]);
+  let dropped = false, receipt;
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  t.after(() => release());
+  await app.page.route("**/rpc", async (route) => {
+    const item = commandRequest(route.request());
+    if (item?.payload.action === "commit" && !dropped) {
+      dropped = true;
+      const response = await route.fetch();
+      const result = await response.json();
+      assert.equal(result.ok, true);
+      assert.ok(["verified", "saved-unverified"].includes(result.value.state), JSON.stringify(result));
+      receipt = result.value.receipt;
+      await route.abort("failed");
+    } else if (item?.payload.action === "status" && dropped) {
+      await gate;
+      await route.continue();
+    } else await route.continue();
+  });
+  await app.panel.getByRole("button", { name: "Apply padding", exact: true }).click();
+  await app.panel.getByText("Adjustment outcome unknown. Check status before continuing.", { exact: true }).waitFor();
+  assert.equal(await app.read(), main.replace("<Card/><Card/>", "<Card/><Card padding={24}/>"));
+  assert.equal(app.commands.filter((item) => item.payload.action === "commit").length, 1);
+  await app.panel.getByRole("button", { name: "Check padding status", exact: true }).click();
+  release();
+  const recovered = await assertSaved(app, started.command);
+  assert.equal(recovered.receipt.transaction, receipt.transaction);
+  assert.deepEqual(await history(app), { undo: 1, redo: 0 });
+  assert.equal(app.commands.filter((item) => item.payload.action === "commit").length, 1);
+  assert.equal(app.commands.filter((item) => item.payload.action === "begin").length, 1);
+  await app.page.unroute("**/rpc");
+  const undo = await responseFor(app, "undo", () => app.button("Undo padding adjustment").click());
+  const undone = await settled(app, undo.command);
+  assert.ok(["verified", "saved-unverified"].includes(undone.state), JSON.stringify(undone));
+  assert.equal(await app.read(), main);
+  const redo = await responseFor(app, "redo", () => app.button("Redo padding adjustment").click());
+  const redone = await settled(app, redo.command);
+  assert.ok(["verified", "saved-unverified"].includes(redone.state), JSON.stringify(redone));
+  assert.equal(await app.read(), main.replace("<Card/><Card/>", "<Card/><Card padding={24}/>"));
+  assert.deepEqual(app.errors, []);
+});
+
+
+// Exercise the actual local-host lock, not just a delayed browser response.
+// A mode change must still revoke history restoration when a catalog read
+// happens to overlap the user's undo request.
+test("M06 Interact mode refusal survives an overlapping background rescan without a spurious BUSY", { timeout: 90000 }, async t => {
+  const registry = createRegistry();
+  const rescan = registry.port.rescan;
+  let armed;
+  registry.port.rescan = async (...args) => {
+    const gate = armed;
+    if (gate) {
+      armed = undefined;
+      gate.entered.resolve();
+      await gate.release.promise;
+    }
+    return rescan(...args);
+  };
+  const app = await setup(t, main, {}, 1, { registry });
+  const started = await begin(app);
+  await app.field.fill("24");
+  await rendered(app, [16, 24, 8]);
+  await app.panel.getByRole("button", {name:"Apply padding", exact:true}).click();
+  const saved = await assertSaved(app, started.command);
+  await rendered(app, [16, 24, 8]);
+  await app.live.getByText("Live", {exact:true}).waitFor();
+  const edit = app.live.getByRole("button", {name:"Edit", exact:true});
+  if (await edit.count()) await edit.click();
+  await app.live.getByRole("button", {name:"Interact", exact:true}).click();
+  await edit.waitFor();
+  const expected = main.replace("<Card/><Card/>", "<Card/><Card padding={24}/>");
+  const events = await journal(app);
+  assert.equal(events.length, 1);
+  const gate = {entered:Promise.withResolvers(), release:Promise.withResolvers()};
+  armed = gate;
+  const headers = app.commands[0].request.headers();
+  // Retry only an explicit pre-dispatch BUSY for this read-only test setup.
+  // The undo itself is sent once and must receive a command result.
+  const background = app.page.evaluate(async ({project, version, authorization}) => {
+    for (let i=0;i<30;i++) {
+      const response = await fetch("/rpc", {
+        method:"POST",
+        headers:{"Content-Type":"application/json","X-Quil-Version":version,Authorization:authorization},
+        body:JSON.stringify(["rescan",project]),
+      });
+      const result = await response.json();
+      if (result.ok || result.error?.code !== "BUSY") return result;
+      await new Promise(resolve=>setTimeout(resolve,50));
+    }
+    throw Error("Could not start the background read");
+  }, {project:saved.receipt.project, version:headers["x-quil-version"], authorization:headers.authorization})
+    .then(value=>({value}), error=>({error}));
+  let undoResult;
+  try {
+    await Promise.race([gate.entered.promise, background.then(result=>{
+      throw result.error ?? Error("Background rescan finished before the gate: "+JSON.stringify(result.value));
+    })]);
+    const sent = app.page.waitForRequest(request=>commandRequest(request)?.payload.action==="undo");
+    const reply = responseFor(app,"undo",()=>app.button("Undo padding adjustment").click())
+      .then(value=>({value}),error=>({error}));
+    await sent;
+    const waiting = Symbol("waiting");
+    const early = await Promise.race([reply,new Promise(resolve=>setTimeout(()=>resolve(waiting),150))]);
+    gate.release.resolve();
+    undoResult = await reply;
+    assert.equal(early,waiting,"undo must wait for the read instead of reporting BUSY");
+  } finally {
+    gate.release.resolve();
+    armed = undefined;
+  }
+  if (undoResult.error) throw undoResult.error;
+  const completed = await settled(app,undoResult.value.command);
+  assert.equal(completed.state,"rejected",JSON.stringify(completed));
+  assert.equal(completed.error.code,"STALE_TARGET",JSON.stringify(completed));
+  assert.equal(await edit.count(),1);
+  assert.equal(await app.read(),expected);
+  assert.equal(await app.read("Card.jsx"),component);
+  assert.deepEqual(await journal(app),events);
+  assert.deepEqual(await history(app),{undo:1,redo:0});
+  assert.equal(app.commands.filter(item=>item.payload.action==="undo").length,1);
+  assert.deepEqual(app.errors,[]);
+  const indexed=await background;
+  if(indexed.error)throw indexed.error;
+  assert.equal(indexed.value.ok,true,JSON.stringify(indexed.value));
+});

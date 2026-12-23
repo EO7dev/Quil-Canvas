@@ -236,11 +236,14 @@ function authoredInteractionSelector(rule) {
   const owned = interactionRules.get(rule);
   return owned && owned.applied === rule.selectorText ? owned.original : rule.selectorText;
 }
-function createInteractionPreview() {
+function createInteractionPreview(ownsSheet = () => false) {
   let active = null, blocked = false;
   const fail = (error) => ({ error });
   function inventory() {
-    if (document.adoptedStyleSheets.length) throw Error("UNSUPPORTED");
+    // Only the private draft controller may identify its exact temporary
+    // sheet. Unrelated adopted stylesheets still invalidate this evidence.
+    if (Array.from(document.adoptedStyleSheets).some((sheet) => !ownsSheet(sheet)))
+      throw Error("UNSUPPORTED");
     const sheets = Array.from(document.styleSheets);
     const rules = [];
     let total = 0, bytes = 0;

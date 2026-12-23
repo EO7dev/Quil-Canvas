@@ -9,7 +9,7 @@ const [folder, flag, ...rest] = process.argv.slice(2);
 if (!folder || rest.length || (flag !== undefined && flag !== "--cooperative"))
   throw Error("Expected <folder> [--cooperative]");
 const host = await startLocal(folder, { writes: flag === "--cooperative" });
-const server = new McpServer({ name: "quil", version: "0.11.0" });
+const server = new McpServer({ name: "quil", version: "0.12.0" });
 const transport = new StdioServerTransport(process.stdin, process.stdout, {
   maxBufferSize: 1048576,
 });
