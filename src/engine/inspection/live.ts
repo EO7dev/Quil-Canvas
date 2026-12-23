@@ -9,6 +9,8 @@ import type {
   Target,
   LiveObservation as Observation,
   InspectionMode,
+  InteractionState,
+  InteractionPreview,
   InspectionPort,
   LiveContext,
   Box,
@@ -89,6 +91,9 @@ function observed(v: Observation, route: string) {
     (v.parent === null || id(v.parent)) &&
     context(v.context, route) &&
     list(v.states) &&
+    (v.interactionPreview===undefined ||
+      (["hover","focus","focus-visible","active","disabled"].includes(v.interactionPreview?.kind) &&
+        typeof v.interactionPreview?.authored==="boolean")) &&
     list(v.animated) &&
     list(v.dynamic) &&
     Array.isArray(v.ancestors) &&
@@ -255,6 +260,9 @@ export function liveInspection(
               generation: frame.generation,
               document: frame.document,
             });
+          if(action==="interaction-preview" &&
+            (fields.state==="clear"?v===null:v?.kind===fields.state&&typeof v.authored==="boolean"))
+            return ok(v);
           if (action === "motion" && ["paused", "resumed"].includes(v))
             return ok(v);
           if (
@@ -335,6 +343,8 @@ export function liveInspection(
     scenario: (action: ScenarioAction, scenario?: RegisteredCase) =>
       request<string>(action, { scenario }),
     motion: (instance: string) => request<string>("motion", { instance }),
+    interaction:(instance:string,state:InteractionState|"clear")=>
+      request<InteractionPreview|null>("interaction-preview",{instance,state}),
     select: (instance: string | null) => request<void>("select", { instance }),
     highlight: (instance: string) => request<void>("highlight", { instance }),
     selected: () => request<Observation | null>("selected"),

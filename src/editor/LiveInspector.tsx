@@ -6,6 +6,8 @@ import type {
   VisualResult,
   SizeProperty,
   SizingStrategy,
+  InteractionState,
+  InteractionPreview,
   EditScope,
   Task,
   Property,
@@ -89,14 +91,17 @@ const labels = {
   page: "This page",
   global: "Across the product",
 };
+type PreviewInteraction=(instance:string,state:InteractionState|"clear")=>Task<InteractionPreview|null>;
 function ChangeSize({
   value,
   visual,
   saving,
+  interaction,
 }: {
   value: Observation;
   visual: Visual;
   saving: boolean;
+  interaction: PreviewInteraction;
 }) {
   const [property, choose] = useState<SizeProperty>("width");
   const [strategy,setStrategy]=useState<SizingStrategy|"existing">("existing");
@@ -112,6 +117,19 @@ function ChangeSize({
     setPlan(undefined);
     setError("");
   }
+  const pinned=value.interactionPreview;
+  const conditional=kind!=="base"&&kind!=="media";
+  const mismatch=!!pinned&&pinned.kind!==kind;
+  async function previewState(next:InteractionState|"clear"){
+    if(busy||saving)return;
+    setBusy(true);clear();
+    try{
+      const result=await interaction(value.target.instance,next);
+      if(!result.ok)setError(result.error.code==="UNSUPPORTED"
+        ?"This state cannot be previewed safely. Use a supported CSS Module rule or clear the preview."
+        :result.error.message+" "+result.error.nextAction);
+    }finally{setBusy(false);}
+  }
   const dimension=property==="width"||property==="height";
   const numeric=strategy==="existing"||strategy==="fixed"||strategy==="relative";
   const valid=(kind!=="media"||/^[1-9]\d{0,3}$/.test(limit)) &&
@@ -119,7 +137,7 @@ function ChangeSize({
   const proposed=numeric?draft+(strategy==="relative"?"%":"px"):
     strategy==="fill"?"Fill (100%)":strategy==="hug"?"Hug content":"Auto";
   async function run(scope?: EditScope) {
-    if (busy || saving || !valid) return;
+    if (busy || saving || !valid || mismatch) return;
     setBusy(true);
     setError("");
     try {
@@ -229,13 +247,23 @@ function ChangeSize({
           px
         </div>
       )}
+      {conditional&&(!pinned||pinned.kind!==kind)&&
+        <button disabled={busy||saving} onClick={()=>void previewState(kind as InteractionState)}>
+          Preview {kind} state
+        </button>}
+      {pinned&&<>
+        <p role="status">CSS preview · {pinned.kind}{pinned.authored?"":" (no authored rule yet)"}</p>
+        <small>Visual state only; native events and application logic are unchanged.</small>
+        <button disabled={busy||saving} onClick={()=>void previewState("clear")}>Clear state preview</button>
+      </>}
+      {mismatch&&<small>Clear the pinned state or choose its matching rule before editing.</small>}
       {kind !== "base" && (
         <small>
           CSS Modules only. Activate the matching state or viewport before saving.
         </small>
       )}
       {!plan ? (
-        <button disabled={!valid || busy || saving} onClick={() => void run()}>
+        <button disabled={!valid || busy || saving || mismatch} onClick={() => void run()}>
           Choose where to apply
         </button>
       ) : (
@@ -254,7 +282,7 @@ function ChangeSize({
             .map((s) => (
               <button
                 key={s}
-                disabled={busy || saving}
+                disabled={busy || saving || mismatch}
                 onClick={() => void run(s)}
               >
                 {labels[s]}
@@ -386,6 +414,7 @@ function Source({ instance, map }: { instance: string; map: Mapper }) {
 export function Inspector({
   visual,
   saving,
+  interaction,
   map,
   value,
   lost,
@@ -393,6 +422,7 @@ export function Inspector({
 }: {
   visual: Visual;
   saving: boolean;
+  interaction: PreviewInteraction;
   map: Mapper;
   value: Observation | null;
   lost: boolean;
@@ -427,6 +457,7 @@ export function Inspector({
               value={value}
               visual={visual}
               saving={saving}
+              interaction={interaction}
             />
           )}
           <Source

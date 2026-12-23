@@ -180,6 +180,8 @@ export interface Target {
   readonly site: Id<"source-site"> | null;
 }
 export type InspectionMode = "edit" | "interact";
+export type InteractionState = "hover"|"focus"|"focus-visible"|"active"|"disabled";
+export type InteractionPreview = {kind:InteractionState;authored:boolean};
 export interface LiveContext {
   readonly layout: number;
   readonly state: number;
@@ -197,6 +199,7 @@ export interface LiveObservation extends Observation {
   readonly context: LiveContext;
   readonly ancestors: readonly { instance: InstanceId; tag: string }[];
   readonly states: readonly string[];
+  readonly interactionPreview?: InteractionPreview;
   readonly animated: readonly string[];
   readonly dynamic: readonly string[];
   readonly parentBounds: Box | null;
@@ -264,6 +267,7 @@ export interface LayoutProbeReport {
   box:{width:number;height:number};parent:{width:number;height:number};
   constraints:{property:SizeProperty;min:number|null;max:number|null;measured:number|null;basis:"bounded"|"dynamic"|"unsupported";issues:LayoutIssue[]}[];
   proposal:{property:SizeProperty;value:number|null;strategy:SizingStrategy}|null;
+  interactionPreview?: InteractionState;
   positioning:"flow"|"absolute"|"fixed"|"relative"|"sticky";
   flex:{direction:"row"|"row-reverse"|"column"|"column-reverse";wrap:"nowrap"|"wrap"|"wrap-reverse";grow:number;shrink:number}|null;
   alignment:{cellWidth:number;itemWidth:number;options:{value:Alignment;offset:number}[]}|null;
@@ -553,6 +557,7 @@ export interface RenderCheck {
   value?:number;
   strategy?:SizingStrategy;
   expectedMeasured?:number;
+  interactionPreview?:boolean;
   viewport?:{width:number;height:number};
 }
 export type VisualResult = {status:"ready";ticket:string;scopes:EditScope[];assessment?:LayoutAssessment;layoutPreview:LayoutProbeReport}|{status:"saved";undo:string;check?:RenderCheck}|{status:"undone"};

@@ -264,3 +264,77 @@ test("a live hover condition may be edited with keyboard while pointer remains o
   await button("Undo size change").click();await live.getByText("Change undone").waitFor();
   assert.equal(await read(),css);
 });
+
+
+test("pinned CSS hover state persists while using the inspector and saves only the authored rule",{timeout:90000},async t=>{
+  const css=".card {width:160px;min-height:48px;padding:4px;color:red} .card:hover {padding:12px;color:blue}";
+  const {frame,live,read,button,page}=await setup(t,
+    "<main><article className={s.card}>First</article><article className={s.card}>Second</article></main>",
+    'import s from "./card.module.css";',css);
+  const first=frame.getByText("First",{exact:true}),second=frame.getByText("Second",{exact:true});
+  const padding=el=>el.evaluate(n=>getComputedStyle(n).paddingTop);
+  await first.click();
+  await live.getByLabel("Size property").selectOption("padding");
+  await live.getByLabel("Rule",{exact:true}).selectOption("hover");
+  await button("Preview hover state").click();
+  await live.getByText("CSS preview · hover",{exact:true}).waitFor();
+  assert.equal(await padding(first),"12px");
+  assert.equal(await padding(second),"4px");
+  assert.equal(await first.evaluate(n=>n.matches(":hover")),false);
+  assert.equal(await read(),css);
+  await live.getByLabel("New size in pixels").fill("24");
+  await button("Choose where to apply").click();
+  await button("Across the product").waitFor();
+  // Clearing the pinned state revokes the scope ticket; it does not
+  // materialize hover into a base rule.
+  await button("Clear state preview").click();
+  await live.getByText("CSS preview · hover",{exact:true}).waitFor({state:"hidden"});
+  assert.equal(await padding(first),"4px");
+  assert.equal(await button("Across the product").count(),0);
+  assert.equal(await read(),css);
+  await button("Preview hover state").click();
+  await live.getByText("CSS preview · hover",{exact:true}).waitFor();
+  await button("Choose where to apply").click();
+  await button("Across the product").click();
+  await button("Undo size change").waitFor();
+  assert.equal(await read(),css.replace("padding:12px","padding:24px"));
+  const fresh=await page.context().browser().newPage();
+  try{
+    await fresh.goto(new URL(await live.locator("iframe").getAttribute("src")).origin);
+    const el=fresh.getByText("First",{exact:true});
+    await el.waitFor();
+    assert.equal(await padding(el),"4px");
+    assert.equal(await fresh.locator("[data-quil-interaction-preview]").count(),0);
+    await el.hover();
+    assert.equal(await padding(el),"24px");
+  }finally{await fresh.close();}
+  await button("Undo size change").click();
+  await live.getByText("Change undone").waitFor();
+  assert.equal(await read(),css);
+});
+
+test("pinned state clears on reselection and unsupported compound state refuses without changing CSS",{timeout:90000},async t=>{
+  const css=".card {width:160px;padding:4px} .card:hover {padding:12px}";
+  const {frame,live,read,button}=await setup(t,
+    "<main><article className={s.card}>First</article><article className={s.card}>Second</article></main>",
+    'import s from "./card.module.css";',css);
+  const first=frame.getByText("First",{exact:true}),second=frame.getByText("Second",{exact:true});
+  await first.click();
+  await live.getByLabel("Rule",{exact:true}).selectOption("hover");
+  await button("Preview hover state").click();
+  await live.getByText("CSS preview · hover",{exact:true}).waitFor();
+  await second.click();
+  await live.getByText("CSS preview · hover",{exact:true}).waitFor({state:"hidden"});
+  assert.equal(await frame.locator("[data-quil-interaction-preview]").count(),0);
+  assert.equal(await read(),css);
+  await second.evaluate(node=>{
+    const style=document.createElement("style");
+    style.textContent="article:hover > span { color: red }";
+    document.head.append(style);
+  });
+  await live.getByLabel("Rule",{exact:true}).selectOption("hover");
+  await button("Preview hover state").click();
+  await live.locator(".visual-size [role=alert]").getByText(/cannot be previewed safely/i).waitFor();
+  assert.equal(await frame.locator("[data-quil-interaction-preview]").count(),0);
+  assert.equal(await read(),css);
+});

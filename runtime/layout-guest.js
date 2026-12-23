@@ -170,7 +170,7 @@ function layoutSelector(node) {
   const selector=":root > "+path.join(" > ");
   return path.length && document.querySelector(selector)===node ? selector : null;
 }
-function layoutProbe(node, view, tool, query, valid) {
+function layoutProbe(node, view, tool, query, valid, interactionPreview=null) {
   const intent = layoutIntent(tool, query);
   if (!layoutNames.includes(tool) || !intent) return {error:"INVALID_INPUT"};
   const property=query.property, proposal=intent.proposal, value=proposal?.value;
@@ -210,6 +210,7 @@ function layoutProbe(node, view, tool, query, valid) {
     alignment:kind==="grid" && parentCSS.direction==="ltr" &&
       parentCSS.writingMode==="horizontal-tb" && !["absolute","fixed"].includes(css.position)
       ? gridAlignment(view.cell,rect[2],layoutPx(css.marginLeft),layoutPx(css.marginRight)):null,
+    ...(interactionPreview?{interactionPreview}:{}),
     assessment:null,sourceEditable:false,coverage:"mounted-only",
   };
   if (!needsValue) return {value:report};
@@ -219,7 +220,8 @@ function layoutProbe(node, view, tool, query, valid) {
   const issue=(name)=>{if(!result.issues.includes(name))result.issues.push(name);};
   const fixed=proposal.strategy==="fixed";
   if (fixed && constraint.min!==null && (value<constraint.min||value>constraint.max)) issue("clamped");
-  if (query.context && !layoutRuleActive(node,query.context)) {
+  if (query.context && (interactionPreview?
+      interactionPreview!==query.context.kind:!layoutRuleActive(node,query.context))) {
     issue("inactive");issue("unverified");return {value:report};
   }
   if(tool==="verify_layout"){

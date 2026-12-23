@@ -49,6 +49,8 @@ const evidence = z.strictObject({
   viewport: z.int().positive(),
   viewportHeight:z.int().positive(),
   activeStates:z.array(z.enum(["hover","focus","focus-visible","active","disabled"])).max(5),
+  interactionPreview:z.strictObject({kind:z.enum(["hover","focus","focus-visible","active","disabled"]),
+    token:id,file:id,revision:digest,authored:z.boolean()}).nullable().optional(),
 });
 export const visualPreflightSchema=z.strictObject({
   proof:evidence,
@@ -62,7 +64,9 @@ export function matchesVisualPreflight(result,query){
   return proof.instance===query.instance &&
     matchesLayout(report,{...query,tool:"assess_layout_change"}) &&
     report.routeInstance===proof.routeInstance && report.state===proof.state &&
-    report.layout===proof.layout && report.viewport.width===proof.viewport &&
+    report.layout===proof.layout &&
+    (report.interactionPreview??null)===(proof.interactionPreview?.kind??null) &&
+    report.viewport.width===proof.viewport &&
     report.viewport.height===proof.viewportHeight;
 }
 export function layoutWriteRefusal(report,proof,property,value,strategy) {
@@ -541,6 +545,9 @@ function choices(lease, project, proof, property, value, context, intent) {
     options.set(scope, { source, text, site });
   }
   const { sheet, inline, conflict } = proof.styles;
+  if(proof.interactionPreview && (context.kind!==proof.interactionPreview.kind ||
+    sheet?.file!==proof.interactionPreview.file || sheet.revision!==proof.interactionPreview.revision))
+    refuse("UNVERIFIED","Clear the interaction preview or edit its matching CSS rule.","Preview the intended rule again.","layout");
   if (sheet) {
     if (inline || conflict || !safe(path.node)) unsupported();
     const source = project.sources.find(
@@ -861,6 +868,7 @@ export function visualSession(now) {
               property,
               value,
               strategy,
+              ...(proof.interactionPreview?{interactionPreview:true}:{}),
               ...(intent.mode!=="fixed"?{expectedMeasured:accepted.assessment.measured,
                 viewport:accepted.viewport}:{}),
             }

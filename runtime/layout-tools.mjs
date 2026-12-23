@@ -48,6 +48,7 @@ export const layoutReport=z.strictObject({
   flex:z.strictObject({direction:z.enum(["row","row-reverse","column","column-reverse"]),wrap:z.enum(["nowrap","wrap","wrap-reverse"]),grow:dimension,shrink:dimension}).nullable(),
   alignment,
   assessment:z.strictObject({issues,moved:z.int().min(0).max(64),measured:dimension.nullable(),measurement:z.enum(["none","observed","simulated"]),appliedCss:z.string().max(64).nullable()}).nullable(),
+  interactionPreview:z.enum(["hover","focus","focus-visible","active","disabled"]).optional(),
   sourceEditable:z.literal(false),coverage:z.literal("mounted-only"),
 });
 export function matchesLayout(report,query){

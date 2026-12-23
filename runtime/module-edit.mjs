@@ -96,7 +96,7 @@ export function modulePatch(owner, path, sheet, property, context, value, live, 
   if(live){
     const active=(key)=>{
       if(key==="base")return true;
-      if(!key.includes(":"))return live.activeStates.includes(key);
+      if(!key.includes(":"))return live.activeStates.includes(key)||live.interactionPreview?.kind===key;
       const [edge,n]=key.split(":");
       return edge==="min"?live.viewport>=+n:live.viewport<=+n;
     };

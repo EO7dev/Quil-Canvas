@@ -38,6 +38,7 @@ function createInspection(send, live, excluded = "#root,#app", canProbe = () => 
     }, 6000);
   }
   function revoke() {
+    clearInteraction();
     playback.resume();
     state++;
     refs.clear();
@@ -48,7 +49,27 @@ function createInspection(send, live, excluded = "#root,#app", canProbe = () => 
     schedule();
   }
   const playback = createPlayback(revoke);
-  addEventListener("pagehide", playback.reset);
+  const interaction=createInteractionPreview();
+  const mountedModules=()=>Array.from(previewDriver.modules()??[]);
+  function clearInteraction(){
+    if(!interaction.node)return !interaction.blocked;
+    const ok=interaction.clear();
+    state++;selectionEpoch++;
+    if(!ok)layoutResetFailed=true;
+    return ok;
+  }
+  function currentInteraction(node,deep=false){
+    return interaction.read(node,mountedModules(),deep);
+  }
+  function checkInteraction(){
+    if(interaction.node && (interaction.node!==lookup(selection) ||
+      !currentInteraction(interaction.node,true))){
+      clearInteraction();
+      return false;
+    }
+    return !interaction.blocked;
+  }
+  addEventListener("pagehide",()=>{clearInteraction();playback.reset();});
   function site(el) {
     const marker = el.getAttribute("data-quil-site");
     return marker && /^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(marker)
@@ -180,8 +201,10 @@ function createInspection(send, live, excluded = "#root,#app", canProbe = () => 
       layout++;
       previousBox = geometry;
     }
+    const pin=currentInteraction(el);
     const signature = JSON.stringify([
       states,
+      pin?.token??null,
       animated,
       computed,
       context().scenario,
@@ -224,6 +247,7 @@ function createInspection(send, live, excluded = "#root,#app", canProbe = () => 
       identity: identity.confidence(el),
       text,
       states,
+      ...(pin?{interactionPreview:{kind:pin.kind,authored:pin.authored}}:{}),
       animated,
       dynamic: [...dynamic],
       context: context(),
@@ -272,6 +296,7 @@ function createInspection(send, live, excluded = "#root,#app", canProbe = () => 
   function refresh() {
     raf = 0;
     if (!active || !live()) return;
+    checkInteraction();
     const node = lookup(selection);
     if (selection && !node) {
       playback.resume();
@@ -312,6 +337,7 @@ function createInspection(send, live, excluded = "#root,#app", canProbe = () => 
     refresh();
   }
   function choose(el) {
+    clearInteraction();
     selectionEpoch++;
     playback.resume();
     lost = false;
@@ -325,6 +351,7 @@ function createInspection(send, live, excluded = "#root,#app", canProbe = () => 
     force();
   }
   function reset() {
+    clearInteraction();
     selectionEpoch++;
     playback.reset();
     mode = "interact";
@@ -494,6 +521,10 @@ function createInspection(send, live, excluded = "#root,#app", canProbe = () => 
     navigation();
     if (!active || !live() || m.routeInstance !== routeInstance)
       return { error: "STALE_TARGET" };
+    if(!checkInteraction()&&["visual","visual-preflight","layout-probe","interaction-preview"].includes(m.action)){
+      force();
+      return {error:layoutResetFailed?"RESET_FAILED":"STALE_TARGET"};
+    }
     const el = lookup(m.instance);
     switch (m.action) {
       case "configure":
@@ -512,11 +543,27 @@ function createInspection(send, live, excluded = "#root,#app", canProbe = () => 
             r.id === m.scenario?.id,
         );
         if (!scenario) return { error: "STALE_TARGET" };
+        if(m.action==="activate_scenario"&&!clearInteraction())return {error:"RESET_FAILED"};
         renew();
         return playback.run({ ...m, scenario }, el);
       }
       case "reset_scenario":
+        if(!clearInteraction())return {error:"RESET_FAILED"};
         return playback.run(m, el);
+      case "interaction-preview": {
+        if(layoutResetFailed)return {error:"RESET_FAILED"};
+        if(!canProbe())return {error:"BUSY"};
+        if(!el||selection!==m.instance||mode!=="edit"||identity.confidence(el)==="uncertain")
+          return {error:"STALE_TARGET"};
+        if(![...interactionKinds,"clear"].includes(m.state))return {error:"INVALID_INPUT"};
+        const status=playback.status();
+        if(status&&status!=="verified")return {error:"UNVERIFIED"};
+        if(!clearInteraction())return {error:"RESET_FAILED"};
+        const result=interaction.pin(el,m.state,mountedModules());
+        if(result.error==="RESET_FAILED")layoutResetFailed=true;
+        state++;selectionEpoch++;force();
+        return result;
+      }
       case "motion":
         return m.instance === selection
           ? playback.run(m, lookup(selection))
@@ -574,21 +621,36 @@ function createInspection(send, live, excluded = "#root,#app", canProbe = () => 
         )
           return { value: "waiting" };
         const c = check.context;
-        if (
-          c.kind === "media"
-            ? !matchMedia("(" + c.edge + "-width: " + c.px + "px)").matches
-            : c.kind !== "base" && !node.matches(":" + c.kind)
-        )
-          return { value: "inactive" };
         const intent=layoutIntent("assess_layout_change",{property:check.property,value:check.value,strategy:check.strategy});
         if(!intent)return {error:"INVALID_INPUT"};
         if(check.viewport&&(check.viewport.width!==innerWidth||check.viewport.height!==innerHeight))
           return {value:"inactive"};
-        const measured=layoutPx(layoutMeasured(getComputedStyle(node),check.property));
-        const matches=intent.proposal.strategy==="fixed"?measured!==null&&Math.abs(measured-check.value)<=0.5:
-          layoutSpecified(node,check.property)===intent.css&&measured!==null&&
-          Number.isFinite(check.expectedMeasured)&&Math.abs(measured-check.expectedMeasured)<=0.5;
-        return {value:matches?"matched":"different"};
+        let temporary=null;
+        if(check.interactionPreview){
+          if(layoutResetFailed||mode!=="edit"||lookup(selection)!==node||!canProbe()||
+             !interactionKinds.includes(c.kind))return {value:"inactive"};
+          const pinned=currentInteraction(node,true);
+          if(interaction.node&&pinned?.kind!==c.kind)return {value:"inactive"};
+          if(!pinned){
+            temporary=createInteractionPreview();
+            const result=temporary.pin(node,c.kind,mountedModules());
+            if(result.error){if(temporary.blocked)layoutResetFailed=true;return {value:"waiting"};}
+            if(!result.value?.authored){
+              if(!temporary.clear())layoutResetFailed=true;
+              return {value:"different"};
+            }
+          }else if(!pinned.authored)return {value:"different"};
+        }else if(interaction.node||!layoutRuleActive(node,c))return {value:"inactive"};
+        let matches=false,restored=true;
+        try{
+          const measured=layoutPx(layoutMeasured(getComputedStyle(node),check.property));
+          matches=intent.proposal.strategy==="fixed"?measured!==null&&Math.abs(measured-check.value)<=0.5:
+            layoutSpecified(node,check.property)===intent.css&&measured!==null&&
+            Number.isFinite(check.expectedMeasured)&&Math.abs(measured-check.expectedMeasured)<=0.5;
+        }finally{
+          if(temporary&&!temporary.clear()){layoutResetFailed=true;restored=false;}
+        }
+        return restored?{value:matches?"matched":"different"}:{error:"RESET_FAILED"};
       }
       case "layout-probe": {
         if (layoutResetFailed) return { error: "RESET_FAILED" };
@@ -596,6 +658,8 @@ function createInspection(send, live, excluded = "#root,#app", canProbe = () => 
         if (!el || selection !== m.instance || mode !== "edit")
           return { error: "STALE_TARGET" };
         const view = observe(el);
+        const pin=currentInteraction(el,true);
+        if(interaction.node&&!pin)return {error:"STALE_TARGET"};
         const status = playback.status();
         if ((status && status !== "verified") ||
             (view.context.scenario && !playback.mappingState()))
@@ -603,8 +667,9 @@ function createInspection(send, live, excluded = "#root,#app", canProbe = () => 
         const valid = () => live() && canProbe() && mode === "edit" &&
           selection === m.instance && lookup(selection) === el &&
           location.href === locationKey && routeInstance === view.context.routeInstance &&
-          innerWidth === view.context.viewport.width && innerHeight === view.context.viewport.height;
-        const result = layoutProbe(el, view, m.tool, m.layout, valid);
+          innerWidth === view.context.viewport.width && innerHeight === view.context.viewport.height &&
+          (!pin||currentInteraction(el)?.token===pin.token);
+        const result = layoutProbe(el, view, m.tool, m.layout, valid,pin?.kind??null);
         if (result.error === "RESET_FAILED") layoutResetFailed = true;
         return result;
       }
@@ -631,7 +696,7 @@ function createInspection(send, live, excluded = "#root,#app", canProbe = () => 
         dependencies.sort((a,b)=>a.file.localeCompare(b.file));
         const result=request({...m,action:"layout-probe",tool:"assess_layout_change"});
         if(result.error)return result;
-        if(layoutFingerprint(el,identify)!==snapshot){
+        if(layoutFingerprint(el,identify)!==snapshot || !checkInteraction()){
           layoutResetFailed=true;
           return {error:"RESET_FAILED"};
         }
@@ -703,7 +768,8 @@ function createInspection(send, live, excluded = "#root,#app", canProbe = () => 
             specified:layoutSpecified(node,m.property),
             viewport: innerWidth,
             viewportHeight: innerHeight,
-            activeStates:view.states.filter(s=>["hover","focus","focus-visible","active","disabled"].includes(s)),
+            activeStates:view.states.filter(s=>interactionKinds.includes(s)),
+            interactionPreview:currentInteraction(node,true),
             routeInstance,
             layout,
             state,
@@ -713,6 +779,8 @@ function createInspection(send, live, excluded = "#root,#app", canProbe = () => 
         };
       }
       case "mapping": {
+        // Mapping traces currently describe native author rules only.
+        if(interaction.node)return {error:"UNVERIFIED"};
         const node = lookup(selection);
         if (!node || m.instance !== selection || mode !== "edit")
           return { error: "STALE_TARGET" };
@@ -761,6 +829,7 @@ function createInspection(send, live, excluded = "#root,#app", canProbe = () => 
     request,
     rollback() {
       // A rebuild can replace a declaration without changing a single pixel.
+      clearInteraction();
       selectionEpoch++;
       state++;
       return playback.reset();
