@@ -6,7 +6,7 @@ import { fixture, studio } from "./live-support.mjs";
 import { inspectionChannel } from "../runtime/inspection-channel.mjs";
 
 const code=await readFile(new URL("../runtime/layout-guest.js",import.meta.url),"utf8");
-const pure=runInNewContext(code+"\n;({layoutPx,layoutConstraint})");
+const pure=runInNewContext(code+"\n;({layoutPx,layoutConstraint,layoutIntent,gridAlignment})");
 test("pixel constraints distinguish box models and refuse unknown or conflicting bounds",()=>{
   const base={current:"302px",min:"0px",max:"360px",chrome:20,boxSizing:"border-box",aspectRatio:"auto",autoMinKnown:true};
   assert.equal(pure.layoutConstraint("width",base).min,20);
@@ -17,6 +17,18 @@ test("pixel constraints distinguish box models and refuse unknown or conflicting
   }
   for(const s of ["Infinitypx","-2px","50%","auto","1e9px",null]) assert.equal(pure.layoutPx(s),null);
   assert.equal(pure.layoutConstraint("padding",{current:"12px 8px"}).measured,null);
+});
+
+test("sizing intent never silently converts units and grid alignment requires spare room",()=>{
+  for(const [strategy,value,css] of [["fixed",120,"120px"],["relative",50,"50%"],["fill",undefined,"100%"],["hug",undefined,"fit-content"],["auto",undefined,"auto"]]){
+    assert.equal(pure.layoutIntent("assess_layout_change",{property:"width",strategy,value}).css,css);
+  }
+  for(const q of [{property:"width",strategy:"relative",value:101},{property:"padding",strategy:"hug"},{property:"height",strategy:"auto",value:10},{property:"width",value:NaN},{property:"width",strategy:"fixed"}])
+    assert.equal(pure.layoutIntent("assess_layout_change",q),null);
+  assert.equal(pure.layoutIntent("verify_layout",{property:"width",strategy:"relative",value:50}),null);
+  assert.equal(JSON.stringify(pure.gridAlignment({width:360},302,0,0).options.map(x=>x.offset)),JSON.stringify([0,29,58]));
+  assert.equal(pure.gridAlignment({width:302},302,0,0),null);
+  assert.equal(pure.gridAlignment({width:360},302,12,0),null);
 });
 
 test("layout probes simulate and restore actual rendered geometry without source or style writes",async t=>{
@@ -48,6 +60,12 @@ test("layout probes simulate and restore actual rendered geometry without source
   const clamped=await runtime.agent("get_layout_impact",{instance,property:"width",value:200});
   assert.ok(clamped.assessment.issues.includes("clamped"));
   assert.equal(clamped.assessment.measured,160);
+  for(const [strategy,value] of [["relative",30],["fill",undefined],["hug",undefined],["auto",undefined]]){
+    const sized=await runtime.agent("assess_layout_change",{instance,property:"width",strategy,...(value===undefined?{}:{value})});
+    assert.equal(sized.proposal.strategy,strategy);
+    assert.equal(sized.assessment.measurement,"simulated");
+    assert.deepEqual(await snapshot(),before);
+  }
   const observed=await runtime.agent("verify_layout",{instance,property:"width",value:130});
   assert.equal(observed.assessment.measurement,"observed");
   assert.equal(observed.assessment.measured,100);

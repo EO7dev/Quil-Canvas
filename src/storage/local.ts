@@ -158,6 +158,13 @@ export async function connectLocal(): Promise<StudioProjects | undefined> {
                 "inspect_element",
                 "get_view_context",
                 "highlight_element",
+                "get_layout_context",
+                "get_layout_constraints",
+                "get_editable_properties",
+                "assess_layout_change",
+                "get_layout_impact",
+                "verify_layout",
+                "get_layout_issues",
               ].includes(v.tool) &&
               (v.instance === undefined || typeof v.instance === "string")))
         )

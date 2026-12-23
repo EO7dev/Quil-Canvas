@@ -1,5 +1,5 @@
 import { scenarioTools, scenarioRegistry } from "./scenarios.mjs";
-import { layoutTools } from "./layout-tools.mjs";
+import { layoutTools, layoutArgsValid } from "./layout-tools.mjs";
 import { z } from "zod";
 import { inspectionChannel } from "./inspection-channel.mjs";
 import { supportsNext } from "./next.mjs";
@@ -74,7 +74,7 @@ export function agentSession(registry, selected, app, studio, options) {
     }
     if (Object.hasOwn(layoutTools, tool)) {
       const parsed = z.strictObject(layoutTools[tool][1]).safeParse(args);
-      if (!parsed.success) reject("INVALID_INPUT");
+      if (!parsed.success || !layoutArgsValid(tool,parsed.data)) reject("INVALID_INPUT");
       const current = app.snapshot(project);
       if (!current?.instrumented || current.phase !== "running")
         reject("BRIDGE_UNAVAILABLE");

@@ -253,7 +253,8 @@ export interface MappingPort {
 export type LayoutTool = "get_layout_context" | "get_layout_constraints" | "get_editable_properties" | "assess_layout_change" | "get_layout_impact" | "verify_layout" | "get_layout_issues";
 export type LayoutIssue = "overflow-x" | "overflow-y" | "siblings-moved" | "reflow" | "inactive" | "clamped" | "incomplete" | "unverified";
 export type LayoutProposal = { property: SizeProperty; value:number };
-export type LayoutQuery = { property?: SizeProperty; value?: number };
+export type SizingStrategy = "fixed" | "relative" | "fill" | "hug" | "auto";
+export type LayoutQuery = { property?: SizeProperty; value?: number; strategy?: SizingStrategy; context?:StyleContext };
 export interface LayoutProbeReport {
   instance:string; tool:LayoutTool; routeInstance:string;
   viewport:{width:number;height:number};layout:number;state:number;
@@ -261,8 +262,11 @@ export interface LayoutProbeReport {
   parentLayout:"block"|"flex"|"grid"|"inline"|"unknown";
   boxSizing:"content-box"|"border-box"|"unknown";
   box:{width:number;height:number};parent:{width:number;height:number};
-  constraints:{property:SizeProperty;min:number|null;max:number|null;measured:number|null;issues:LayoutIssue[]}[];
-  proposal:LayoutProposal|null;
+  constraints:{property:SizeProperty;min:number|null;max:number|null;measured:number|null;basis:"bounded"|"dynamic"|"unsupported";issues:LayoutIssue[]}[];
+  proposal:{property:SizeProperty;value:number|null;strategy:SizingStrategy}|null;
+  positioning:"flow"|"absolute"|"fixed"|"relative"|"sticky";
+  flex:{direction:"row"|"row-reverse"|"column"|"column-reverse";wrap:"nowrap"|"wrap"|"wrap-reverse";grow:number;shrink:number}|null;
+  alignment:{cellWidth:number;itemWidth:number;options:{value:Alignment;offset:number}[]}|null;
   assessment:{issues:LayoutIssue[];moved:number;measured:number|null;measurement:"none"|"observed"|"simulated"}|null;
   sourceEditable:false; coverage:"mounted-only";
 }

@@ -1,28 +1,68 @@
 // Mounted-only layout probes. These never authorize edits or write source.
-// The pure constraint helper is tested separately from the browser integration.
 function layoutPx(raw) {
   if (typeof raw !== "string" || !/^(?:\d+(?:\.\d+)?|\.\d+)px$/.test(raw)) return null;
-  const n=Number.parseFloat(raw);
-  return Number.isFinite(n) && n>=0 && n<=1e9 ? n : null;
+  const n = Number.parseFloat(raw);
+  return Number.isFinite(n) && n >= 0 && n <= 1e9 ? n : null;
 }
 function layoutConstraint(property, data) {
-  const issues=[];
-  const measured=layoutPx(data.current);
-  let min=0,max=10000;
-  if (property==="width" || property==="height") {
-    const rawMin=data.min==="auto" && data.autoMinKnown ? "0px" : data.min;
-    const lower=layoutPx(rawMin), upper=data.max==="none"?10000:layoutPx(data.max);
-    if (lower===null || upper===null || data.chrome===null || !["content-box","border-box"].includes(data.boxSizing) || data.aspectRatio!=="auto") {
-      min=max=null;
-      issues.push("incomplete");
+  const issues = [];
+  const measured = layoutPx(data.current);
+  let min = 0, max = 10000, basis = "bounded";
+  if (property === "width" || property === "height") {
+    const rawMin = data.min === "auto" && data.autoMinKnown ? "0px" : data.min;
+    const lower = layoutPx(rawMin), upper = data.max === "none" ? 10000 : layoutPx(data.max);
+    const dynamic = (s) => typeof s === "string" &&
+      (/^(?:\d+(?:\.\d+)?|\.\d+)%$/.test(s) ||
+        ["auto", "min-content", "max-content", "fit-content", "stretch"].includes(s));
+    if (data.chrome === null || !Number.isFinite(data.chrome) || data.chrome < 0 ||
+        !["content-box","border-box"].includes(data.boxSizing) || data.aspectRatio !== "auto") {
+      min = max = null;
+      basis = "unsupported";
+    } else if (lower === null || upper === null) {
+      min = max = null;
+      basis = (lower !== null || dynamic(rawMin)) && (upper !== null || dynamic(data.max))
+        ? "dynamic" : "unsupported";
     } else {
-      min=Math.ceil(Math.max(lower,data.boxSizing==="border-box"?data.chrome:0));
-      max=Math.min(10000,Math.floor(upper));
-      if (min>max) {min=max=null;issues.push("incomplete");}
+      min = Math.ceil(Math.max(lower, data.boxSizing === "border-box" ? data.chrome : 0));
+      max = Math.min(10000, Math.floor(upper));
+      if (min > max) {
+        min = max = null;
+        basis = "unsupported";
+      }
     }
   }
-  if (measured===null) issues.push("unverified");
-  return {property,min,max,measured,issues};
+  if (basis !== "bounded") issues.push("incomplete");
+  if (measured === null) issues.push("unverified");
+  return {property,min,max,measured,basis,issues};
+}
+function layoutIntent(tool, query) {
+  const names = ["width","height","padding","border-radius"];
+  const valueTool = ["assess_layout_change","get_layout_impact","verify_layout"].includes(tool);
+  const propertyTool = valueTool || tool === "get_layout_constraints";
+  if (!query || typeof query !== "object" || Array.isArray(query) ||
+      Object.keys(query).some(k => !["property","value","strategy","context"].includes(k)) ||
+      (propertyTool ? !names.includes(query.property) : query.property !== undefined)) return null;
+  if (!valueTool) return query.value === undefined && query.strategy === undefined && query.context === undefined
+    ? {proposal:null} : null;
+  const strategy = query.strategy ?? "fixed";
+  if (!["fixed","relative","fill","hug","auto"].includes(strategy) ||
+      (strategy !== "fixed" && !["width","height"].includes(query.property)) ||
+      (tool === "verify_layout" && strategy !== "fixed")) return null;
+  const numeric = strategy === "fixed" || strategy === "relative";
+  if (numeric ? !Number.isInteger(query.value) || query.value < 0 ||
+      query.value > (strategy === "relative" ? 100 : 10000) : query.value !== undefined) return null;
+  const value = numeric ? query.value : null;
+  const css = strategy === "fixed" ? value + "px" : strategy === "relative" ? value + "%" :
+    strategy === "fill" ? "100%" : strategy === "hug" ? "fit-content" : "auto";
+  return {proposal:{property:query.property,strategy,value},css};
+}
+function gridAlignment(cell, width, marginStart, marginEnd) {
+  if (!cell || !Number.isFinite(cell.width) || !Number.isFinite(width) ||
+      width < 0 || marginStart !== 0 || marginEnd !== 0 || cell.width - width <= 0.5) return null;
+  const free = cell.width - width;
+  return {cellWidth:cell.width,itemWidth:width,options:[
+    {value:"start",offset:0},{value:"center",offset:free/2},{value:"end",offset:free}
+  ]};
 }
 
 const layoutProperties = ["width", "height", "padding", "border-radius"];
@@ -60,8 +100,55 @@ function layoutStable(node) {
   const css = getComputedStyle(node);
   // A transition may be created by the temporary proposal even when no
   // animation is currently running. Refuse rather than interrupt it.
-  return css.transitionDuration.split(",").every(v => Number.parseFloat(v) === 0)
-    && !node.getAnimations().some(a => a.pending || a.playState === "running" || a.playState === "paused");
+  const durations=css.transitionDuration.split(",").map(v=>Number.parseFloat(v));
+  const delays=css.transitionDelay.split(",").map(v=>Number.parseFloat(v));
+  const properties=css.transitionProperty.split(",").map(v=>v.trim());
+  const unsafe=properties.some((p,i)=>
+    (durations[i%durations.length]>0||delays[i%delays.length]>0)&&
+    !["none","color","background-color","border-color","outline-color","text-decoration-color"].includes(p));
+  return !unsafe && !node.getAnimations().some(a => a.pending || a.playState === "running" || a.playState === "paused");
+}
+function layoutRuleActive(node,c) {
+  if (!c || c.kind==="base") return true;
+  if (c.kind==="media") return ["min","max"].includes(c.edge) &&
+    Number.isInteger(c.px) && c.px>=1 && c.px<=9999 &&
+    matchMedia("("+c.edge+"-width: "+c.px+"px)").matches;
+  return ["hover","focus","focus-visible","active","disabled"].includes(c.kind) &&
+    node.matches(":"+c.kind);
+}
+function layoutFamily(parent) {
+  // Bound local descendant work. Ancestors are included, but their other
+  // subtrees are not traversed. Large local trees remain inspection-only.
+  const family=[parent];
+  const walk=document.createTreeWalker(parent,NodeFilter.SHOW_ELEMENT);
+  for(let n=walk.nextNode();n;n=walk.nextNode()) {
+    if(family.length>=256) return null;
+    family.push(n);
+  }
+  for(let p=parent.parentElement;p;p=p.parentElement) {
+    if(family.length>=280) return null;
+    family.push(p);
+  }
+  return family;
+}
+function layoutFingerprint(node,identify) {
+  const parent=node.parentElement;
+  if(!parent || parent.childElementCount>65) return null;
+  const family=layoutFamily(parent);
+  if(!family) return null;
+  const values=family.map(el=>{
+    const r=layoutRect(el),s=getComputedStyle(el);
+    return r&&[identify(el),r.map(v=>Math.round(v*1000)/1000),
+      s.display,s.position,s.boxSizing,s.minWidth,s.maxWidth,s.minHeight,s.maxHeight,
+      s.aspectRatio,s.flexDirection,s.flexWrap,s.flexGrow,s.flexShrink,s.flexBasis,
+      s.gridTemplateColumns,s.gridTemplateRows,s.gridColumnStart,s.gridColumnEnd,
+      s.gridRowStart,s.gridRowEnd,s.rowGap,s.columnGap,s.justifyContent,s.alignItems,
+      s.alignSelf,s.justifySelf,s.overflowX,s.overflowY,s.visibility,
+      s.padding,s.margin,s.borderWidth];
+  });
+  if(values.some(v=>!v)) return null;
+  const result=JSON.stringify([innerWidth,innerHeight,scrollX,scrollY,values]);
+  return result.length<=120000?result:null;
 }
 function layoutSelector(node) {
   if (node.getRootNode() !== document) return null;
@@ -78,14 +165,10 @@ function layoutSelector(node) {
   return path.length && document.querySelector(selector)===node ? selector : null;
 }
 function layoutProbe(node, view, tool, query, valid) {
-  const property = query?.property, value = query?.value;
-  const needsValue = ["assess_layout_change","get_layout_impact","verify_layout"].includes(tool);
-  const needsProperty = needsValue || tool === "get_layout_constraints";
-  if (!layoutNames.includes(tool) ||
-      !query || Object.keys(query).some(k=>!["property","value"].includes(k)) ||
-      (needsProperty ? !layoutProperties.includes(property) : property!==undefined) ||
-      (needsValue ? !Number.isInteger(value)||value<0||value>10000 : value!==undefined))
-    return {error:"INVALID_INPUT"};
+  const intent = layoutIntent(tool, query);
+  if (!layoutNames.includes(tool) || !intent) return {error:"INVALID_INPUT"};
+  const property=query.property, proposal=intent.proposal, value=proposal?.value;
+  const needsValue=!!proposal, needsProperty=!!property;
   if (!valid() || !node.parentElement) return {error:"STALE_TARGET"};
   const parent=node.parentElement, css=getComputedStyle(node), parentCSS=getComputedStyle(parent);
   const kind=layoutParent(parentCSS);
@@ -101,7 +184,8 @@ function layoutProbe(node, view, tool, query, valid) {
       boxSizing:css.boxSizing,aspectRatio:css.aspectRatio,
       autoMinKnown:kind==="block"||kind==="inline",
     });
-    if (view.identity==="uncertain" || !["exact","derived"].includes(view.confidence) || !node.getClientRects().length)
+    if (view.identity==="uncertain" || !["exact","derived"].includes(view.confidence) || !node.getClientRects().length ||
+        css.visibility!=="visible" || ["absolute","fixed"].includes(css.position))
       c.issues=[...new Set([...c.issues,"unverified"])];
     return c;
   });
@@ -113,7 +197,13 @@ function layoutProbe(node, view, tool, query, valid) {
     confidence:view.confidence,identity:view.identity,parentLayout:kind,
     boxSizing:["content-box","border-box"].includes(css.boxSizing)?css.boxSizing:"unknown",
     box:{width:rect[2],height:rect[3]},parent:{width:pr[2],height:pr[3]},
-    constraints,proposal:needsValue?{property,value}:null,
+    constraints,proposal,
+    positioning:["absolute","fixed","relative","sticky"].includes(css.position)?css.position:"flow",
+    flex:kind==="flex"?{direction:parentCSS.flexDirection,wrap:parentCSS.flexWrap,
+      grow:Number(css.flexGrow),shrink:Number(css.flexShrink)}:null,
+    alignment:kind==="grid" && parentCSS.direction==="ltr" &&
+      parentCSS.writingMode==="horizontal-tb" && !["absolute","fixed"].includes(css.position)
+      ? gridAlignment(view.cell,rect[2],layoutPx(css.marginLeft),layoutPx(css.marginRight)):null,
     assessment:null,sourceEditable:false,coverage:"mounted-only",
   };
   if (!needsValue) return {value:report};
@@ -121,14 +211,25 @@ function layoutProbe(node, view, tool, query, valid) {
   const result={issues:[...constraint.issues],moved:0,measured:constraint.measured,measurement:"none"};
   report.assessment=result;
   const issue=(name)=>{if(!result.issues.includes(name))result.issues.push(name);};
-  if (constraint.min!==null && (value<constraint.min||value>constraint.max)) issue("clamped");
+  const fixed=proposal.strategy==="fixed";
+  if (fixed && constraint.min!==null && (value<constraint.min||value>constraint.max)) issue("clamped");
+  if (query.context && !layoutRuleActive(node,query.context)) {
+    issue("inactive");issue("unverified");return {value:report};
+  }
   if(tool==="verify_layout"){
     result.measurement="observed";
     if(result.measured===null) issue("unverified");
     else if(Math.abs(result.measured-value)>0.5) issue("clamped");
     return {value:report};
   }
-  if(constraint.min===null||constraint.issues.includes("unverified")||constraint.measured===null||
+  // An automatic flex/grid minimum or intrinsic/relative bound is not a
+  // finite permit. A particular candidate may still be measured in Chromium.
+  // A nonuniform browser default may be replaced only if source mapping
+  // independently establishes an eligible uniform declaration.
+  if(constraint.basis==="unsupported" ||
+     (constraint.issues.includes("unverified") && (constraint.measured!==null ||
+       view.identity==="uncertain" || !["exact","derived"].includes(view.confidence) ||
+       css.visibility!=="visible" || ["absolute","fixed"].includes(css.position))) ||
      node.getRootNode()!==document || parent.childElementCount>65 || kind==="unknown" ||
      !(node instanceof HTMLElement || node instanceof SVGElement) || node.localName.includes("-") ||
      node.hasAttribute("is") || node.closest("input,textarea,select,[contenteditable],[data-quil-private]")){
@@ -136,13 +237,13 @@ function layoutProbe(node, view, tool, query, valid) {
   }
   const selector=layoutSelector(node);
   const peers=Array.from(parent.children).filter(n=>n!==node);
-  const family=[node,parent,...peers];
-  let ancestor=parent.parentElement, depth=0;
-  while(ancestor && depth++<24){family.push(ancestor);ancestor=ancestor.parentElement;}
-  if(!selector || ancestor || family.some(n=>!layoutStable(n))){
+  const family=layoutFamily(parent);
+  if(!selector || !family || family.some(n=>!layoutStable(n))){
     issue("unverified");return {value:report};
   }
   const before=[rect,pr,...peers.map(layoutRect)];
+  const familyBefore=family.map(layoutRect),scrollBefore=[scrollX,scrollY];
+  if(familyBefore.some(r=>!r)){issue("unverified");return {value:report};}
   if(before.some(r=>!r)){issue("unverified");return {value:report};}
   const original=Array.from(document.adoptedStyleSheets??[]);
   let sheet, after, actual=null, restored=false, conflict=false, applied=false, failed=false;
@@ -151,7 +252,7 @@ function layoutProbe(node, view, tool, query, valid) {
     // A constructed stylesheet avoids changing any authored style attribute
     // or dispatching a mutation observer for a temporary inline edit.
     sheet=new CSSStyleSheet();
-    sheet.replaceSync(selector+"{"+property+":"+value+"px !important;}");
+    sheet.replaceSync(selector+"{"+property+":"+intent.css+" !important;}");
     document.adoptedStyleSheets=[...original,sheet];
     applied=true;
     after=[layoutRect(node),layoutRect(parent),...peers.map(layoutRect)];
@@ -171,13 +272,18 @@ function layoutProbe(node, view, tool, query, valid) {
       const current=[layoutRect(node),layoutRect(parent),...peers.map(layoutRect)];
       restored=!conflict&&valid()&&sameSheets(Array.from(document.adoptedStyleSheets??[]),original)&&
         currentPeers.length===peers.length&&currentPeers.every((n,i)=>n===peers[i])&&
-        current.every((r,i)=>layoutSame(r,before[i]))&&family.every(layoutStable);
+        current.every((r,i)=>layoutSame(r,before[i]))&&
+        family.every((n,i)=>n.isConnected&&layoutSame(layoutRect(n),familyBefore[i])&&layoutStable(n))&&
+        scrollX===scrollBefore[0]&&scrollY===scrollBefore[1];
     }catch{restored=false;}
   }
   if(!restored) return {error:"RESET_FAILED"};
   if(failed||!applied||!after||actual===null){issue("unverified");return {value:report};}
   result.measurement="simulated";result.measured=actual;
-  if(Math.abs(actual-value)>0.5) issue("clamped");
+  // Do not compare a resolved pixel measurement to a percentage or a keyword.
+  if(fixed&&Math.abs(actual-value)>0.5) issue("clamped");
+  if(constraint.measured===null && ["padding","border-radius"].includes(property))
+    result.issues=result.issues.filter(i=>i!=="unverified");
   result.moved=after.slice(2).filter((r,i)=>!layoutSame(r.slice(0,4),before[i+2].slice(0,4))).length;
   if(result.moved) issue("siblings-moved");
   if(!layoutSame(after[1].slice(0,4),before[1].slice(0,4))||result.moved) issue("reflow");
@@ -185,6 +291,9 @@ function layoutProbe(node, view, tool, query, valid) {
     if(after[i][4]-after[i][6]>Math.max(0,before[i][4]-before[i][6])+1) issue("overflow-x");
     if(after[i][5]-after[i][7]>Math.max(0,before[i][5]-before[i][7])+1) issue("overflow-y");
   }
-  if(property==="border-radius" && value*2>Math.min(after[0][2],after[0][3])) issue("incomplete");
+  if(kind==="grid"&&view.cell&&property==="width"&&after[0][2]>view.cell.width+0.5)
+    issue("overflow-x");
+  if(kind==="grid"&&view.cell&&property==="height"&&after[0][3]>view.cell.height+0.5)
+    issue("overflow-y");
   return {value:report};
 }
