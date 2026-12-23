@@ -1,6 +1,7 @@
 // A plan targets one authored JSX slot. Scope narrowing requires a concrete
 // render path. Never persist a DOM position, generated CSS class or route guess.
 import { modulePatch } from "./module-edit.mjs";
+import { applySpans } from "./transform.mjs";
 import { compiledOwner, compiledSchema } from "./compiled.mjs";
 import { layoutReport, matchesLayout } from "./layout-tools.mjs";
 import { sizingIntent, sourceSizingAllowed } from "./sizing.mjs";
@@ -525,9 +526,10 @@ function choices(lease, project, proof, property, value, context, intent, unchan
   const options = new Map();
   function add(scope, source, patches) {
     if (!patches.length || patches.some((p) => !p)) return;
-    let text = source.text;
-    for (const p of patches.sort((a, b) => b.start - a.start))
-      text = text.slice(0, p.start) + p.render(value) + text.slice(p.end);
+    const spans = patches.map(p => ({
+      start:p.start,end:p.end,expected:source.text.slice(p.start,p.end),replacement:p.render(value),
+    }));
+    const text = applySpans(source.text,spans);
     if (text === source.text && !unchanged) return;
     if (!source.file.endsWith(".css")) ast({ ...source, text });
     // All supported rewrites preserve JSX opening order. Recompute the
@@ -536,9 +538,9 @@ function choices(lease, project, proof, property, value, context, intent, unchan
     if (source === owner) {
       const next = { ...source, text, revision: hash(text) };
       const start = anchor.node.start;
-      const offset = patches
+      const offset = spans
         .filter((p) => p.end <= start)
-        .reduce((n, p) => n + p.render(value).length - (p.end - p.start), 0);
+        .reduce((n, p) => n + p.replacement.length - (p.end - p.start), 0);
       site = marker(next, start + offset);
       locate(next, site);
     }

@@ -1,6 +1,7 @@
 // Host-owned live gestures. The browser owns only a temporary stylesheet;
 // the existing coordinator remains the sole source writer and recovery log.
 import { randomUUID } from "node:crypto";
+import { difference, applyReplacement, inverseReplacement } from "./transform.mjs";
 import { hash } from "../src/engine/project/disk.ts";
 import { openSources } from "../dist/sites.mjs";
 import {
@@ -130,42 +131,9 @@ function sourceText(lease, path) {
     project.close();
   }
 }
-function difference(before, after) {
-  let start = 0,
-    end = 0;
-  while (
-    start < before.length &&
-    start < after.length &&
-    before[start] === after[start]
-  )
-    start++;
-  while (
-    end < before.length - start &&
-    end < after.length - start &&
-    before[before.length - end - 1] === after[after.length - end - 1]
-  )
-    end++;
-  const patch = {
-    start,
-    expected: before.slice(start, before.length - end),
-    replacement: after.slice(start, after.length - end),
-  };
-  if (patch.expected.length > 65536 || patch.replacement.length > 65536)
-    fail("UNSUPPORTED");
-  return patch;
-}
 function apply(text, patch) {
-  if (
-    patch.start > text.length ||
-    text.slice(patch.start, patch.start + patch.expected.length) !==
-      patch.expected
-  )
-    fail("HISTORY_CONFLICT");
-  return (
-    text.slice(0, patch.start) +
-    patch.replacement +
-    text.slice(patch.start + patch.expected.length)
-  );
+  try { return applyReplacement(text,patch); }
+  catch { fail("HISTORY_CONFLICT"); }
 }
 function previewText(plan) {
   if (plan.before === plan.after) return "";
@@ -292,13 +260,7 @@ export function commandSession({
         fail("RECOVERY_REQUIRED");
       const undo = metadata.intent === "undo",
         m = original.liveCommand;
-      const patch = undo
-        ? {
-            start: m.patch.start,
-            expected: m.patch.replacement,
-            replacement: m.patch.expected,
-          }
-        : m.patch;
+      const patch = undo ? inverseReplacement(m.patch) : m.patch;
       if (
         event.before !== (undo ? original.after : original.before) ||
         event.after !== (undo ? original.before : original.after) ||
@@ -1058,13 +1020,7 @@ export function commandSession({
     }
     const before = sourceText(lease, original.path);
     if (hash(before) !== expected) fail("HISTORY_CONFLICT");
-    const patch = undo
-      ? {
-          start: m.patch.start,
-          expected: m.patch.replacement,
-          replacement: m.patch.expected,
-        }
-      : m.patch;
+    const patch = undo ? inverseReplacement(m.patch) : m.patch;
     const after = apply(before, patch);
     if (hash(after) !== targetRevision) fail("HISTORY_CONFLICT");
     const owner = lease.resolve(b.owner);

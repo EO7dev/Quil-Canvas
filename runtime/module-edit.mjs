@@ -1,5 +1,6 @@
 // Edit one authored CSS Module rule. Never serialize the rest of the sheet.
 import postcss from "postcss";
+import { applySpans } from "./transform.mjs";
 import { sizingIntent,sourceSizingAllowed } from "./sizing.mjs";
 import { posix } from "node:path";
 import { rawSpan } from "../dist/sites.mjs";
@@ -138,7 +139,7 @@ export function modulePatch(owner, path, sheet, property, context, value, live, 
     const d = target.decl;
     if (!sourceSizingAllowed(d.value,intent,property)) ambiguous();
     const { start, end } = rawSpan(sheet, d);
-    text = sheet.text.slice(0, start) + px + sheet.text.slice(end);
+    text = applySpans(sheet.text,[{start,end,expected:sheet.text.slice(start,end),replacement:px}]);
   } else if (target) {
     const at =
       target.rule.source.end.offset -
