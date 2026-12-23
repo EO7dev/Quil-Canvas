@@ -9,6 +9,7 @@ import { coordinator, reject } from "./coordination.mjs";
 export function agentSession(registry, selected, app, studio, options) {
   let project,
     connected = false,
+    connectionEpoch = 0,
     heartbeat,
     probe;
   const inspections = inspectionChannel();
@@ -30,6 +31,7 @@ export function agentSession(registry, selected, app, studio, options) {
       : null,
   });
   function reset() {
+    connectionEpoch++;
     inspections.reset();
     saved.clear();
     probe = undefined;
@@ -103,6 +105,15 @@ export function agentSession(registry, selected, app, studio, options) {
           : undefined;
         if (mapping && tool !== "explain_property" && !mapping.trace)
           reject("INVALID_INPUT");
+        if (tool === "get_selection") {
+          const owner = project, epoch = connectionEpoch, runtime = current.session;
+          return inspections.readSelection(runtime, () => {
+            const view = app.snapshot(owner);
+            return connected && connectionEpoch === epoch &&
+              project === owner && selected() === owner && app.running &&
+              view?.instrumented && view.phase === "running" && view.session === runtime;
+          });
+        }
         return inspections.ask(
           current.session,
           tool,
@@ -238,8 +249,8 @@ export function agentSession(registry, selected, app, studio, options) {
       if (state !== "live" && probe?.result === "confirmed") probe = undefined;
       heartbeat = { session, state, time: Date.now() };
     },
-    invalidate() {
-      inspections.reset();
+    invalidate(sourceChanged = false) {
+      inspections.reset(sourceChanged === true);
       heartbeat = probe = undefined;
     },
   };

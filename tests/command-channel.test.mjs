@@ -172,3 +172,59 @@ test("history target queries reject injected source authority and malformed iden
     {...history,value:Infinity}, {...history,value:16.5}, {...history,value:10001},
   ]) assert.throws(()=>channel.ask("s","command_history_target",undefined,undefined,undefined,undefined,undefined,undefined,invalid),/INVALID_INPUT/);
 });
+
+
+test("filesystem invalidation retires evidence and gives a fresh current-selection read a new request token", async t => {
+  const channel = inspectionChannel();
+  t.after(channel.reset);
+  const pending = channel.readSelection("s", () => true);
+  const first = await channel.exchange("s", "poll");
+  assert.equal(first.tool, "get_selection");
+  channel.reset(true);
+  const next = await channel.exchange("s", "poll");
+  assert.equal(next.tool, "get_selection");
+  assert.notEqual(next.request, first.request);
+  await assert.rejects(channel.exchange("s", JSON.stringify({request:first.request,value:null})), /STALE_TARGET/);
+  await channel.exchange("s", JSON.stringify({request:next.request,value:null}));
+  assert.equal(await pending, null);
+});
+
+test("source invalidation tags only local resets; hard resets, explicit stale targets and retired sessions cannot replay selection", async t => {
+  for (const mode of ["hard-reset","guest-refusal","retired","capture"]) {
+    const channel = inspectionChannel();
+    t.after(channel.reset);
+    let valid = true;
+    const pending = mode === "capture" ? channel.ask("s", "command_capture", uuid()) :
+      channel.readSelection("s", () => valid);
+    const rejected = assert.rejects(pending, error =>
+      error.reason === "STALE_TARGET" &&
+      error.sourceInvalidated === (mode === "capture" || mode === "retired"));
+    const first = await channel.exchange("s", "poll");
+    if (mode === "guest-refusal") {
+      await channel.exchange("s", JSON.stringify({request:first.request,error:"STALE_TARGET",sourceInvalidated:true}));
+    } else {
+      if (mode === "retired") valid = false;
+      channel.reset(mode !== "hard-reset");
+    }
+    await rejected;
+    const next = channel.ask("new", "get_selection");
+    const query = await channel.exchange("new", "poll");
+    assert.notEqual(query.request, first.request);
+    await channel.exchange("new", JSON.stringify({request:query.request,value:null}));
+    assert.equal(await next, null);
+  }
+});
+
+test("source invalidation rejects a queued command and an active render check with a local reason", async t => {
+  const channel = inspectionChannel();
+  t.after(channel.reset);
+  const check = {site:uuid(),file:uuid(),revision:"b".repeat(64),external:false,tag:"article",context:{kind:"base"},property:"padding",value:24};
+  const pending = channel.ask("s","command_verify",undefined,undefined,undefined,undefined,undefined,check);
+  const active = assert.rejects(pending,e=>e.reason==="STALE_TARGET"&&e.sourceInvalidated===true);
+  const first = await channel.exchange("s","poll");
+  const queued = channel.askCommand("s","command_capture",uuid());
+  const retired = assert.rejects(queued,e=>e.reason==="STALE_TARGET"&&e.sourceInvalidated===true);
+  channel.reset(true);
+  await Promise.all([active,retired]);
+  await assert.rejects(channel.exchange("s",JSON.stringify({request:first.request,value:"matched"})),/STALE_TARGET/);
+});

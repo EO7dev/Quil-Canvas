@@ -604,9 +604,13 @@ export function commandSession({
     let verification = "unverified";
     if (operation.check && !closed && valid(session, operation.project)) {
       if (operation.instance) editing(operation, "verifying");
+      const deadline = performance.now() + 6000;
       for (let attempt = 0; attempt < 24; attempt++) {
-        if (closed || operation.cancelled || !valid(session, operation.project))
+        if (closed || operation.cancelled || !valid(session, operation.project) ||
+            (attempt > 0 && performance.now() >= deadline)) {
+          verification = "unverified";
           break;
+        }
         try {
           verification = await verify(session, operation.check);
           if (
@@ -631,10 +635,18 @@ export function commandSession({
             !valid(session, operation.project)
           )
             verification = "unverified";
-        } catch {
-          verification = "unverified";
+        } catch (error) {
+          // The watcher can retire a command_verify request during the
+          // command's own atomic source save. Re-read the same receipt
+          // with a new token, never replay the write. Only the host can
+          // mark this reason; guest errors and dropped replies stay final.
+          verification = error?.sourceInvalidated === true ? "waiting" : "unverified";
         }
         if (verification !== "waiting") break;
+        if (performance.now() >= deadline) {
+          verification = "unverified";
+          break;
+        }
         await new Promise((resolve) => setTimeout(resolve, 250));
       }
     }
@@ -1102,6 +1114,7 @@ export function commandSession({
       return true;
     };
     const transient = (error) =>
+      error?.sourceInvalidated === true ||
       ["BRIDGE_UNAVAILABLE", "TIMEOUT"].includes(
         error?.fault?.code ?? error?.reason,
       );

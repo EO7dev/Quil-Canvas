@@ -174,15 +174,39 @@ export function inspectionChannel() {
       poll.finish(job.query);
     }
   }
-  function reset() {
+  // A filesystem notification retires every outstanding proof just as a
+  // hard reset does. Mark its cause internally so fresh, read-only queries
+  // can distinguish it from a user/target refusal or a lost browser reply.
+  function reset(sourceChanged = false) {
+    const sourceInvalidated = sourceChanged === true;
     resetting = true;
     for (const next of commands.splice(0)) {
       clearTimeout(next.timer);
-      next.fail(Object.assign(Error("STALE_TARGET"), {reason:"STALE_TARGET"}));
+      next.fail(Object.assign(Error("STALE_TARGET"), {
+        reason:"STALE_TARGET", sourceInvalidated,
+      }));
     }
-    job?.finish("STALE_TARGET");
+    job?.finish("STALE_TARGET", undefined, sourceInvalidated);
     poll?.finish(null);
     resetting = false;
+  }
+  async function readSelection(session, stillCurrent) {
+    const deadline = performance.now() + 2000;
+    for (let attempt = 0; ; attempt++) {
+      if (!stillCurrent()) reject("STALE_TARGET");
+      try {
+        const value = await ask(session, "get_selection");
+        if (!stillCurrent()) reject("STALE_TARGET");
+        return value;
+      } catch (error) {
+        // This query asks for the current selection, not an earlier mount.
+        // Never retry target-bound inspection, mapping, writes or a hard reset.
+        if (!error?.sourceInvalidated || !stillCurrent() ||
+            attempt >= 7 || performance.now() >= deadline) throw error;
+        await new Promise(resolve => setTimeout(resolve, 50));
+        if (performance.now() >= deadline) throw error;
+      }
+    }
   }
   // Existing read callers retain their bounded BUSY semantics. A command
   // waits for an already dispatched read instead of mistaking contention for
@@ -234,10 +258,10 @@ export function inspectionChannel() {
     };
     return new Promise((resolve, fail) => {
       const timer = setTimeout(() => finish("BRIDGE_UNAVAILABLE"), 2200);
-      function finish(code, value) {
+      function finish(code, value, sourceInvalidated = false) {
         clearTimeout(timer);
         job = undefined;
-        if (code) fail(Object.assign(Error(code), { reason: code }));
+        if (code) fail(Object.assign(Error(code), { reason: code, sourceInvalidated }));
         else resolve(value);
         nextCommand();
       }
@@ -308,5 +332,5 @@ export function inspectionChannel() {
     }
     return null;
   }
-  return { ask, askCommand, reset, exchange };
+  return { ask, askCommand, readSelection, reset, exchange };
 }

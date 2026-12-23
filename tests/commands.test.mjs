@@ -1571,3 +1571,44 @@ test("history waits for the expected saved module but never retries revoked inte
   assert.deepEqual(refused.history, { undo: 0, redo: 1 });
   assert.equal((await f.changes.events()).length, 2);
 });
+
+
+test("a source-watch reset after durable save rechecks the same receipt without writing again", async t => {
+  const {inspectionChannel} = await import("../runtime/inspection-channel.mjs");
+  const channel = inspectionChannel();
+  t.after(channel.reset);
+  const f = await fixture(t);
+  let reads = 0, checkBefore;
+  f.hooks.verify = async check => {
+    if (++reads === 1) {
+      checkBefore = structuredClone(check);
+      const pending = channel.ask("session","command_verify",undefined,undefined,undefined,undefined,undefined,check);
+      channel.reset(true);
+      await pending;
+    } else assert.deepEqual(check, checkBefore);
+  };
+  const saved = await f.edit(24);
+  assert.equal(saved.result.state,"verified",JSON.stringify(saved.result));
+  assert.equal(saved.result.verification,"matched");
+  assert.equal(reads,2);
+  assert.equal(await f.read(),literal.replace("padding:16","padding:24"));
+  assert.equal((await f.changes.events()).length,1);
+  assert.deepEqual(saved.result.history,{undo:1,redo:0});
+});
+
+test("a genuinely lost verification reply or hard stale-target refusal remains unverified and does not replay persistence", async t => {
+  for (const reason of ["BRIDGE_UNAVAILABLE","STALE_TARGET","RESET_FAILED"]) {
+    const f = await fixture(t);
+    let reads = 0;
+    f.hooks.verify = () => {
+      reads++;
+      throw Object.assign(Error(reason), {reason});
+    };
+    const saved = await f.edit(24);
+    assert.equal(saved.result.state,"saved-unverified");
+    assert.equal(saved.result.verification,"unverified");
+    assert.equal(reads,1);
+    assert.equal(await f.read(),literal.replace("padding:16","padding:24"));
+    assert.equal((await f.changes.events()).length,1);
+  }
+});

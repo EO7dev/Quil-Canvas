@@ -67,7 +67,7 @@ export async function startLocal(
     pinned,
     chooseFolder: () => pinned.path,
     changed(id) {
-      agent?.invalidate();
+      agent?.invalidate(true);
       cursor++;
       project = id;
     },
