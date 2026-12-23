@@ -50,7 +50,14 @@ function createInspection(send, live, excluded = "#root,#app", canProbe = () => 
   }
   const playback = createPlayback(revoke);
   const interaction=createInteractionPreview();
-  const mountedModules=()=>Array.from(previewDriver.modules()??[]);
+  // Plain live inspection also runs without a framework driver. Missing
+  // module evidence must refuse preview rather than break observation.
+  function mountedModules(){
+    try {
+      if(typeof previewDriver==="undefined" || typeof previewDriver?.modules!=="function")return [];
+      return Array.from(previewDriver.modules()??[]);
+    }catch{return [];}
+  }
   function clearInteraction(){
     if(!interaction.node)return !interaction.blocked;
     const ok=interaction.clear();
@@ -59,6 +66,7 @@ function createInspection(send, live, excluded = "#root,#app", canProbe = () => 
     return ok;
   }
   function currentInteraction(node,deep=false){
+    if(!interaction.node || interaction.node!==node)return null;
     return interaction.read(node,mountedModules(),deep);
   }
   function checkInteraction(){
@@ -169,7 +177,7 @@ function createInspection(send, live, excluded = "#root,#app", canProbe = () => 
       "invalid",
       "open",
     ].filter(
-      (s) => CSS.supports("selector(:" + s + ")") && el.matches(":" + s),
+      (s) => CSS.supports("selector(:" + s + ")") && el.matches(":scope:" + s),
     );
     for (const k of [
       "busy",
@@ -559,7 +567,10 @@ function createInspection(send, live, excluded = "#root,#app", canProbe = () => 
         const status=playback.status();
         if(status&&status!=="verified")return {error:"UNVERIFIED"};
         if(!clearInteraction())return {error:"RESET_FAILED"};
-        const result=interaction.pin(el,m.state,mountedModules());
+        const modules=m.state==="clear"?[]:mountedModules();
+        const result=m.state!=="clear"&&!modules.length
+          ? {error:"UNSUPPORTED"}
+          : interaction.pin(el,m.state,modules);
         if(result.error==="RESET_FAILED")layoutResetFailed=true;
         state++;selectionEpoch++;force();
         return result;

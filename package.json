@@ -34,7 +34,7 @@
     "check:runtime-samples": "node --test tests/runtime-samples.mjs",
     "check:coordination": "node --test tests/coordination.mjs",
     "check:ownership": "node --test tests/process-tree.mjs",
-    "check:inspection": "node --test tests/inspection.mjs",
+    "check:inspection": "node --test tests/inspection.mjs tests/native-states.mjs",
     "check:states": "node --test tests/states.mjs",
     "check:layout": "node --test tests/layout.mjs",
     "check:layout-release": "node --test --test-concurrency=1 tests/layout.mjs tests/layout-release.mjs",

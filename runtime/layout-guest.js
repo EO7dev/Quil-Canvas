@@ -120,7 +120,8 @@ function layoutRuleActive(node,c) {
     Number.isInteger(c.px) && c.px>=1 && c.px<=9999 &&
     matchMedia("("+c.edge+"-width: "+c.px+"px)").matches;
   return ["hover","focus","focus-visible","active","disabled"].includes(c.kind) &&
-    node.matches(":"+c.kind);
+    // Qualify the native state: bare :hover/:active exclude non-links in quirks mode.
+    node.matches(":scope:"+c.kind);
 }
 function layoutFamily(parent) {
   // Bound local descendant work. Ancestors are included, but their other
