@@ -180,6 +180,8 @@ export interface Target {
   readonly site: Id<"source-site"> | null;
 }
 export type InspectionMode = "edit" | "interact";
+export type InteractionState = "hover"|"focus"|"focus-visible"|"active"|"disabled";
+export type InteractionPreview = {kind:InteractionState;authored:boolean};
 export interface LiveContext {
   readonly layout: number;
   readonly state: number;
@@ -197,6 +199,7 @@ export interface LiveObservation extends Observation {
   readonly context: LiveContext;
   readonly ancestors: readonly { instance: InstanceId; tag: string }[];
   readonly states: readonly string[];
+  readonly interactionPreview?: InteractionPreview;
   readonly animated: readonly string[];
   readonly dynamic: readonly string[];
   readonly parentBounds: Box | null;
@@ -253,6 +256,24 @@ export interface MappingPort {
 export type LayoutTool = "get_layout_context" | "get_layout_constraints" | "get_editable_properties" | "assess_layout_change" | "get_layout_impact" | "verify_layout" | "get_layout_issues";
 export type LayoutIssue = "overflow-x" | "overflow-y" | "siblings-moved" | "reflow" | "inactive" | "clamped" | "incomplete" | "unverified";
 export type LayoutProposal = { property: SizeProperty; value:number };
+export type SizingStrategy = "fixed" | "relative" | "fill" | "hug" | "auto";
+export type LayoutQuery = { property?: SizeProperty; value?: number; strategy?: SizingStrategy; context?:StyleContext };
+export interface LayoutProbeReport {
+  instance:string; tool:LayoutTool; routeInstance:string;
+  viewport:{width:number;height:number};layout:number;state:number;
+  confidence:LiveObservation["confidence"]; identity:LiveObservation["identity"];
+  parentLayout:"block"|"flex"|"grid"|"inline"|"unknown";
+  boxSizing:"content-box"|"border-box"|"unknown";
+  box:{width:number;height:number};parent:{width:number;height:number};
+  constraints:{property:SizeProperty;min:number|null;max:number|null;measured:number|null;basis:"bounded"|"dynamic"|"unsupported";issues:LayoutIssue[]}[];
+  proposal:{property:SizeProperty;value:number|null;strategy:SizingStrategy}|null;
+  interactionPreview?: InteractionState;
+  positioning:"flow"|"absolute"|"fixed"|"relative"|"sticky";
+  flex:{direction:"row"|"row-reverse"|"column"|"column-reverse";wrap:"nowrap"|"wrap"|"wrap-reverse";grow:number;shrink:number}|null;
+  alignment:{cellWidth:number;itemWidth:number;options:{value:Alignment;offset:number}[]}|null;
+  assessment:{issues:LayoutIssue[];moved:number;measured:number|null;measurement:"none"|"observed"|"simulated";appliedCss:string|null}|null;
+  sourceEditable:false; coverage:"mounted-only";
+}
 export interface LayoutAssessment {
   min:number; max:number; issues:LayoutIssue[];
   coverage:"mounted-only"; moved:number; measured:number|null;
@@ -533,11 +554,15 @@ export interface RenderCheck {
   tag:string;
   context:StyleContext;
   property:SizeProperty;
-  value:number;
+  value?:number;
+  strategy?:SizingStrategy;
+  expectedMeasured?:number;
+  interactionPreview?:boolean;
+  viewport?:{width:number;height:number};
 }
-export type VisualResult = {status:"ready";ticket:string;scopes:EditScope[];assessment:LayoutAssessment}|{status:"saved";undo:string;check?:RenderCheck}|{status:"undone"};
+export type VisualResult = {status:"ready";ticket:string;scopes:EditScope[];assessment?:LayoutAssessment;layoutPreview:LayoutProbeReport}|{status:"saved";undo:string;check?:RenderCheck}|{status:"undone"};
 export type StyleContext = {kind:"base"|"hover"|"focus"|"focus-visible"|"active"|"disabled"} | {kind:"media";edge:"min"|"max";px:number};
-export type VisualRequest = {context?:StyleContext;instance:string;property:SizeProperty;value:number;commit?:{ticket:string;scope:EditScope}};
+export type VisualRequest = {context?:StyleContext;instance:string;property:SizeProperty;value?:number;strategy?:SizingStrategy;commit?:{ticket:string;scope:EditScope}};
 export type StudioRequest =
   | ["visual", SessionId, string]
   | ["mapping", SessionId, string]
@@ -591,8 +616,8 @@ export interface InspectionQuery {
   scenario?:RegisteredCase;
   request: string;
   mapping?:{property:Property;trace?:string};
-  layout?: LayoutProposal;
-  tool: LayoutTool | "explain_property"|"get_edit_scopes"|"get_impact"|ScenarioAction | "get_selection" | "inspect_element" | "get_view_context" | "highlight_element";
+  layout?: LayoutQuery;
+  tool: LayoutTool | "visual_preflight" | "explain_property"|"get_edit_scopes"|"get_impact"|ScenarioAction | "get_selection" | "inspect_element" | "get_view_context" | "highlight_element";
   instance?: string;
 }
 export interface StudioRuntime {

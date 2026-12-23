@@ -1,4 +1,5 @@
 import { scenarioTools } from "./scenarios.mjs";
+import { layoutTools } from "./layout-tools.mjs";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
@@ -47,6 +48,7 @@ const tools = {
   ],
   get_impact: ["Recount mounted consumers if the trace is current.", followup],
   ...scenarioTools,
+  ...layoutTools,
   get_selection: [
     "Read a redacted live selection or null. No form values or text.",
     empty,

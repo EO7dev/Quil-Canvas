@@ -1,5 +1,6 @@
 import type {
   InspectionQuery,
+  LayoutTool,
   StudioRuntime,
   Property,
   MappingTrace,
@@ -52,6 +53,16 @@ export async function share(
   const item = response.value;
   if (tool !== "get_selection" && (!item || instance !== item.target.instance))
     return { request, error: "STALE_TARGET" };
+  if (tool==="visual_preflight"&&query.layout&&instance) {
+    const result=await read.visualPreflight(instance,query.layout);
+    return result.ok?{request,value:result.value}:{request,error:result.error.code};
+  }
+  if (query.layout && instance) {
+    const result = await read.layout(instance, tool as LayoutTool, query.layout);
+    return result.ok
+      ? { request, value: result.value }
+      : { request, error: result.error.code };
+  }
   if (query.mapping && instance) {
     const result = await explain(
       bridge,

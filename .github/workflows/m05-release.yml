@@ -1,0 +1,73 @@
+name: M05 release verification
+on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      HEADLESS: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Install Chromium
+        run: |
+          npx playwright-core install --with-deps chromium
+          echo "CHROMIUM=$(node --input-type=module -e 'import {chromium} from "playwright-core";console.log(chromium.executablePath())')" >> "$GITHUB_ENV"
+      - id: build
+        run: npm run build
+      - if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: npm test
+      - if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: npm run check:layout-release
+      - if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: npm run check:visual
+      - if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: npm run check:inspection
+      - if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: npm run check:states
+      - if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: npm run check:live-mapping
+      - if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: npm run check:coordination
+      - if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: npm run check:runtime
+      - name: Install supported Next 16 profile
+        id: next
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: |
+          npm install --no-save --package-lock=false --ignore-scripts --no-audit --no-fund next@16
+          node -p 'require("next/package.json").version'
+          node -p 'require("react/package.json").version'
+      - if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.next.outcome == 'success' }}
+        run: npm run check:next
+  performance:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      QUIL_BENCHMARK_PATH: artifacts/m05-layout-performance.json
+      QUIL_STRICT_LAYOUT_PERF: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: |
+          npx playwright-core install --with-deps chromium
+          echo "CHROMIUM=$(node --input-type=module -e 'import {chromium} from "playwright-core";console.log(chromium.executablePath())')" >> "$GITHUB_ENV"
+      - run: npm run build
+      - run: npm run check:layout-performance
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: m05-layout-performance
+          path: artifacts/m05-layout-performance.json
+          if-no-files-found: error

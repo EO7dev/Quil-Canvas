@@ -38,10 +38,8 @@ function compiledWidth(node) {
             (typeof CSSNestedDeclarations !== "undefined" &&
               rule instanceof CSSNestedDeclarations)
           ) {
-            const selector =
-              rule.selectorText === "&" || !rule.selectorText
-                ? parent
-                : rule.selectorText;
+            const authored=authoredInteractionSelector(rule);
+            const selector=authored==="&"||!authored?parent:authored;
             if (!selector || !node.matches(selector)) continue;
             const style = rule.style;
             if (style.all || style.inlineSize) unknown = true;
@@ -58,7 +56,7 @@ function compiledWidth(node) {
                 continue;
               }
               const utility =
-                /^(?:(?:sm|md|lg|xl|2xl):)?w-(?:\d+|\[\d+px\])$/.test(name);
+                /^(?:(?:sm|md|lg|xl|2xl):)?w-(?:\d+|\[\d+px\]|\[\d+(?:\.\d+)?%\]|full|auto|fit)$/.test(name);
               if (record && record[1].text !== owner.textContent)
                 unknown = true;
               hits.push({
@@ -142,7 +140,7 @@ function visualStyles(node, property, modules) {
         for (const rule of rules) {
           if (rule instanceof CSSImportRule) conflict = true;
           if (rule instanceof CSSStyleRule) {
-            const selector = rule.selectorText;
+            const selector = authoredInteractionSelector(rule);
             const simple = [...node.classList].some(
               (c) => "." + CSS.escape(c) === selector,
             );

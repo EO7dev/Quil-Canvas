@@ -9,6 +9,7 @@ import type {
   VisualResult,
   Task,
   RegisteredCase,
+  InteractionState,
   StudioRuntime,
   Catalog,
 } from "../../contracts/Quil-Engine-Contract";
@@ -104,7 +105,7 @@ export function LivePreview({
       }
       const message =
         state === "matched"
-          ? "Saved · Live value matches"
+          ? check!.interactionPreview?"Saved · CSS state preview matches":"Saved · Live value matches"
           : state === "inactive"
             ? "Saved · Rule inactive in this view"
             : state === "different"
@@ -146,7 +147,8 @@ export function LivePreview({
           instance,
           request.property,
         );
-        if (!proof.ok || active !== bridge.current) return stale;
+        if (!proof.ok) return proof;
+        if (active !== bridge.current) return stale;
         payload = { ...request, proof: proof.value };
       }
       const result = await api.visual(server.session, JSON.stringify(payload));
@@ -639,6 +641,12 @@ export function LivePreview({
           <Inspector
             visual={visual}
             saving={saving}
+            interaction={(instance,state:InteractionState|"clear")=>{
+              const active=bridge.current;
+              if(!active)return Promise.resolve({ok:false,error:{module:"inspection",code:"STALE_TARGET",
+                message:"Select the current element again.",nextAction:"Select again.",retryable:true}});
+              return active.inspection.interaction(instance,state);
+            }}
             map={(id, p, review) =>
               explain(bridge.current, api, server.session, id, p, review)
             }

@@ -119,6 +119,9 @@ export async function connectLocal(): Promise<StudioProjects | undefined> {
             (v?.status === "saved" && typeof v.undo === "string") ||
             (v?.status === "ready" &&
               typeof v.ticket === "string" &&
+              v.layoutPreview?.sourceEditable===false &&
+              v.layoutPreview?.coverage==="mounted-only" &&
+              v.layoutPreview?.assessment?.measurement==="simulated" &&
               Array.isArray(v.scopes) &&
               v.scopes.every(
                 (s: unknown) =>
@@ -158,6 +161,14 @@ export async function connectLocal(): Promise<StudioProjects | undefined> {
                 "inspect_element",
                 "get_view_context",
                 "highlight_element",
+                "get_layout_context",
+                "get_layout_constraints",
+                "get_editable_properties",
+                "assess_layout_change",
+                "get_layout_impact",
+                "verify_layout",
+                "get_layout_issues",
+                "visual_preflight",
               ].includes(v.tool) &&
               (v.instance === undefined || typeof v.instance === "string")))
         )

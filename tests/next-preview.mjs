@@ -4,7 +4,8 @@ import { mkdir, symlink, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fixture, studio } from "./live-support.mjs";
 for (const router of ["pages", "app"])
-  test("Next.js 16 " + router + " renders and maps a literal", async (t) => {
+ for (const mode of ["fixed","relative","hug"])
+  test("Next.js 16 " + router + " renders and persists "+mode, {timeout:120000}, async (t) => {
     const { root, write, pkg } = await fixture(t, { missing: true });
     await symlink(
       process.env.QUIL_NEXT_MODULES ?? join(process.cwd(), "node_modules"),
@@ -27,7 +28,7 @@ for (const router of ["pages", "app"])
       );
     const file = router === "app" ? "app/page.jsx" : "pages/index.jsx";
     const code =
-      "export default function Home(){return <main><article>Ready</article></main>}";
+      'export default function Home(){return <main style={{width:400}}><article>Ready</article></main>}';
     await write(file, code);
     const { button, live, frame, page, errors, click, runtime } = await studio(
       t,
@@ -50,23 +51,50 @@ for (const router of ["pages", "app"])
       .getByText("Ready")
       .waitFor();
     assert.equal(await readFile(join(root, file), "utf8"), code);
-    await live.getByLabel("New size in pixels").fill("230");
+    if(mode==="fixed")await live.getByLabel("New size in pixels").fill("230");
+    else {
+      await live.getByLabel("Sizing mode").selectOption(mode);
+      if(mode==="relative")await live.getByLabel("New size in percent").fill("50");
+    }
     await button("Choose where to apply").click();
     await button("This instance").click();
     await button("Undo size change").waitFor();
-    assert.match(await readFile(join(root, file), "utf8"), /width: 230/);
+    const expected=mode==="fixed"?"230":mode==="relative"?'"50%"':'"fit-content"';
+    assert.equal(await readFile(join(root,file),"utf8"),code.replace("<article>","<article style={{width: "+expected+"}}>"));
     // Next may replace the whole document during development updates.
     const until = Date.now() + 15000;
-    let width;
+    const expectedCss=mode==="fixed"?"230px":mode==="relative"?"50%":"fit-content";
+    const valid=(sample)=>sample?.typed===expectedCss&&sample.width>0&&
+      (mode==="hug"?sample.width<400:Math.abs(sample.width-(mode==="fixed"?230:200))<=0.5);
+    let sample;
     do {
+      // CSS intent and geometry must be sampled from the same mounted
+      // element in the same browser task. Pages Router can reload the
+      // document between two independent Playwright requests.
+      sample=undefined;
       try {
-        width = (await frame.locator("article").boundingBox({ timeout: 1200 }))
-          ?.width;
+        sample=await frame.locator("article").evaluate(el=>({
+          typed:el.computedStyleMap().get("width").toString(),
+          width:el.getBoundingClientRect().width
+        }),undefined,{timeout:1200});
       } catch (e) {
-        if (!/navigation|detached|Timeout/.test(e.message)) throw e;
+        if (!/navigation|detached|Timeout|Execution context was destroyed/.test(e.message)) throw e;
       }
-      if (width !== 230) await page.waitForTimeout(100);
-    } while (width !== 230 && Date.now() < until);
-    assert.equal(width, 230);
+      if(!valid(sample))await page.waitForTimeout(100);
+    } while(!valid(sample)&&Date.now()<until);
+    assert.ok(valid(sample),JSON.stringify(sample));
+    const fresh=await page.context().browser().newPage();
+    try{
+      const src=await live.locator("iframe").getAttribute("src");
+      await fresh.goto(new URL(src).origin);
+      const result=await fresh.locator("article").evaluate(el=>({
+        typed:el.computedStyleMap().get("width").toString(),
+        width:el.getBoundingClientRect().width
+      }));
+      assert.ok(valid(result),JSON.stringify(result));
+    }finally{await fresh.close();}
+    await button("Undo size change").click();
+    await live.getByText("Change undone").waitFor();
+    assert.equal(await readFile(join(root,file),"utf8"),code);
     assert.deepEqual(errors, []);
   });

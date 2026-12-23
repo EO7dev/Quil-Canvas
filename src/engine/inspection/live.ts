@@ -2,10 +2,15 @@ import type {
   Frame,
   RegisteredCase,
   RenderCheck,
+  LayoutTool,
+  LayoutQuery,
+  LayoutProbeReport,
   ScenarioAction,
   Target,
   LiveObservation as Observation,
   InspectionMode,
+  InteractionState,
+  InteractionPreview,
   InspectionPort,
   LiveContext,
   Box,
@@ -86,6 +91,9 @@ function observed(v: Observation, route: string) {
     (v.parent === null || id(v.parent)) &&
     context(v.context, route) &&
     list(v.states) &&
+    (v.interactionPreview===undefined ||
+      (["hover","focus","focus-visible","active","disabled"].includes(v.interactionPreview?.kind) &&
+        typeof v.interactionPreview?.authored==="boolean")) &&
     list(v.animated) &&
     list(v.dynamic) &&
     Array.isArray(v.ancestors) &&
@@ -179,6 +187,8 @@ export function liveInspection(
                 [
                   "RESET_FAILED",
                   "UNVERIFIED",
+                  "UNSAFE_LAYOUT",
+                  "STALE_REVISION",
                   "WRONG_ROUTE",
                   "BUSY",
                   "UNMAPPED",
@@ -214,6 +224,21 @@ export function liveInspection(
           )
             return ok(v);
           if (
+            action === "layout-probe" &&
+            v?.instance === fields.instance && v.routeInstance === epoch &&
+            v.tool === fields.tool && v.sourceEditable === false &&
+            v.coverage === "mounted-only" && Array.isArray(v.constraints) &&
+            v.constraints.length <= 4 && v.constraints.length > 0
+          ) return ok(v);
+          if (
+            action === "visual-preflight" &&
+            v?.proof?.instance===fields.instance &&
+            v.proof.routeInstance===epoch && id(v.proof.target?.site) &&
+            v.report?.instance===fields.instance && v.report.routeInstance===epoch &&
+            typeof v.snapshot==="string" && v.snapshot.length<=120000 &&
+            Array.isArray(v.dependencies)&&v.dependencies.length<=512
+          ) return ok({...v,proof:{...v.proof,generation:frame.generation,document:frame.document}});
+          if (
             action === "visual" &&
             v?.instance === fields.instance &&
             v.routeInstance === epoch &&
@@ -235,6 +260,9 @@ export function liveInspection(
               generation: frame.generation,
               document: frame.document,
             });
+          if(action==="interaction-preview" &&
+            (fields.state==="clear"?v===null:v?.kind===fields.state&&typeof v.authored==="boolean"))
+            return ok(v);
           if (action === "motion" && ["paused", "resumed"].includes(v))
             return ok(v);
           if (
@@ -302,6 +330,10 @@ export function liveInspection(
     ...api,
     verifyRender: (check: RenderCheck) =>
       request<string>("render-check", { check }),
+    layout: (instance: string, tool: LayoutTool, layout: LayoutQuery) =>
+      request<LayoutProbeReport>("layout-probe", { instance, tool, layout }),
+    visualPreflight:(instance:string,layout:LayoutQuery)=>
+      request<unknown>("visual-preflight",{instance,layout}),
     visual: (instance: string, property: string) =>
       request<unknown>("visual", { instance, property }),
     mapping: (instance: string, property: string) =>
@@ -311,6 +343,8 @@ export function liveInspection(
     scenario: (action: ScenarioAction, scenario?: RegisteredCase) =>
       request<string>(action, { scenario }),
     motion: (instance: string) => request<string>("motion", { instance }),
+    interaction:(instance:string,state:InteractionState|"clear")=>
+      request<InteractionPreview|null>("interaction-preview",{instance,state}),
     select: (instance: string | null) => request<void>("select", { instance }),
     highlight: (instance: string) => request<void>("highlight", { instance }),
     selected: () => request<Observation | null>("selected"),

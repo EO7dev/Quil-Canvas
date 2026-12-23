@@ -8,6 +8,7 @@ const core =
     "mapping-guest",
     "identity",
     "geometry",
+    "layout-guest",
     "playback",
     "inspection",
     "guest",

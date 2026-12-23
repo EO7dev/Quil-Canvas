@@ -2,6 +2,8 @@
 // render path. Never persist a DOM position, generated CSS class or route guess.
 import { modulePatch } from "./module-edit.mjs";
 import { compiledOwner, compiledSchema } from "./compiled.mjs";
+import { layoutReport, matchesLayout } from "./layout-tools.mjs";
+import { sizingIntent, sourceSizingAllowed } from "./sizing.mjs";
 import { parse } from "@babel/parser";
 import traverse from "@babel/traverse";
 import { z } from "zod";
@@ -43,8 +45,52 @@ const evidence = z.strictObject({
   count: z.int().positive(),
   tag: z.string().max(64),
   current: z.string().max(64),
+  specified: z.string().max(64).nullable(),
   viewport: z.int().positive(),
+  viewportHeight:z.int().positive(),
+  activeStates:z.array(z.enum(["hover","focus","focus-visible","active","disabled"])).max(5),
+  interactionPreview:z.strictObject({kind:z.enum(["hover","focus","focus-visible","active","disabled"]),
+    token:id,file:id,revision:digest,authored:z.boolean()}).nullable().optional(),
 });
+export const visualPreflightSchema=z.strictObject({
+  proof:evidence,
+  report:layoutReport,
+  snapshot:z.string().min(1).max(120000),
+  dependencies:z.array(z.strictObject({file:id,revision:digest})).min(1).max(512)
+    .refine(d=>new Set(d.map(x=>x.file)).size===d.length),
+});
+export function matchesVisualPreflight(result,query){
+  const proof=result.proof,report=result.report;
+  return proof.instance===query.instance &&
+    matchesLayout(report,{...query,tool:"assess_layout_change"}) &&
+    report.routeInstance===proof.routeInstance && report.state===proof.state &&
+    report.layout===proof.layout &&
+    (report.interactionPreview??null)===(proof.interactionPreview?.kind??null) &&
+    report.viewport.width===proof.viewport &&
+    report.viewport.height===proof.viewportHeight;
+}
+export function layoutWriteRefusal(report,proof,property,value,strategy) {
+  const intent=sizingIntent(property,value,strategy);
+  if(!intent)return "INVALID_INPUT";
+  const c=report.constraints[0], a=report.assessment;
+  if(report.instance!==proof.instance||report.routeInstance!==proof.routeInstance||
+     report.layout!==proof.layout||report.state!==proof.state||
+     report.viewport.width!==proof.viewport||report.viewport.height!==proof.viewportHeight||
+     report.proposal?.property!==property||report.proposal?.value!==(value??null)||
+     report.proposal?.strategy!==intent.mode) return "STALE_TARGET";
+  if(a?.issues.includes("inactive"))return "UNVERIFIED";
+  if(c?.basis==="unsupported"||report.confidence==="unstable"||report.confidence==="approximate"||
+     report.identity==="uncertain"||a?.measurement!=="simulated"||a.measured===null||
+     a.issues.includes("unverified"))return "UNVERIFIED";
+  if(intent.mode!=="fixed"&&a.appliedCss!==intent.css)return "UNVERIFIED";
+  if((c.basis==="bounded"&&(a.measured<c.min-0.5||a.measured>c.max+0.5))||
+     (intent.mode==="fixed"&&Math.abs(a.measured-value)>0.5)||
+     a.issues.some(i=>["clamped","overflow-x","overflow-y"].includes(i)))
+    return "UNSAFE_LAYOUT";
+  if(a.issues.includes("incomplete")&&c.basis!=="dynamic")return "UNVERIFIED";
+  return null;
+}
+
 const fields = {
   width: "width",
   height: "height",
@@ -73,7 +119,8 @@ const request = z.strictObject({
     ])
     .default({ kind: "base" }),
   property: z.enum(Object.keys(fields)),
-  value: z.int().min(0).max(10000),
+  value: z.int().min(0).max(10000).optional(),
+  strategy: z.enum(["fixed","relative","fill","hug","auto"]).optional(),
   commit: z
     .strictObject({ ticket: id, scope: z.enum(["instance", "page", "global"]) })
     .optional(),
@@ -117,14 +164,15 @@ function overlaps(obj, key) {
     );
   });
 }
-function style(node, key) {
+function style(node, key, intent) {
   if (!safe(node)) return;
+  const expression=(v)=>typeof v==="string"?v:intent?.jsx??String(v);
   const a = attr(node, "style");
   if (!a)
     return {
       start: node.name.end,
       end: node.name.end,
-      render: (v) => " style={{" + key + ": " + v + "}}",
+      render: (v) => " style={{" + key + ": " + expression(v) + "}}",
     };
   const obj = a.value?.expression;
   if (
@@ -142,18 +190,21 @@ function style(node, key) {
     return {
       start: obj.start + 1,
       end: obj.start + 1,
-      render: (v) => key + ": " + v + ", ",
+      render: (v) => key + ": " + expression(v) + ", ",
     };
   const value = matches[0].value;
   if (
     matches.length !== 1 ||
     !(
-      value.type === "NumericLiteral" ||
-      (value.type === "StringLiteral" && /^\d+px$/.test(value.value))
+      (value.type === "NumericLiteral" && Number.isFinite(value.value) && value.value>=0) ||
+      (value.type === "StringLiteral" &&
+        sourceSizingAllowed(value.value,intent??{explicit:false},key))
     )
   )
     return;
-  return { start: value.start, end: value.end, render: (v) => String(v) };
+  return { start: value.start, end: value.end,
+    render: (v) => typeof v==="string"?v:
+      value.type==="StringLiteral"?JSON.stringify(intent?.css??v+"px"):expression(v) };
 }
 function root(path, source, depth = 0) {
   if (depth > 8) return false;
@@ -439,7 +490,11 @@ function externalCall(path, sheet) {
     unsupported();
   return child;
 }
-function choices(lease, project, proof, property, value, context) {
+function choices(lease, project, proof, property, value, context, intent) {
+  const fixed=intent.mode==="fixed";
+  // A number-only public prop cannot be widened to CSS strings without a
+  // proven component contract. Explicit non-pixel edits use supported CSS.
+  if(!fixed&&proof.external&&!proof.styles.sheet)unsupported();
   const key = fields[property];
   const [owner, parent = owner] = project.sources;
   const anchor = locate(owner, proof.target.site);
@@ -490,6 +545,9 @@ function choices(lease, project, proof, property, value, context) {
     options.set(scope, { source, text, site });
   }
   const { sheet, inline, conflict } = proof.styles;
+  if(proof.interactionPreview && (context.kind!==proof.interactionPreview.kind ||
+    sheet?.file!==proof.interactionPreview.file || sheet.revision!==proof.interactionPreview.revision))
+    refuse("UNVERIFIED","Clear the interaction preview or edit its matching CSS rule.","Preview the intended rule again.","layout");
   if (sheet) {
     if (inline || conflict || !safe(path.node)) unsupported();
     const source = project.sources.find(
@@ -497,7 +555,7 @@ function choices(lease, project, proof, property, value, context) {
         s.file.endsWith(".module.css") &&
         lease.resolve(s.file).file === sheet.file,
     );
-    const text = modulePatch(owner, path, source, property, context, value);
+    const text = modulePatch(owner, path, source, property, context, value, proof, intent);
     if (text !== source.text) options.set("global", { source, text });
     return options;
   }
@@ -514,6 +572,8 @@ function choices(lease, project, proof, property, value, context) {
       path,
       project.sources,
       proof.current,
+      intent,
+      proof.specified,
     );
     const isolated =
       patch.syntax === "tailwind" && proof.count === 1 && root(path, owner);
@@ -526,6 +586,7 @@ function choices(lease, project, proof, property, value, context) {
       "Adding an inline value could hide an existing stylesheet rule.",
     );
   if (proof.external) {
+    if (!fixed)unsupported();
     if (
       attr(path.node, "className") ||
       attr(path.node, "size") ||
@@ -554,11 +615,13 @@ function choices(lease, project, proof, property, value, context) {
       )
     )
       return options;
-    const p = style(path.node, key);
+    const p = style(path.node, key,intent);
     if (proof.count === 1 && root(path, owner)) add("instance", owner, [p]);
     else {
       add("global", owner, [p]);
-      localInput(path, owner, proof, key, add);
+      if(fixed&&proof.specified!==null&&!/^(?:auto|fit-content|.*%)$/.test(proof.specified))
+        localInput(path, owner, proof, key, add);
+      else if(fixed&&!attr(path.node,"style"))localInput(path, owner, proof, key, add);
     }
     return options;
   }
@@ -576,7 +639,7 @@ function choices(lease, project, proof, property, value, context) {
   if (!safe(selected)) return options;
   if (component.styleInput) {
     if (!root(container, parent) || proof.parentCount !== 1) return options;
-    const patch = style(selected, key);
+    const patch = style(selected, key,intent);
     if (!patch) return options;
     add("instance", parent, [patch]);
     // Only introduce missing values. Existing explicit values, including
@@ -587,7 +650,7 @@ function choices(lease, project, proof, property, value, context) {
       (container.node.name.name === "main" ||
         attr(container.node, "data-page")?.value?.type === "StringLiteral")
     ) {
-      const targets = nodes.map((n) => style(n, key));
+      const targets = nodes.map((n) => style(n, key,intent));
       if (targets.every(Boolean)) {
         const missing = targets.filter((p) => p.start === p.end);
         if (missing.length > 1) add("page", parent, missing);
@@ -595,6 +658,7 @@ function choices(lease, project, proof, property, value, context) {
     }
     return options;
   }
+  if(!fixed)return options;
   const explicit = attr(selected, key);
   const original = explicit ? explicit.value?.expression : component.def;
   if (explicit && !original) return options;
@@ -644,10 +708,10 @@ function choices(lease, project, proof, property, value, context) {
 export function visualSession(now) {
   const tickets = new Map();
   let undo;
-  return async function visual(lease, session, input, cases, changes) {
-    const save = async (file, revision, text) => {
+  return async function visual(lease, session, input, cases, changes, inspect) {
+    const save = async (file, revision, text, guard) => {
       const slot = changes.begin(file, revision);
-      return changes.submit(slot.change, text);
+      return changes.submit(slot.change, text, guard);
     };
     if (input?.undo && Object.keys(input).length === 1) {
       if (
@@ -665,7 +729,9 @@ export function visualSession(now) {
     const parsed = request.safeParse(input);
     if (!parsed.success)
       refuse("INVALID_INPUT", "Choose a whole number between 0 and 10,000.");
-    const { proof, property, value, commit, context } = parsed.data;
+    const { proof, property, value, strategy, commit, context } = parsed.data;
+    const intent=sizingIntent(property,value,strategy);
+    if(!intent)refuse("INVALID_INPUT","Choose a supported sizing mode and value.","Use pixels, 0–100%, fill, hug or auto.","layout");
     const fingerprint = hash(
       JSON.stringify([
         lease.catalog.id,
@@ -675,10 +741,12 @@ export function visualSession(now) {
         property,
         context,
         value,
+        strategy,
       ]),
     );
+    let grant;
     if (commit) {
-      const grant = tickets.get(commit.ticket);
+      grant = tickets.get(commit.ticket);
       tickets.delete(commit.ticket);
       if (!grant || grant.until <= now() || grant.fingerprint !== fingerprint)
         stale();
@@ -716,22 +784,69 @@ export function visualSession(now) {
         stale();
       files.push(name);
     }
+    if(typeof inspect!=="function")
+      refuse("UNVERIFIED","Layout evidence is unavailable. No changes were made.","Reconnect the live preview.","layout");
+    const layoutFault=(code,report)=>{
+      const issues=report.assessment?.issues??[];
+      const message=issues.includes("inactive")
+        ?"Activate this breakpoint or interaction state before editing it."
+        :issues.includes("clamped")
+          ?"The requested size is constrained by this layout. Choose a value within its limits."
+          :issues.some(i=>i.startsWith("overflow-"))
+            ?"This change introduces overflow. Reduce the size or change the owning layout first."
+            :"Quil cannot verify this layout change safely in the current view.";
+      refuse(code,message,"Adjust the value or select a supported, stable view. No changes were made.","layout");
+    };
+    const query={property,value,strategy,context};
+    async function fresh(){
+      const captured=await inspect(proof.instance,query);
+      const parsed=visualPreflightSchema.safeParse(captured);
+      if(!parsed.success)refuse("UNVERIFIED","The preview returned incomplete layout evidence.","Reconnect the preview.","layout");
+      const data=parsed.data;
+      if(JSON.stringify(data.proof)!==JSON.stringify(proof))stale();
+      const refusal=layoutWriteRefusal(data.report,proof,property,value,strategy);
+      if(refusal==="STALE_TARGET")stale();
+      if(refusal)layoutFault(refusal,data.report);
+      return {...data,key:hash(JSON.stringify(data))};
+    }
+    async function verifyDependencies(dependencies){
+      // Verify actual authored bytes, not only the mounted record or a
+      // filesystem notification. No paths from the guest are accepted.
+      for(let offset=0;offset<dependencies.length;offset+=16)
+        await Promise.all(dependencies.slice(offset,offset+16).map(async d=>{
+          const name=names.get(d.file);
+          if(!name||lease.resolve(name).revision!==d.revision)stale();
+          await lease.verifyFile(name);
+        }));
+      if(!lease.inputsCurrent())stale();
+    }
     const project = openSources(lease.root, files, [], true, lease);
     try {
-      const options = choices(lease, project, proof, property, value, context);
+      const options = choices(lease, project, proof, property, value, context,intent);
       project.check();
       if (!options.size) unsupported();
       if (!commit) {
+        const assessment=await fresh();
+        await verifyDependencies(assessment.dependencies);
+        project.check();
         const ticket = crypto.randomUUID();
         if (tickets.size >= 32) tickets.delete(tickets.keys().next().value);
-        tickets.set(ticket, { fingerprint, until: now() + 30000 });
-        return { status: "ready", ticket, scopes: [...options.keys()] };
+        tickets.set(ticket, { fingerprint, layoutKey:assessment.key, dependencies:assessment.dependencies,
+          scopes:[...options.keys()], until: now() + 30000 });
+        return { status: "ready", ticket, scopes: [...options.keys()],layoutPreview:assessment.report };
       }
       const patch = options.get(commit.scope);
-      if (!patch) unsupported();
+      if (!patch||!grant.scopes.includes(commit.scope)) unsupported();
       const { source, text } = patch;
       const file = lease.resolve(source.file).file;
-      const result = await save(source.file, source.revision, text);
+      let accepted;
+      const result = await save(source.file, source.revision, text,async()=>{
+        await verifyDependencies(grant.dependencies);
+        const current=await fresh();
+        if(grant.layoutKey!==current.key||grant.until<=now())stale();
+        project.check();
+        accepted=current.report;
+      });
       undo = {
         session,
         id: lease.catalog.id,
@@ -752,6 +867,10 @@ export function visualSession(now) {
               context,
               property,
               value,
+              strategy,
+              ...(proof.interactionPreview?{interactionPreview:true}:{}),
+              ...(intent.mode!=="fixed"?{expectedMeasured:accepted.assessment.measured,
+                viewport:accepted.viewport}:{}),
             }
           : undefined;
       return { status: "saved", undo: undo.token, check };

@@ -29,7 +29,7 @@ async function fixture(t, opts = {}) {
   await write("package.json", pkg);
   await write(
     "index.html",
-    '<meta name="quil-scenario" content="/empty"><div id="root"></div><script type="module" src="/main.jsx"></script>',
+    '<!doctype html><meta name="quil-scenario" content="/empty"><div id="root"></div><script type="module" src="/main.jsx"></script>',
   );
   await write("main.jsx", jsx);
   await write("app.css", css);

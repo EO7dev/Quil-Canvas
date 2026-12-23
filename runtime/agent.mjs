@@ -1,4 +1,6 @@
 import { scenarioTools, scenarioRegistry } from "./scenarios.mjs";
+import { layoutTools, layoutArgsValid } from "./layout-tools.mjs";
+import { z } from "zod";
 import { inspectionChannel } from "./inspection-channel.mjs";
 import { supportsNext } from "./next.mjs";
 import { runtimeFor } from "./frameworks.mjs";
@@ -69,6 +71,15 @@ export function agentSession(registry, selected, app, studio, options) {
       if (!current?.instrumented || current.phase !== "running")
         reject("BRIDGE_UNAVAILABLE");
       return inspections.ask(current.session, tool, undefined, result);
+    }
+    if (Object.hasOwn(layoutTools, tool)) {
+      const parsed = z.strictObject(layoutTools[tool][1]).safeParse(args);
+      if (!parsed.success || !layoutArgsValid(tool,parsed.data)) reject("INVALID_INPUT");
+      const current = app.snapshot(project);
+      if (!current?.instrumented || current.phase !== "running")
+        reject("BRIDGE_UNAVAILABLE");
+      const { instance, ...layout } = parsed.data;
+      return inspections.ask(current.session, tool, instance, undefined, undefined, layout);
     }
     switch (tool) {
       case "explain_property":

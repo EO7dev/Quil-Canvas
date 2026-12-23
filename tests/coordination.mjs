@@ -177,7 +177,19 @@ for (const write of [false, true])
         }),
       );
       await client.connect(transport);
-      assert.equal((await client.listTools()).tools.length, 25);
+      const expected=[
+        "explain_property","get_edit_scopes","get_impact",
+        "get_state_context","register_scenarios","register_identity","list_scenarios",
+        "activate_scenario","verify_scenario","reset_scenario","remove_scenario",
+        "get_layout_context","get_layout_constraints","get_editable_properties",
+        "assess_layout_change","get_layout_impact","verify_layout","get_layout_issues",
+        "get_selection","inspect_element","get_view_context","highlight_element",
+        "connect","get_capabilities","get_context","register_runtime","begin_change",
+        "submit_patch","verify","get_conflicts","get_status","disconnect"
+      ].map(n=>"quil."+n).sort();
+      // Verify the exact public surface, not a stale count. Private visual
+      // authorization and other write tools must never be exposed.
+      assert.deepEqual((await client.listTools()).tools.map(t=>t.name).sort(),expected);
       const tool = async (name, args = {}) => {
         const r = await client.callTool({
           name: "quil." + name,
@@ -214,6 +226,19 @@ for (const write of [false, true])
       assert.equal(await tool("get_selection"), "BRIDGE_UNAVAILABLE");
       const query = { instance: crypto.randomUUID(), property: "width" };
       assert.equal(await tool("explain_property", query), "BRIDGE_UNAVAILABLE");
+      for(const name of ["get_layout_context","get_editable_properties","get_layout_issues"])
+        assert.equal(await tool(name,{instance:query.instance}),"BRIDGE_UNAVAILABLE");
+      assert.equal(await tool("get_layout_constraints",query),"BRIDGE_UNAVAILABLE");
+      for(const name of ["assess_layout_change","get_layout_impact","verify_layout"])
+        assert.equal(await tool(name,{...query,value:120}),"BRIDGE_UNAVAILABLE");
+      for(const [name,args] of [
+        ["get_layout_context",{instance:query.instance,selector:"*"}],
+        ["get_layout_constraints",{...query,property:"left"}],
+        ["assess_layout_change",{...query,value:-1}],
+        ["get_layout_impact",{...query,value:101,strategy:"relative"}],
+        ["assess_layout_change",{...query,value:100,strategy:"auto"}],
+        ["verify_layout",{...query,value:50,strategy:"relative"}],
+      ]) assert.match(await tool(name,args),/invalid|unrecognized/i);
       for (const [name, args] of [
         ["get_impact", query],
         ["get_edit_scopes", { ...query, trace: "stale" }],

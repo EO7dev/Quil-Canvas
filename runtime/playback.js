@@ -222,3 +222,154 @@ function createPlayback(changed) {
     },
   };
 }
+
+
+// Persistent visual pseudo-state playback for the selected CSS Module class.
+// Do not dispatch synthetic input events, patch Element.matches, focus or
+// disable an application control. Native state and visual preview differ.
+// CSSOM selectors are extended in place (same cascade order/specificity);
+// the temporary marker and selector changes never enter authored files.
+const interactionKinds = ["hover", "focus", "focus-visible", "active", "disabled"];
+const interactionAttribute = "data-quil-interaction-preview";
+const interactionRules = new WeakMap();
+function authoredInteractionSelector(rule) {
+  const owned = interactionRules.get(rule);
+  return owned && owned.applied === rule.selectorText ? owned.original : rule.selectorText;
+}
+function createInteractionPreview() {
+  let active = null, blocked = false;
+  const fail = (error) => ({ error });
+  function inventory() {
+    if (document.adoptedStyleSheets.length) throw Error("UNSUPPORTED");
+    const sheets = Array.from(document.styleSheets);
+    const rules = [];
+    let total = 0, bytes = 0;
+    function visit(sheet, list, nested) {
+      for (const rule of list) {
+        if (++total > 2048) throw Error("UNSUPPORTED");
+        const text = rule.cssText;
+        bytes += text.length;
+        if (bytes > 500000) throw Error("UNSUPPORTED");
+        if (rule instanceof CSSImportRule) throw Error("UNSUPPORTED");
+        if (rule instanceof CSSStyleRule) {
+          rules.push({ sheet, rule, nested, selector: rule.selectorText, style: rule.style.cssText });
+          if (rule.cssRules?.length) visit(sheet, rule.cssRules, true);
+        } else if (rule.cssRules && !(rule instanceof CSSKeyframesRule)) {
+          visit(sheet, rule.cssRules, true);
+        }
+      }
+    }
+    for (const sheet of sheets) {
+      if (!sheet.disabled) visit(sheet, sheet.cssRules, Boolean(sheet.media.mediaText));
+    }
+    return { sheets, rules };
+  }
+  function sameInventory(a,b) {
+    return a.sheets.length === b.sheets.length && a.sheets.every((s,i)=>s===b.sheets[i]) &&
+      a.rules.length === b.rules.length && a.rules.every((r,i)=>{
+        const other=b.rules[i];
+        return r.rule===other.rule && r.sheet===other.sheet && r.nested===other.nested &&
+          r.selector===other.selector && r.style===other.style;
+      });
+  }
+  function clear() {
+    const old=active;
+    if (!old) return !blocked;
+    active=null;
+    let ok=true;
+    // Remove only the exact selector changes that Quil still owns.
+    // Do not overwrite an external CSSOM or marker change.
+    for (const entry of old.edits) {
+      try {
+        if (entry.rule.selectorText!==entry.applied) {ok=false;continue;}
+        entry.rule.selectorText=entry.original;
+        if (entry.rule.selectorText!==entry.original) ok=false;
+      } catch {ok=false;}
+      finally {interactionRules.delete(entry.rule);}
+    }
+    try {
+      if (old.node.getAttribute(interactionAttribute)!==old.token) ok=false;
+      else old.node.removeAttribute(interactionAttribute);
+    } catch {ok=false;}
+    if(!ok)blocked=true;
+    return ok;
+  }
+  function read(node, modules, deep=false) {
+    if (!active || node!==active.node || blocked) return null;
+    const a=active;
+    try {
+      const entry=modules.find(([file])=>file===a.file)?.[1];
+      if (!node.isConnected || node.getRootNode()!==document ||
+          !node.matches(a.base) || node.getAttribute(interactionAttribute)!==a.token ||
+          !entry?.moduleCss || entry.revision!==a.revision ||
+          entry.style!==a.sheet.ownerNode || entry.style.sheet!==a.sheet ||
+          !entry.style.isConnected || entry.text!==entry.style.textContent ||
+          a.sheet.disabled || a.sheet.media.mediaText ||
+          !a.edits.every(e=>e.rule.selectorText===e.applied &&
+            e.rule.style.cssText===e.style && node.matches(e.applied))) return null;
+      if(deep && (!sameInventory(a.expected,inventory()) ||
+          document.querySelectorAll("["+interactionAttribute+"]").length!==1))return null;
+      return {kind:a.kind,token:a.token,file:a.file,revision:a.revision,authored:a.edits.length>0};
+    }catch{return null;}
+  }
+  function pin(node,kind,modules) {
+    if (!clear()) return fail("RESET_FAILED");
+    if (kind==="clear") return {value:null};
+    if (!interactionKinds.includes(kind)) return fail("INVALID_INPUT");
+    if (!node?.isConnected || node.getRootNode()!==document || !node.getClientRects().length ||
+        !(node instanceof HTMLElement || node instanceof SVGElement) ||
+        node.closest("input,textarea,select,[contenteditable],[data-quil-private]") ||
+        node.localName.includes("-") || node.hasAttribute("is") ||
+        !layoutStable(node)) return fail("UNSUPPORTED");
+    try {
+      if(document.querySelector("["+interactionAttribute+"]"))return fail("UNSUPPORTED");
+      const initial=inventory();
+      if(initial.rules.some(r=>r.selector.includes(interactionAttribute)))return fail("UNSUPPORTED");
+      const bases=initial.rules.flatMap(r=>{
+        if(r.nested || !/^\.[\w-]+$/.test(r.selector) || !node.matches(r.selector))return [];
+        const item=modules.find(([,m])=>m.moduleCss&&m.style===r.sheet.ownerNode);
+        return item?[{...r,file:item[0],entry:item[1]}]:[];
+      });
+      if(bases.length!==1)return fail("UNSUPPORTED");
+      const base=bases[0];
+      if(base.entry.text!==base.entry.style.textContent || base.entry.style.sheet!==base.sheet)
+        return fail("STALE_REVISION");
+      const edits=[];
+      for(const r of initial.rules){
+        if(!/:(hover|focus-visible|focus-within|focus|active|disabled)\b/.test(r.selector))continue;
+        const simple=/^(\.[\w-]+):(hover|focus-visible|focus|active|disabled)$/.exec(r.selector);
+        // Complex/compound, nested, global and competing state rules are
+        // not proven by the current CSS Module source adapter.
+        if(!simple)return fail("UNSUPPORTED");
+        if(!node.matches(simple[1]))continue;
+        if(r.sheet!==base.sheet || r.nested || simple[1]!==base.selector)return fail("UNSUPPORTED");
+        if(simple[2]===kind){
+          if(edits.length || r.rule.cssRules?.length ||
+            [...r.rule.style].some(k=>/^(all|animation|transition|content)(-|$)/.test(k)))
+            return fail("UNSUPPORTED");
+          edits.push({rule:r.rule,original:r.selector,style:r.style});
+        }
+      }
+      const token=crypto.randomUUID(), marker="["+interactionAttribute+'="'+token+'"]';
+      active={node,kind,token,file:base.file,revision:base.entry.revision,sheet:base.sheet,
+        base:base.selector,edits:[],expected:null};
+      node.setAttribute(interactionAttribute,token);
+      for(const edit of edits){
+        const selector=base.selector+":is(:"+kind+", "+marker+")";
+        // Record a change before subsequent checks so errors can restore it.
+        edit.rule.selectorText=selector;
+        const owned={...edit,applied:edit.rule.selectorText};
+        active.edits.push(owned);
+        interactionRules.set(edit.rule,owned);
+        if(owned.applied===edit.original || !node.matches(owned.applied))throw Error("UNVERIFIED");
+      }
+      active.expected=inventory();
+      const proof=read(node,modules,true);
+      if(!proof || !node.getClientRects().length)throw Error("UNVERIFIED");
+      return {value:{kind,authored:proof.authored}};
+    }catch{
+      return fail(clear()?"UNVERIFIED":"RESET_FAILED");
+    }
+  }
+  return {pin,clear,read,get node(){return active?.node??null;},get blocked(){return blocked;}};
+}

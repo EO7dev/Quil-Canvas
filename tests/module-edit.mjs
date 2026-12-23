@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { modulePatch } from "../runtime/module-edit.mjs";
+import {sizingIntent} from "../runtime/sizing.mjs";
 import { locate } from "../runtime/visual.mjs";
 import { marker } from "../dist/sites.mjs";
 import { hash } from "../src/engine/project/disk.ts";
@@ -57,4 +58,15 @@ test("reject ambiguous selectors, wrong sheet, conflicting overrides and unsafe 
       ),
     blocked,
   );
+});
+
+test("explicit responsive CSS Module edits preserve authored units and unrelated rules",()=>{
+  const css=".action {width:50%; color:red}";
+  const write=(strategy,value)=>modulePatch(owner,path,{file:"src/button.module.css",text:css},"width",{kind:"base"},value,undefined,sizingIntent("width",value,strategy));
+  assert.equal(write("relative",60),css.replace("50%","60%"));
+  assert.equal(write("fill"),css.replace("50%","100%"));
+  assert.equal(write("hug"),css.replace("50%","fit-content"));
+  assert.equal(write("auto"),css.replace("50%","auto"));
+  assert.throws(()=>write(undefined,120),e=>e.fault?.code==="AMBIGUOUS_SOURCE");
+  assert.equal(write("fixed",120),css.replace("50%","120px"));
 });

@@ -416,10 +416,14 @@ test("React StrictMode, batched state restoration and unmounted provider", async
     await frame.locator("article").click();
     const { instance } = await runtime.agent("get_selection");
     const args = { instance, property: "width" };
+    const layout=await runtime.agent("assess_layout_change",{...args,value:120});
+    assert.equal(layout.assessment.measurement,"simulated");
+    assert.equal(layout.assessment.measured,120);
     const result = await runtime.agent("explain_property", args);
     assert.equal(result.conditional, false);
     assert.equal(result.editable, false);
     assert.equal(await runtime.agent("reset_scenario", { id }), "restored");
+    await assert.rejects(runtime.agent("assess_layout_change",{...args,value:120}),/STALE_TARGET/);
     await assert.rejects(
       runtime.agent("get_impact", { ...args, trace: result.trace }),
       /STALE_TARGET/,
