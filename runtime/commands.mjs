@@ -1123,9 +1123,12 @@ export function commandSession({
         try {
           response = await restoreHistory(operation.session, history);
         } catch (error) {
-          // A stale-intent, source, count or ambiguity refusal is terminal.
-          // Only an unavailable bridge can be waiting for this own rebuild.
-          if (transient(error) && (await waitForOwnRender())) continue;
+          // A stale intent, count or ambiguity is still terminal. A durable
+          // own save may precede the new mounted module. Every bounded wait
+          // rechecks exact source dependencies before requesting fresh proof.
+          if ((transient(error) ||
+              (error?.fault?.code ?? error?.reason) === "STALE_REVISION") &&
+              (await waitForOwnRender())) continue;
           throw error;
         }
         restored = proofValue(response, response?.instance);

@@ -22,7 +22,24 @@ import type {
   Code,
 } from "../../../contracts/Quil-Engine-Contract";
 
+export interface SelectionIntent {
+  document: string;
+  epoch: number;
+}
+
+// Frame invalidation is not an explicit user action.
+export function selectionIntentChanged(
+  previous: SelectionIntent | undefined,
+  next: SelectionIntent,
+  selected: string | null,
+) {
+  return previous?.document === next.document
+    ? previous.epoch !== next.epoch
+    : next.epoch !== 0 || selected !== null;
+}
+
 export interface Selection {
+  intent?: SelectionIntent;
   mode: InspectionMode;
   observation: Observation | null;
   outline: Box | null;
@@ -485,6 +502,9 @@ export function liveInspection(
     get commandHistoryTargetAvailable() {
       return enabled && historyEnabled && !!epoch && !!current();
     },
+    get historyIntentReady() {
+      return selectionIntent !== undefined && !!epoch && !!current();
+    },
     get listenerFailed() { return listenerFailed; },
     sync(frame: Frame, location: string, instance: string) {
       if (!enabled || !id(instance)) return;
@@ -535,6 +555,9 @@ export function liveInspection(
       sequence = m.sequence;
       selectionIntent = historyEnabled ? m.intent : undefined;
       publish({
+        ...(selectionIntent === undefined ? {} : {
+          intent: { document: frame.document, epoch: selectionIntent },
+        }),
         mode: m.mode,
         shields: m.shields ?? [],
         observation: m.observation ? bind(m.observation, frame) : null,

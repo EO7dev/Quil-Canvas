@@ -541,8 +541,16 @@ function createInspection(send, live, excluded = "#root,#app", canProbe = () => 
     addEventListener(type, gesture, { capture: true, passive: false });
   function request(m) {
     navigation();
-    if (!active || !live() || m.routeInstance !== routeInstance)
+    if (!active || m.routeInstance !== routeInstance)
       return { error: "STALE_TARGET" };
+    // The matching document may be between HMR callbacks. Neither an old
+    // render nor a temporarily absent selection authorizes a new write.
+    if (!live()) {
+      if (m.action === "render-check") return { value: "waiting" };
+      if (["selected", "visual", "history-target"].includes(m.action))
+        return { error: "BRIDGE_UNAVAILABLE" };
+      return { error: "STALE_TARGET" };
+    }
     // The parent authorizes own-save continuity before this private lookup.
     // Preserve an existing interaction pin when history cannot be restored.
     if (m.action === "history-target") return restoreHistory(m.history, m.intent);

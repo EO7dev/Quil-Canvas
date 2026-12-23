@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { selectionIntentChanged, type SelectionIntent } from "../engine/inspection/live";
 import type {
   EditScope,
   LiveCommandRequest,
@@ -57,6 +58,7 @@ export function useLivePadding({ api, session, identity, instance, onSaved }: {
   const issuedWrite = useRef<{ command: string; intent: "edit" | "undo" | "redo"; epoch: number; session: SessionId } | undefined>(undefined);
   const historyRequest = useRef<{ command: string; epoch: number; session: SessionId; allowed: boolean; restoring: boolean } | undefined>(undefined);
   const selectedInstance = useRef(instance), sessionNow = useRef(session);
+  const guestIntent = useRef<SelectionIntent | undefined>(undefined);
   identityNow.current = identity;
   instanceNow.current = instance;
   sessionNow.current = session;
@@ -77,12 +79,19 @@ export function useLivePadding({ api, session, identity, instance, onSaved }: {
     if (allowed) request.restoring = true;
     return allowed;
   }
-  function observeSelection(next: string | null, mode: "edit" | "interact", lost: boolean) {
+  function observeSelection(next: string | null, mode: "edit" | "interact", lost: boolean, intent?: SelectionIntent) {
     const previous = selectedInstance.current;
     selectedInstance.current = next;
-    // Empty HMR packets retain continuity. Direct guest clicks and explicit
-    // deselection revoke it; the narrowly authorized restore has its own
-    // selected packet and is checked again by the host before any write.
+    if (intent) {
+      const changed = selectionIntentChanged(guestIntent.current, intent, next);
+      guestIntent.current = intent;
+      // HMR may republish an unchanged intent; even a same-element explicit
+      // click must revoke continuity, including during history restoration.
+      if (changed) invalidateHistoryTarget();
+      return;
+    }
+    // Synthetic empty packets carry no guest intent. Older guests retain
+    // conservative identity-based handling and cannot grant history lookup.
     const restoring = historyRequest.current?.restoring &&
       historyRequest.current.command === command.current;
     if (!restoring && ((next !== null && next !== previous) ||

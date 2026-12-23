@@ -231,7 +231,11 @@ export function LivePreview({
           JSON.stringify(
             active === bridge.current
               ? reply
-              : { request: reply.request, error: "STALE_TARGET" },
+              : res.value.tool === "command_verify"
+                ? { request: reply.request, value: "waiting" }
+                : ["get_selection", "command_capture", "command_history_target"].includes(res.value.tool)
+                  ? { request: reply.request, error: "BRIDGE_UNAVAILABLE" }
+                  : { request: reply.request, error: "STALE_TARGET" },
           ),
         );
       }
@@ -304,7 +308,7 @@ export function LivePreview({
         }
       },
       (next) => {
-        paddingCurrent.current?.observeSelection(next.observation?.target.instance ?? null, next.mode, next.lost);
+        paddingCurrent.current?.observeSelection(next.observation?.target.instance ?? null, next.mode, next.lost, next.intent);
         setSelection(next);
       },
     );
