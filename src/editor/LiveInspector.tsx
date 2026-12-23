@@ -246,6 +246,28 @@ function ChangeSize({
                 {labels[s]}
               </button>
             ))}
+          {plan.layoutPreview?.assessment && (
+            <div aria-label="Layout preview">
+              <p>Layout preview · current view only</p>
+              {plan.layoutPreview.assessment.measurement === "simulated" ? (
+                <p>Measured {plan.layoutPreview.assessment.measured}px; {plan.layoutPreview.assessment.moved} nearby elements changed position or size.</p>
+              ) : <p>Could not simulate this change reliably.</p>}
+              {plan.layoutPreview.assessment.issues.length > 0 && (
+                <p role="status">{plan.layoutPreview.assessment.issues.map(issue => ({
+                  "overflow-x":"Horizontal overflow may increase",
+                  "overflow-y":"Vertical overflow may increase",
+                  "siblings-moved":"Nearby elements move or resize",
+                  reflow:"Layout may reflow",
+                  inactive:"Rule is inactive",
+                  clamped:"Requested value may be constrained",
+                  incomplete:"Layout evidence is incomplete",
+                  unverified:"Layout result is unverified",
+                })[issue]).join(". ")}.</p>
+              )}
+              <small>Advisory only. Other states and shared instances have not been checked.</small>
+            </div>
+          )}
+          {plan.layoutPreviewError && <p role="status">{plan.layoutPreviewError}</p>}
           {plan.scopes.includes("global") && (
             <p>
               Across the product changes this shared design wherever it’s used.

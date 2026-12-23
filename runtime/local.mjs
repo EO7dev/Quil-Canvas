@@ -1,4 +1,5 @@
 import { visualSession } from "./visual.mjs";
+import { layoutTools } from "./layout-tools.mjs";
 import { mappingSession } from "./mapping.mjs";
 import { createServer } from "node:http";
 import { randomBytes } from "node:crypto";
@@ -380,7 +381,7 @@ export async function startLocal(
       if (closing || now() >= deadline)
         throw Object.assign(Error(), { reason: "SESSION_ENDED" });
       if (
-        [
+        Object.hasOwn(layoutTools, name) || [
           "explain_property",
           "get_edit_scopes",
           "get_impact",

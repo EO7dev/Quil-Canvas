@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { layoutTools, layoutReport, matchesLayout } from "./layout-tools.mjs";
 import { reject } from "./coordination.mjs";
 
 const dimension = z.number().finite().min(0).max(1e9);
@@ -91,6 +92,7 @@ const trace = z.strictObject({
   editable: z.literal(false),
 });
 const tools = {
+  ...Object.fromEntries(Object.keys(layoutTools).map(name => [name, layoutReport])),
   explain_property: trace,
   get_edit_scopes: trace,
   get_impact: trace,
@@ -116,7 +118,7 @@ export function inspectionChannel() {
     job?.finish("STALE_TARGET");
     poll?.finish(null);
   }
-  function ask(session, tool, instance, scenario, mapping) {
+  function ask(session, tool, instance, scenario, mapping, layout) {
     if (!Object.hasOwn(tools, tool)) reject("UNSUPPORTED");
     if (job) reject("BUSY");
     const query = {
@@ -125,6 +127,7 @@ export function inspectionChannel() {
       instance,
       scenario,
       mapping,
+      layout,
     };
     return new Promise((resolve, fail) => {
       const timer = setTimeout(() => finish("BRIDGE_UNAVAILABLE"), 2200);
@@ -182,6 +185,7 @@ export function inspectionChannel() {
       const parsed = tools[job.query.tool].safeParse(reply.value);
       if (
         !parsed.success ||
+        (Object.hasOwn(layoutTools, job.query.tool) && !matchesLayout(parsed.data, job.query)) ||
         (job.query.mapping &&
           (parsed.data.property !== job.query.mapping.property ||
             (job.query.mapping.trace &&

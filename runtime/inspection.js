@@ -1,5 +1,6 @@
 // Lives inside the guest module. No DOM markers or source authority are added.
-function createInspection(send, live, excluded = "#root,#app") {
+function createInspection(send, live, excluded = "#root,#app", canProbe = () => true) {
+  let layoutResetFailed = false;
   let ids = new WeakMap(),
     refs = new Map(),
     history = new WeakMap();
@@ -586,6 +587,24 @@ function createInspection(send, live, excluded = "#root,#app") {
               ? "matched"
               : "different",
         };
+      }
+      case "layout-probe": {
+        if (layoutResetFailed) return { error: "RESET_FAILED" };
+        if (!canProbe()) return { error: "BUSY" };
+        if (!el || selection !== m.instance || mode !== "edit")
+          return { error: "STALE_TARGET" };
+        const view = observe(el);
+        const status = playback.status();
+        if ((status && status !== "verified") ||
+            (view.context.scenario && !playback.mappingState()))
+          return { error: "UNVERIFIED" };
+        const valid = () => live() && canProbe() && mode === "edit" &&
+          selection === m.instance && lookup(selection) === el &&
+          location.href === locationKey && routeInstance === view.context.routeInstance &&
+          innerWidth === view.context.viewport.width && innerHeight === view.context.viewport.height;
+        const result = layoutProbe(el, view, m.tool, m.layout, valid);
+        if (result.error === "RESET_FAILED") layoutResetFailed = true;
+        return result;
       }
       case "visual": {
         const node = lookup(selection);

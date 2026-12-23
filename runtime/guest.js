@@ -16,6 +16,7 @@ const inspection = createInspection(
     }),
   () => liveState === "live" && !fault && !previewDriver.failed(),
   previewDriver.excluded,
+  () => !draft,
 );
 const finished = new Set();
 const route = () =>

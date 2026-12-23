@@ -2,6 +2,9 @@ import type {
   Frame,
   RegisteredCase,
   RenderCheck,
+  LayoutTool,
+  LayoutQuery,
+  LayoutProbeReport,
   ScenarioAction,
   Target,
   LiveObservation as Observation,
@@ -214,6 +217,13 @@ export function liveInspection(
           )
             return ok(v);
           if (
+            action === "layout-probe" &&
+            v?.instance === fields.instance && v.routeInstance === epoch &&
+            v.tool === fields.tool && v.sourceEditable === false &&
+            v.coverage === "mounted-only" && Array.isArray(v.constraints) &&
+            v.constraints.length <= 4 && v.constraints.length > 0
+          ) return ok(v);
+          if (
             action === "visual" &&
             v?.instance === fields.instance &&
             v.routeInstance === epoch &&
@@ -302,6 +312,8 @@ export function liveInspection(
     ...api,
     verifyRender: (check: RenderCheck) =>
       request<string>("render-check", { check }),
+    layout: (instance: string, tool: LayoutTool, layout: LayoutQuery) =>
+      request<LayoutProbeReport>("layout-probe", { instance, tool, layout }),
     visual: (instance: string, property: string) =>
       request<unknown>("visual", { instance, property }),
     mapping: (instance: string, property: string) =>
