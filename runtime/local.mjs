@@ -75,7 +75,7 @@ export async function startLocal(
   let pairing = secret(),
     token,
     deadline = now() + 5 * minute;
-  let closing, timer, host, origin, healthCheck;
+  let closing, timer, host, origin, healthCheck, pendingRead;
   let agent,
     commands,
     app,
@@ -220,13 +220,39 @@ export async function startLocal(
     if (args[0] === "command" && args.length === 3 && typeof args[1] === "string" && typeof args[2] === "string") {
       try {
         const input = JSON.parse(args[2]);
-        const current = app.snapshot(session.selected());
-        if (!["status", "history", "cancel"].includes(input?.action) &&
-            (!current?.instrumented || current.session !== args[1] || current.phase !== "running"))
-          throw Object.assign(Error(), {reason:"STALE_TARGET"});
-        if (healthCheck) await healthCheck.promise;
-        if (pending && !commands.busy() && !["status", "history", "cancel"].includes(input?.action))
-          throw Object.assign(Error(), {reason:"BUSY"});
+        const owner = session.selected();
+        const control = ["status", "history", "cancel"].includes(input?.action);
+        const current = () => {
+          const view = app.snapshot(owner);
+          return !closing && now() < deadline && session.selected() === owner &&
+            view?.instrumented && view.session === args[1] && view.phase === "running";
+        };
+        const stale = () => { throw Object.assign(Error(), {reason:"STALE_TARGET"}); };
+        const busy = () => { throw Object.assign(Error(), {reason:"BUSY"}); };
+        if (!control && !current()) stale();
+        // Background status/heartbeat/index reads share the generic RPC
+        // lock. Let the first command wait for that read to finish rather
+        // than reject an otherwise valid user gesture. Never wait behind a
+        // writer, replay a command, or reuse an earlier runtime's authority.
+        // The command coordinator still owns duplicate IDs and history proof.
+        if (!control) {
+          const until = performance.now() + 3000;
+          while (pending && !commands.busy()) {
+            const read = pendingRead, remaining = until - performance.now();
+            if (!read || remaining <= 0) busy();
+            let timeout;
+            try {
+              await Promise.race([
+                read.promise,
+                new Promise((_, reject) => {
+                  timeout = setTimeout(() => reject(Object.assign(Error(), {reason:"BUSY"})), remaining);
+                }),
+              ]);
+            } finally { clearTimeout(timeout); }
+            if (!current()) stale();
+          }
+          if (!current()) stale();
+        } else if (closing) stale();
         const value = await commands.request(args[1], input);
         return send(200, {ok:true,value});
       } catch (error) {
@@ -259,6 +285,12 @@ export async function startLocal(
     // A bounded read-only external health probe must not randomly reject
     // agent reconnection or playback. Never queue behind an in-flight write.
     if (args[0] === "status") healthCheck = Promise.withResolvers();
+    // These operations do not write authored files or change the selected
+    // workspace/runtime. A rescan only refreshes the catalog; frame/evidence
+    // reports update observational state. Everything else remains exclusive.
+    const read = ["status", "rescan", "frame", "evidence"].includes(args[0])
+      ? Promise.withResolvers() : undefined;
+    pendingRead = read;
     const before = cursor;
     let result;
     pending = true;
@@ -387,6 +419,8 @@ export async function startLocal(
       healthCheck?.resolve();
       healthCheck = undefined;
       pending = false;
+      pendingRead = undefined;
+      read?.resolve();
     }
 
     if (closing) return send(401);

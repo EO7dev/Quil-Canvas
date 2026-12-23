@@ -4,6 +4,7 @@ import { mkdtemp, readFile, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fixture, studio } from "./live-support.mjs";
+import { createRegistry } from "../dist/project.cjs";
 
 const component = 'import React from "react";export function Card({padding=16}){return <article style={{padding}}>Card</article>}';
 const main = 'import React from "react";import {createRoot} from "react-dom/client";import {Card} from "./Card";import "./app.css";createRoot(document.getElementById("root")).render(location.pathname==="/other"?<main><Card/></main>:<main><Card/><Card/><Card padding={8}/></main>)';
@@ -30,7 +31,7 @@ async function responseFor(app, action, act) {
   assert.equal(result.ok, true, JSON.stringify(result.error));
   return result.value;
 }
-async function setup(t, source = main, extra = {}, selected = 1) {
+async function setup(t, source = main, extra = {}, selected = 1, options = {}) {
   const f = await fixture(t);
   await f.write("Card.jsx", component);
   await f.write("main.jsx", source);
@@ -38,7 +39,7 @@ async function setup(t, source = main, extra = {}, selected = 1) {
   for (const [name, text] of Object.entries(extra)) await f.write(name, text);
   const state = await mkdtemp(join(tmpdir(), "quil-command-history-"));
   t.after(() => rm(state, { recursive: true, force: true }));
-  const app = await studio(t, f.root, { state });
+  const app = await studio(t, f.root, { ...options, state });
   const commands = [];
   app.page.on("request", (request) => {
     const item = commandRequest(request);
@@ -693,4 +694,89 @@ test("M06 a lost commit reply recovers the original receipt without another comm
   assert.ok(["verified", "saved-unverified"].includes(redone.state), JSON.stringify(redone));
   assert.equal(await app.read(), main.replace("<Card/><Card/>", "<Card/><Card padding={24}/>"));
   assert.deepEqual(app.errors, []);
+});
+
+
+// Exercise the actual local-host lock, not just a delayed browser response.
+// A mode change must still revoke history restoration when a catalog read
+// happens to overlap the user's undo request.
+test("M06 Interact mode refusal survives an overlapping background rescan without a spurious BUSY", { timeout: 90000 }, async t => {
+  const registry = createRegistry();
+  const rescan = registry.port.rescan;
+  let armed;
+  registry.port.rescan = async (...args) => {
+    const gate = armed;
+    if (gate) {
+      armed = undefined;
+      gate.entered.resolve();
+      await gate.release.promise;
+    }
+    return rescan(...args);
+  };
+  const app = await setup(t, main, {}, 1, { registry });
+  const started = await begin(app);
+  await app.field.fill("24");
+  await rendered(app, [16, 24, 8]);
+  await app.panel.getByRole("button", {name:"Apply padding", exact:true}).click();
+  const saved = await assertSaved(app, started.command);
+  await rendered(app, [16, 24, 8]);
+  await app.live.getByText("Live", {exact:true}).waitFor();
+  const edit = app.live.getByRole("button", {name:"Edit", exact:true});
+  if (await edit.count()) await edit.click();
+  await app.live.getByRole("button", {name:"Interact", exact:true}).click();
+  await edit.waitFor();
+  const expected = main.replace("<Card/><Card/>", "<Card/><Card padding={24}/>");
+  const events = await journal(app);
+  assert.equal(events.length, 1);
+  const gate = {entered:Promise.withResolvers(), release:Promise.withResolvers()};
+  armed = gate;
+  const headers = app.commands[0].request.headers();
+  // Retry only an explicit pre-dispatch BUSY for this read-only test setup.
+  // The undo itself is sent once and must receive a command result.
+  const background = app.page.evaluate(async ({project, version, authorization}) => {
+    for (let i=0;i<30;i++) {
+      const response = await fetch("/rpc", {
+        method:"POST",
+        headers:{"Content-Type":"application/json","X-Quil-Version":version,Authorization:authorization},
+        body:JSON.stringify(["rescan",project]),
+      });
+      const result = await response.json();
+      if (result.ok || result.error?.code !== "BUSY") return result;
+      await new Promise(resolve=>setTimeout(resolve,50));
+    }
+    throw Error("Could not start the background read");
+  }, {project:saved.receipt.project, version:headers["x-quil-version"], authorization:headers.authorization})
+    .then(value=>({value}), error=>({error}));
+  let undoResult;
+  try {
+    await Promise.race([gate.entered.promise, background.then(result=>{
+      throw result.error ?? Error("Background rescan finished before the gate: "+JSON.stringify(result.value));
+    })]);
+    const sent = app.page.waitForRequest(request=>commandRequest(request)?.payload.action==="undo");
+    const reply = responseFor(app,"undo",()=>app.button("Undo padding adjustment").click())
+      .then(value=>({value}),error=>({error}));
+    await sent;
+    const waiting = Symbol("waiting");
+    const early = await Promise.race([reply,new Promise(resolve=>setTimeout(()=>resolve(waiting),150))]);
+    gate.release.resolve();
+    undoResult = await reply;
+    assert.equal(early,waiting,"undo must wait for the read instead of reporting BUSY");
+  } finally {
+    gate.release.resolve();
+    armed = undefined;
+  }
+  if (undoResult.error) throw undoResult.error;
+  const completed = await settled(app,undoResult.value.command);
+  assert.equal(completed.state,"rejected",JSON.stringify(completed));
+  assert.equal(completed.error.code,"STALE_TARGET",JSON.stringify(completed));
+  assert.equal(await edit.count(),1);
+  assert.equal(await app.read(),expected);
+  assert.equal(await app.read("Card.jsx"),component);
+  assert.deepEqual(await journal(app),events);
+  assert.deepEqual(await history(app),{undo:1,redo:0});
+  assert.equal(app.commands.filter(item=>item.payload.action==="undo").length,1);
+  assert.deepEqual(app.errors,[]);
+  const indexed=await background;
+  if(indexed.error)throw indexed.error;
+  assert.equal(indexed.value.ok,true,JSON.stringify(indexed.value));
 });
