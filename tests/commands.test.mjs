@@ -1544,3 +1544,30 @@ test("protocol refuses unbound receipts, impossible verification and client-prov
   ])
     assert.equal(commandRequestSchema.safeParse(input).success, false);
 });
+
+test("history waits for the expected saved module but never retries revoked intent", async (t) => {
+  const f = await fixture(t, { kind: "shared" });
+  await f.edit(24, "page");
+  f.hooks.selectionMissing = true;
+  let restores = 0;
+  f.hooks.restoreHistory = (query, proof) => {
+    if (++restores === 1)
+      throw Object.assign(Error(), { reason: "STALE_REVISION" });
+    return proof;
+  };
+  const undone = await f.request({ action: "undo", command: uuid() });
+  assert.equal(undone.state, "saved-unverified", JSON.stringify(undone));
+  assert.equal(restores, 2);
+  assert.equal(await f.read(), shared);
+  assert.deepEqual(undone.history, { undo: 0, redo: 1 });
+  assert.equal((await f.changes.events()).length, 2);
+  f.hooks.restoreHistory = () => {
+    throw Object.assign(Error(), { reason: "STALE_TARGET" });
+  };
+  const refused = await f.request({ action: "redo", command: uuid() });
+  assert.equal(refused.state, "rejected", JSON.stringify(refused));
+  assert.equal(refused.error.code, "STALE_TARGET");
+  assert.equal(await f.read(), shared);
+  assert.deepEqual(refused.history, { undo: 0, redo: 1 });
+  assert.equal((await f.changes.events()).length, 2);
+});

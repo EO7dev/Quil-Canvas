@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { connectFrame } from "../src/engine/runtime/frame.ts";
+import { selectionIntentChanged } from "../src/engine/inspection/live.ts";
 
 async function frameHarness(
   t,
@@ -453,3 +454,20 @@ test(
     );
   },
 );
+
+test("guest intent survives generation resets but same-element gestures revoke continuity", async (t) => {
+  const f = await frameHarness(t, { historySupported: true });
+  assert.equal(f.bridge.inspection.historyIntentReady, false);
+  const first = await f.selection(2);
+  assert.deepEqual(first.intent,{document:f.doc,epoch:2});
+  assert.equal(f.bridge.inspection.historyIntentReady,true);
+  f.bridge.invalidate();
+  assert.equal(f.bridge.inspection.historyIntentReady,false);
+  const rebuilt = await f.selection(2);
+  assert.deepEqual(rebuilt.intent,first.intent);
+  assert.equal(selectionIntentChanged(first.intent,rebuilt.intent,"same-instance"),false);
+  const clicked = await f.selection(3);
+  assert.equal(selectionIntentChanged(rebuilt.intent,clicked.intent,"same-instance"),true);
+  assert.equal(selectionIntentChanged(clicked.intent,{document:randomUUID(),epoch:0},null),false);
+  assert.equal(selectionIntentChanged(clicked.intent,{document:randomUUID(),epoch:1},null),true);
+});

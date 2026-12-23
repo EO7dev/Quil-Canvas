@@ -39,3 +39,56 @@ test("revoking own-save continuity before a history reply prevents the proof fro
   complete({ok:true,value:{proof:true}});
   assert.deepEqual(await result,{request:request.request,error:"STALE_TARGET"});
 });
+
+test("render verification waits for an unready or retired frame without accepting lost or stale evidence", async () => {
+  const request = {request:crypto.randomUUID(),tool:"command_verify",check:{}};
+  let generation = 1;
+  let outcome = {ok:true,value:"matched"};
+  let retire = false;
+  const bridge = {
+    current:async()=>({ok:true,value:{document:"doc",generation}}),
+    inspection:{available:true,commandPreviewAvailable:true,verifyRender:async()=>{
+      if(retire) generation++;
+      return outcome;
+    }},
+  };
+  assert.deepEqual(await share(null,"session",request,{}),{request:request.request,value:"waiting"});
+  bridge.inspection.available = false;
+  assert.deepEqual(await share(bridge,"session",request,{}),{request:request.request,value:"waiting"});
+  bridge.inspection.available = true;
+  retire = true;
+  assert.deepEqual(await share(bridge,"session",request,{}),{request:request.request,value:"waiting"});
+  retire = false;
+  outcome = {ok:false,error:{code:"TIMEOUT"}};
+  assert.deepEqual(await share(bridge,"session",request,{}),{request:request.request,error:"TIMEOUT"});
+  outcome = {ok:false,error:{code:"RESET_FAILED"}};
+  assert.deepEqual(await share(bridge,"session",request,{}),{request:request.request,error:"RESET_FAILED"});
+  outcome = {ok:true,value:"matched"};
+  assert.deepEqual(await share(bridge,"session",request,{}),{request:request.request,value:"matched"});
+});
+
+test("history lookup waits for current intent evidence but refuses explicit revocation", async () => {
+  const request = query();
+  let calls=0, generation=1, allowed=true, retire=false;
+  const bridge={
+    current:async()=>({ok:true,value:{document:"doc",generation}}),
+    inspection:{available:true,commandHistoryTargetAvailable:true,historyIntentReady:false,restoreHistory:async()=>{
+      calls++;
+      if(retire) generation++;
+      return {ok:true,value:{proof:true}};
+    }},
+  };
+  const guard=()=>allowed;
+  assert.deepEqual(await share(bridge,"session",request,{},guard),{request:request.request,error:"BRIDGE_UNAVAILABLE"});
+  assert.equal(calls,0);
+  allowed=false;
+  assert.deepEqual(await share(bridge,"session",request,{},guard),{request:request.request,error:"STALE_TARGET"});
+  assert.equal(calls,0);
+  allowed=true;
+  bridge.inspection.historyIntentReady=true;
+  retire=true;
+  assert.deepEqual(await share(bridge,"session",request,{},guard),{request:request.request,error:"BRIDGE_UNAVAILABLE"});
+  retire=false;
+  assert.deepEqual(await share(bridge,"session",request,{},guard),{request:request.request,value:{proof:true}});
+  assert.equal(calls,2);
+});
