@@ -283,6 +283,7 @@ export function commandSession({
         event.after !== (undo ? original.before : original.after) ||
         !same(patch, metadata.patch) ||
         metadata.scope !== m.scope ||
+        propertyOf(metadata) !== propertyOf(m) ||
         metadata.valueBefore !== (undo ? m.valueAfter : m.valueBefore) ||
         metadata.valueAfter !== (undo ? m.valueBefore : m.valueAfter)
       )
