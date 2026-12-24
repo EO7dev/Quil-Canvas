@@ -270,6 +270,26 @@ function ChangeSize({
           Adjust padding live
         </button>
       )}
+      {/* M07b live sizing: width, height and radius reuse the exact M06
+          command lifecycle. They get numeric, keyboard and scrubber entry;
+          the canvas spacing handle stays padding-only geometry. */}
+      {["width", "height", "border-radius"].includes(property) &&
+        kind === "base" &&
+        padding.supported &&
+        !padding.locked && (
+          <button
+            disabled={busy || saving || !!pinned}
+            onClick={() => {
+              clear();
+              void padding.prepare(
+                value.target.instance,
+                property as "width" | "height" | "border-radius",
+              );
+            }}
+          >
+            Adjust {property === "border-radius" ? "radius" : property} live
+          </button>
+        )}
       {!plan ? (
         <button disabled={!valid || busy || saving || mismatch} onClick={() => void run()}>
           Choose where to apply
@@ -339,6 +359,10 @@ function PaddingScrubber({ padding, axis = "x", scale = 1, style, canvas = false
   style?: CSSProperties;
   canvas?: boolean;
 }) {
+  const scrubberLabel =
+    padding.property === "border-radius"
+      ? "Radius"
+      : padding.property[0].toUpperCase() + padding.property.slice(1);
   const controller = useRef(padding);
   controller.current = padding;
   const drag = useRef<{ pointer: number; start: number; value: number; last: number; scale: number } | null>(null);
@@ -355,7 +379,9 @@ function PaddingScrubber({ padding, axis = "x", scale = 1, style, canvas = false
     <button
       type="button"
       role="slider"
-      aria-label={canvas ? "Padding handle" : "Padding scrubber"}
+      aria-label={canvas
+        ? scrubberLabel + " handle"
+        : scrubberLabel + " scrubber"}
       aria-valuemin={0}
       aria-valuemax={10000}
       aria-valuenow={padding.value}
@@ -366,7 +392,7 @@ function PaddingScrubber({ padding, axis = "x", scale = 1, style, canvas = false
       style={canvas && !padding.editing && releasedBounds.current
         ? { ...style, ...releasedBounds.current, position: "fixed" }
         : style}
-      title="Drag to adjust padding. Enter applies; Escape cancels."
+      title={"Drag to adjust " + padding.property + ". Enter applies; Escape cancels."}
       onPointerDown={(event) => {
         if (!padding.editing || event.button !== 0 || !event.isPrimary || drag.current) return;
         releasedBounds.current = null;
@@ -427,7 +453,7 @@ function PaddingScrubber({ padding, axis = "x", scale = 1, style, canvas = false
         }
       }}
     >
-      {canvas ? <span /> : "Drag padding"}
+      {canvas ? <span /> : "Drag " + scrubberLabel.toLowerCase()}
     </button>
   );
 }
@@ -437,9 +463,11 @@ export function LivePadding({ padding }: { padding: LivePaddingController }) {
   const result = padding.result;
   const persisting = padding.recoverable || ["commit", "undo", "redo"].includes(padding.pending ?? "");
   const sourcePreview = result && "sourcePreview" in result ? result.sourcePreview : undefined;
+  const name = padding.property === "border-radius" ? "radius" : padding.property;
+  const capital = name[0].toUpperCase() + name.slice(1);
   return (
-    <section className="live-padding" aria-label="Live padding adjustment" data-state={result?.state ?? padding.pending ?? "unavailable"}>
-      <h4>Live padding</h4>
+    <section className="live-padding" aria-label={"Live " + name + " adjustment"} data-state={result?.state ?? padding.pending ?? "unavailable"}>
+      <h4>Live {name}</h4>
       {padding.status && <p role="status">{padding.status}</p>}
       {padding.available && (
         <div className="live-padding-actions">
@@ -452,13 +480,13 @@ export function LivePadding({ padding }: { padding: LivePaddingController }) {
         <>
           <small>Applies to {labels[result.scope].toLowerCase()}.</small>
           <label className="live-padding-value">
-            Padding
+            {capital}
             <input
               type="number"
               min={0}
               max={10000}
               step={1}
-              aria-label="Live padding in pixels"
+              aria-label={"Live " + name + " in pixels"}
               aria-invalid={!padding.valid}
               value={padding.draft}
               disabled={!padding.editing}
@@ -481,15 +509,15 @@ export function LivePadding({ padding }: { padding: LivePaddingController }) {
           </label>
           {!padding.valid && <small>Enter a whole number from 0 to 10,000.</small>}
           <PaddingScrubber padding={padding} />
-          <button disabled={!padding.editing || !padding.valid} onClick={() => void padding.commit()}>Apply padding</button>
+          <button disabled={!padding.editing || !padding.valid} onClick={() => void padding.commit()}>Apply {name}</button>
           <small>The preview checks this element. Other routes and states have not been verified.</small>
         </>
       )}
       {sourcePreview && <details className="live-padding-source"><summary>View source change</summary><pre>{sourcePreview}</pre></details>}
-      {padding.locked && padding.cancellable && <button disabled={padding.pending === "cancel"} onClick={() => void padding.cancel()}>{padding.restoring ? "Retry restoring padding" : "Cancel padding adjustment"}</button>}
-      {persisting && <button onClick={() => void padding.recover()}>Check padding status</button>}
-      {result?.state === "saved-unverified" && !padding.recoveryRequired && <button disabled={!!padding.pending} onClick={() => void padding.verifyAgain()}>Verify padding again</button>}
-      {(result?.state === "rejected" || (result?.state === "unchanged" && padding.error)) && padding.draft && <p>Requested padding: {padding.draft}px. Your desired value is retained.</p>}
+      {padding.locked && padding.cancellable && <button disabled={padding.pending === "cancel"} onClick={() => void padding.cancel()}>{padding.restoring ? "Retry restoring " + name : "Cancel " + name + " adjustment"}</button>}
+      {persisting && <button onClick={() => void padding.recover()}>Check {name} status</button>}
+      {result?.state === "saved-unverified" && !padding.recoveryRequired && <button disabled={!!padding.pending} onClick={() => void padding.verifyAgain()}>Verify {name} again</button>}
+      {(result?.state === "rejected" || (result?.state === "unchanged" && padding.error)) && padding.draft && <p>Requested {name}: {padding.draft}px. Your desired value is retained.</p>}
       {padding.error && <p role="alert">{padding.error}</p>}
     </section>
   );
