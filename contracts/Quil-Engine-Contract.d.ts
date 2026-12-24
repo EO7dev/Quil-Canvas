@@ -598,12 +598,12 @@ export interface CommandHistoryTarget {
   property?:SizeProperty;
 }
 export type CommandPreviewRequest =
-  | {action:"begin";command:string;instance:string;property:SizeProperty}
+  | {action:"begin";command:string;instance:string;property?:SizeProperty}
   | {action:"update";command:string;sequence:number;value:number}
   | {action:"finish";command:string;sequence:number}
   | {action:"cancel";command:string};
 export type CommandPreviewResult =
-  | {action:"begin";command:string;instance:string;property:SizeProperty;value:number;proof:unknown}
+  | {action:"begin";command:string;instance:string;property?:SizeProperty;value:number;proof:unknown}
   | {action:"update";command:string;instance:string;sequence:number;value:number}
   | {action:"finish";command:string;instance:string;sequence:number;value:number;proof:unknown}
   | {action:"cancel";command:string};
