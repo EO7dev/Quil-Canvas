@@ -565,7 +565,7 @@ export type StyleContext = {kind:"base"|"hover"|"focus"|"focus-visible"|"active"
 export type VisualRequest = {context?:StyleContext;instance:string;property:SizeProperty;value?:number;strategy?:SizingStrategy;commit?:{ticket:string;scope:EditScope}};
 // M06 imported-app adapter. Values are intent; only the host resolves source.
 export type LiveCommandRequest =
-  | {action:"capabilities";instance:string;property:"padding";context?:{kind:"base"}}
+  | {action:"capabilities";instance:string;property:SizeProperty;context?:{kind:"base"}}
   | {action:"begin";command:string;capability:string;scope:EditScope}
   | {action:"update";command:string;sequence:number;value:number}
   | {action:"commit";command:string;sequence:number}
@@ -594,14 +594,16 @@ export interface CommandHistoryTarget {
   parentCount:number;
   count:number;
   value:number;
+  // Legacy padding history omits this; M07b records name the exact property.
+  property?:SizeProperty;
 }
 export type CommandPreviewRequest =
-  | {action:"begin";command:string;instance:string}
+  | {action:"begin";command:string;instance:string;property:SizeProperty}
   | {action:"update";command:string;sequence:number;value:number}
   | {action:"finish";command:string;sequence:number}
   | {action:"cancel";command:string};
 export type CommandPreviewResult =
-  | {action:"begin";command:string;instance:string;value:number;proof:unknown}
+  | {action:"begin";command:string;instance:string;property:SizeProperty;value:number;proof:unknown}
   | {action:"update";command:string;instance:string;sequence:number;value:number}
   | {action:"finish";command:string;instance:string;sequence:number;value:number;proof:unknown}
   | {action:"cancel";command:string};
