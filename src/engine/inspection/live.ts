@@ -256,7 +256,7 @@ export function liveInspection(
             if (!v || v.command !== intent.command || v.action !== intent.action)
               return finish(failure("BRIDGE_UNAVAILABLE"));
             const keys = {
-              begin: "action,command,instance,proof,property,value",
+              begin: intent.action === "begin" && intent.property === undefined ? "action,command,instance,proof,value" : "action,command,instance,proof,property,value",
               update: "action,command,instance,sequence,value",
               finish: "action,command,instance,proof,sequence,value",
               cancel: "action,command",
@@ -465,13 +465,13 @@ export function liveInspection(
     async commandPreview(preview: CommandPreviewRequest): Task<CommandPreviewResult> {
       if (!enabled || !commandsEnabled) return failure("UNSUPPORTED");
       const keys = {
-        begin: "action,command,instance,property", update: "action,command,sequence,value",
+        begin: preview?.action === "begin" && preview.property === undefined ? "action,command,instance" : "action,command,instance,property", update: "action,command,sequence,value",
         finish: "action,command,sequence", cancel: "action,command",
       };
       const properties = ["width", "height", "padding", "border-radius"];
       if (!preview || !id(preview.command) || Object.keys(preview).sort().join() !== keys[preview.action] ||
           (preview.action === "begin" &&
-            (!id(preview.instance) || !properties.includes((preview as { property?: string }).property ?? ""))) ||
+            (!id(preview.instance) || !properties.includes(preview.property ?? "padding"))) ||
           ((preview.action === "update" || preview.action === "finish") &&
             (!Number.isSafeInteger(preview.sequence) || preview.sequence < (preview.action === "update" ? 1 : 0))) ||
           (preview.action === "update" && (!Number.isSafeInteger(preview.value) || preview.value < 0 || preview.value > 10000)))
