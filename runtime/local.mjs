@@ -483,7 +483,7 @@ export async function startLocal(
     changes:agent.changes,visual,now,cases:()=>agent.cases(),
     valid:validCommand,
     selection:runtime=>query(runtime,"get_selection"),
-    capture:(runtime,instance)=>query(runtime,"command_capture",instance),
+    capture:(runtime,instance,property)=>query(runtime,"command_capture",instance,property?{property}:undefined),
     restoreHistory:(runtime,history)=>query(runtime,"command_history_target",undefined,undefined,undefined,undefined,history),
     inspect:(runtime,instance,layout)=>query(runtime,"visual_preflight",instance,layout),
     preview:(runtime,payload)=>query(runtime,"command_preview",payload.instance,undefined,payload),

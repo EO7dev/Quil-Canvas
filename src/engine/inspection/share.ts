@@ -93,7 +93,10 @@ export async function share(
   if (tool !== "get_selection" && (!item || instance !== item.target.instance))
     return { request, error: "STALE_TARGET" };
   if (tool === "command_capture" && instance) {
-    const result = await read.visual(instance, "padding");
+    // M07b: the capture property travels with the query. Legacy callers that
+    // omit it keep the padding baseline behavior.
+    const property = query.layout?.property ?? "padding";
+    const result = await read.visual(instance, property);
     if (await frameRetired()) return unavailable;
     return result.ok ? {request,value:result.value} : {request,error:result.error.code};
   }
