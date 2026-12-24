@@ -9,6 +9,7 @@ import {
   commandResultSchema,
   commandJournalSchema,
   commandReceiptSchema,
+  commandPropertySchema,
 } from "../src/engine/commands/protocol.mjs";
 import {
   visualSourcePlan,
@@ -19,6 +20,19 @@ import {
 } from "./visual.mjs";
 
 const base = Object.freeze({ kind: "base" });
+// Property-aware intents. M06 padding records stay byte-compatible; every
+// M07b capability, plan, journal entry and check names its exact property.
+const sourceInput = (proof, property, value) => ({
+  proof,
+  property,
+  value,
+  context: base,
+});
+const queryFor = (property, value) => ({
+  property,
+  value,
+  context: base,
+});
 const canonical = (value) =>
   JSON.stringify(value, (_, v) =>
     v && typeof v === "object" && !Array.isArray(v)
@@ -35,18 +49,12 @@ const counts = (workspace) => ({
   undo: workspace.undo.length,
   redo: workspace.redo.length,
 });
-const sourceInput = (proof, value) => ({
-  proof,
-  property: "padding",
-  value,
-  context: base,
-});
-const queryFor = (value) => ({ property: "padding", value, context: base });
 const savedState = (state) =>
   state === "verified" || state === "saved-unverified";
+const propertyOf = (metadata) => metadata.property ?? "padding";
 
 function fault(error, command) {
-  const source = error?.fault;
+    const source = error?.fault;
   const reason = source?.code ?? error?.reason ?? "INTERNAL";
   const code =
     {
@@ -56,13 +64,13 @@ function fault(error, command) {
       SELECT_PROJECT: "PROJECT_INVALID",
     }[reason] ?? reason;
   const messages = {
-    INVALID_INPUT: "Choose a supported padding command and whole pixel value.",
+    INVALID_INPUT: "Choose a supported live sizing command and whole pixel value.",
     STALE_TARGET: "The selected element or live command context changed.",
     STALE_REVISION:
       "Source changed after this command began. No replacement was authorized.",
-    UNSUPPORTED: "This selection does not support a base padding command.",
+    UNSUPPORTED: "This selection does not support a live sizing command for this property.",
     UNVERIFIED: "The preview could not establish current layout evidence.",
-    UNSAFE_LAYOUT: "This padding would exceed the verified layout limits.",
+    UNSAFE_LAYOUT: "This change would exceed the verified layout limits.",
     BUSY: "Another command or source mutation is still in progress.",
     ID_REUSED:
       "This command identity was already used for a different request.",
@@ -105,7 +113,7 @@ function fail(code) {
 function throwFault(code, command) {
   throw Object.assign(Error(code), { fault: fault({ reason: code }, command) });
 }
-function proofValue(input, instance) {
+function proofValue(input, instance, property = "padding") {
   const parsed = visualPreflightSchema.shape.proof.safeParse(input);
   if (!parsed.success || parsed.data.instance !== instance) fail("UNVERIFIED");
   const proof = parsed.data;
@@ -117,6 +125,15 @@ function proofValue(input, instance) {
     fail("UNSUPPORTED");
   const value = Number(proof.current.slice(0, -2));
   if (!Number.isSafeInteger(value) || value < 0 || value > 10000)
+    fail("UNSUPPORTED");
+  // A clamped or constrained fixed size does not render at its authored
+  // value; refuse rather than adopt the computed pixel value as intent.
+  // Percentages, auto, fit-content and tokens keep their discrete workflow.
+  if (
+    (property === "width" || property === "height") &&
+    proof.specified !== null &&
+    proof.specified !== proof.current
+  )
     fail("UNSUPPORTED");
   return { proof, value };
 }
@@ -233,7 +250,7 @@ export function commandSession({
       external: metadata.binding.external,
       tag: metadata.binding.tag,
       context: base,
-      property: "padding",
+      property: propertyOf(metadata),
       value: metadata.valueAfter,
     };
   }
@@ -433,15 +450,15 @@ export function commandSession({
     }
     if (!lease.inputsCurrent()) fail("STALE_REVISION");
   }
-  async function assessment(session, instance, value, expected) {
+  async function assessment(session, instance, property, value, expected) {
     const parsed = visualPreflightSchema.safeParse(
-      await inspect(session, instance, queryFor(value)),
+      await inspect(session, instance, queryFor(property, value)),
     );
     if (
       !parsed.success ||
       !matchesVisualPreflight(parsed.data, {
         instance,
-        layout: queryFor(value),
+        layout: queryFor(property, value),
       })
     )
       fail("UNVERIFIED");
@@ -450,7 +467,7 @@ export function commandSession({
     const refusal = layoutWriteRefusal(
       data.report,
       data.proof,
-      "padding",
+      property,
       value,
     );
     if (refusal) fail(refusal);
@@ -501,6 +518,9 @@ export function commandSession({
       file: plan.file,
       ordinal: ++operation.workspace.ordinal,
       scope: operation.scope,
+      property: operation.original
+        ? propertyOf(operation.original.liveCommand)
+        : operation.property,
       valueBefore: operation.initial,
       valueAfter: operation.value,
       patch,
@@ -798,12 +818,22 @@ export function commandSession({
     mayStart(item, session);
     const lease = await changes.refreshedLease();
     const { proof, value } = proofValue(
-      await capture(session, input.instance),
+      await capture(session, input.instance, input.property),
       input.instance,
+      input.property,
     );
-    const checked = await assessment(session, input.instance, value, proof);
+    const checked = await assessment(
+      session,
+      input.instance,
+      input.property,
+      value,
+      proof,
+    );
     const deps = await dependencies(lease, checked.dependencies);
-    const options = visualSourcePlan(lease, sourceInput(proof, value));
+    const options = visualSourcePlan(
+      lease,
+      sourceInput(proof, input.property, value),
+    );
     mayStart(item, session);
     const capability = randomUUID(),
       expires = now() + 30000;
@@ -817,6 +847,7 @@ export function commandSession({
       project: item.project,
       session,
       proof,
+      property: input.property,
       value,
       options,
       dependencies: deps,
@@ -844,6 +875,7 @@ export function commandSession({
     )
       fail("STALE_TARGET");
     operation.instance = cap.proof.instance;
+    operation.property = cap.property;
     operation.initial = cap.value;
     operation.value = cap.value;
     operation.scope = input.scope;
@@ -860,8 +892,9 @@ export function commandSession({
       action: "begin",
       command: operation.command,
       instance: operation.instance,
+      property: operation.property,
     });
-    const { proof, value } = proofValue(reply?.proof, operation.instance);
+    const { proof, value } = proofValue(reply?.proof, operation.instance, operation.property);
     if (
       reply.action !== "begin" ||
       reply.command !== operation.command ||
@@ -889,7 +922,7 @@ export function commandSession({
     await verifySources(lease, operation.dependencies);
     const plan = visualSourcePlan(
       lease,
-      sourceInput(operation.proof, input.value),
+      sourceInput(operation.proof, operation.property, input.value),
     ).get(operation.scope);
     if (
       !plan ||
@@ -930,7 +963,7 @@ export function commandSession({
       command: operation.command,
       sequence: operation.sequence,
     });
-    const { proof, value } = proofValue(reply?.proof, operation.instance);
+    const { proof, value } = proofValue(reply?.proof, operation.instance, operation.property);
     if (
       reply.action !== "finish" ||
       reply.command !== operation.command ||
@@ -957,7 +990,7 @@ export function commandSession({
     await verifySources(lease, operation.dependencies);
     const plan = visualSourcePlan(
       lease,
-      sourceInput(proof, operation.value),
+      sourceInput(proof, operation.property, operation.value),
     ).get(operation.scope);
     if (!plan || !same(plan, operation.plan)) fail("STALE_REVISION");
     operation.metadata = metadata(
@@ -970,7 +1003,7 @@ export function commandSession({
     const writer = scopedWriter(operation, plan, operation.metadata);
     const read = (instance, query) =>
       inspect(operation.session, instance, query);
-    const request = sourceInput(proof, operation.value);
+    const request = sourceInput(proof, operation.property, operation.value);
     const ready = await visual(
       lease,
       operation.session,
@@ -1002,6 +1035,9 @@ export function commandSession({
     operation.original = original;
     const m = original.liveCommand,
       b = m.binding;
+    // History replays the recorded property exactly. A legacy padding record
+    // is never reinterpreted as another property.
+    operation.property = propertyOf(m);
     operation.scope = m.scope;
     operation.sequence = 1;
     operation.initial = undo ? m.valueAfter : m.valueBefore;
@@ -1038,6 +1074,7 @@ export function commandSession({
       parentCount: b.parentCount,
       count: b.count,
       value: operation.initial,
+      property: operation.property,
     };
     const previous = operation.workspace.operations.get(
       operation.workspace.latest,
@@ -1100,14 +1137,15 @@ export function commandSession({
               (await waitForOwnRender())) continue;
           throw error;
         }
-        restored = proofValue(response, response?.instance);
+        restored = proofValue(response, response?.instance, operation.property);
         operation.instance = restored.proof.instance;
         assertLive(operation);
       }
       try {
         ({ proof, value } = proofValue(
-          await capture(operation.session, operation.instance),
+          await capture(operation.session, operation.instance, operation.property),
           operation.instance,
+          operation.property,
         ));
       } catch (error) {
         if (transient(error) && (await waitForOwnRender())) continue;
@@ -1153,10 +1191,11 @@ export function commandSession({
     // Revalidate the existing source strategy. History restores the exact old
     // bytes, including removing a caller override introduced by the edit.
     // A regenerated inverse would incorrectly retain that override.
-    visualSourcePlan(lease, sourceInput(proof, operation.initial));
+    visualSourcePlan(lease, sourceInput(proof, operation.property, operation.initial));
     const checked = await assessment(
       operation.session,
       operation.instance,
+      operation.property,
       operation.value,
       proof,
     );
@@ -1187,6 +1226,7 @@ export function commandSession({
       const fresh = await assessment(
         operation.session,
         operation.instance,
+        operation.property,
         operation.value,
         proof,
       );
