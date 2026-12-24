@@ -1,5 +1,6 @@
-// One bounded, browser-only padding draft. Source authority remains with the
-// host; final proof is captured only after this owned stylesheet is removed.
+// One bounded, browser-only sizing draft (width, height, padding or radius).
+// Source authority remains with the host; final proof is captured only after
+// this owned stylesheet is removed.
 function createCommandPreview(inspection, live) {
   let current = null,
     blocked = false,
@@ -118,7 +119,7 @@ function createCommandPreview(inspection, live) {
   function capture(instance, record) {
     if (!live()) return fail("STALE_TARGET");
     try {
-      const snapshot = inspection.commandSnapshot(instance);
+      const snapshot = inspection.commandSnapshot(instance, record.property);
       if (snapshot.error) return snapshot;
       return { value: { ...snapshot.value, styles: styles(record) } };
     } catch (error) {
@@ -200,14 +201,20 @@ function createCommandPreview(inspection, live) {
     )
       return false;
     const keys = {
-      begin: "action,command,instance",
+      begin: "action,command,instance,property",
       update: "action,command,sequence,value",
       finish: "action,command,sequence",
       cancel: "action,command",
     };
     if (Object.keys(payload).sort().join() !== keys[payload.action])
       return false;
-    if (payload.action === "begin") return uuid(payload.instance);
+    if (payload.action === "begin")
+      return (
+        uuid(payload.instance) &&
+        ["width", "height", "padding", "border-radius"].includes(
+          payload.property,
+        )
+      );
     if (payload.action === "cancel") return true;
     if (
       !Number.isSafeInteger(payload.sequence) ||
@@ -237,7 +244,7 @@ function createCommandPreview(inspection, live) {
       return fail(known.has(payload.command) ? "STALE_TARGET" : "BUSY");
     retired.set(payload.command, { clean: true, error: "STALE_TARGET" });
     observer.takeRecords();
-    const result = capture(payload.instance);
+    const result = capture(payload.instance, { property: payload.property });
     if (result.error) return result;
     const base = result.value,
       node = base.node;
@@ -255,13 +262,14 @@ function createCommandPreview(inspection, live) {
       return fail("UNSUPPORTED");
     const selector = layoutSelector(node);
     if (!selector) return fail("UNSUPPORTED");
-    const proof = inspection.commandProof(payload.instance);
+    const proof = inspection.commandProof(payload.instance, payload.property);
     if (proof.error) return proof;
     if (proof.value.activation || proof.value.interactionPreview)
       return fail("UNSUPPORTED");
     current = {
       command: payload.command,
       instance: payload.instance,
+      property: payload.property,
       base,
       expected: base,
       selector,
@@ -277,6 +285,7 @@ function createCommandPreview(inspection, live) {
         action: "begin",
         command: payload.command,
         instance: payload.instance,
+        property: payload.property,
         value: base.value,
         proof: proof.value,
       },
@@ -298,7 +307,12 @@ function createCommandPreview(inspection, live) {
         const sheet = record.sheet ?? new CSSStyleSheet();
         record.sheet = sheet;
         sheet.replaceSync(
-          record.selector + "{padding:" + payload.value + "px !important;}",
+          record.selector +
+            "{" +
+            record.property +
+            ":" +
+            payload.value +
+            "px !important;}",
         );
         record.ownedText = sheet.cssRules[0].cssText;
         if (!document.adoptedStyleSheets.includes(sheet))
@@ -346,13 +360,13 @@ function createCommandPreview(inspection, live) {
     const clean = close(record, valid.error ?? "STALE_TARGET");
     if (!clean) return fail("RESET_FAILED");
     if (valid.error) return valid;
-    const restored = capture(record.instance);
+    const restored = capture(record.instance, record);
     if (restored.error) return restored;
     const error = drift(record, restored.value, record.base.appearance);
     if (error) return fail(error);
     // The host must use this exact post-restore proof for fresh M05 checks.
     // It must not replace it with evidence from a later, different state.
-    const proof = inspection.commandProof(record.instance);
+    const proof = inspection.commandProof(record.instance, record.property);
     if (proof.error) return proof;
     return {
       value: {
