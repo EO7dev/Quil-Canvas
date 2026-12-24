@@ -11,6 +11,7 @@ import type {
 type Available = Extract<LiveCommandResult, { state: "available" }>;
 type History = { undo: number; redo: number };
 type Pending = "capabilities" | "begin" | "commit" | "cancel" | "undo" | "redo" | "status" | "verifyAgain";
+type SizeProperty = "width" | "height" | "padding" | "border-radius";
 const saved = (r?: LiveCommandResult) =>
   r?.state === "verified" || r?.state === "saved-unverified";
 const restorationPending = (r?: LiveCommandResult) =>
@@ -20,6 +21,19 @@ const historyRecovery = (r?: LiveCommandResult) =>
 const terminal = (r?: LiveCommandResult) =>
   saved(r) || r?.state === "unchanged" || (r?.state === "rejected" && !restorationPending(r));
 const valid = (text: string) => /^\d{1,5}$/.test(text) && Number(text) <= 10000;
+const properties = ["width", "height", "padding", "border-radius"];
+const labels: Record<SizeProperty, string> = {
+  width: "Width",
+  height: "Height",
+  padding: "Padding",
+  "border-radius": "Radius",
+};
+const lower: Record<SizeProperty, string> = {
+  width: "width",
+  height: "height",
+  padding: "padding",
+  "border-radius": "radius",
+};
 
 /** Owns the command outside the keyed inspector. A lost response is recovered
  * by ID; it is never converted into a new write or an optimistic success. */
@@ -59,6 +73,7 @@ export function useLivePadding({ api, session, identity, instance, onSaved }: {
   const historyRequest = useRef<{ command: string; epoch: number; session: SessionId; allowed: boolean; restoring: boolean } | undefined>(undefined);
   const selectedInstance = useRef(instance), sessionNow = useRef(session);
   const guestIntent = useRef<SelectionIntent | undefined>(undefined);
+  const property = useRef<SizeProperty>("padding");
   identityNow.current = identity;
   instanceNow.current = instance;
   sessionNow.current = session;
@@ -222,8 +237,8 @@ export function useLivePadding({ api, session, identity, instance, onSaved }: {
     recovering.current = work;
     try { await work; } finally { if (recovering.current === work) recovering.current = undefined; }
   }
-  async function prepare(target: string) {
-    if (!api.command || pendingNow.current || historyRecovery(latest.current) ||
+  async function prepare(target: string, requested: SizeProperty = "padding") {
+    if (!properties.includes(requested) || !api.command || pendingNow.current || historyRecovery(latest.current) ||
         (command.current && !terminal(latest.current) && latest.current?.state !== "available")) return;
     const token = ++epoch.current, captured = identityNow.current;
     invalidateHistoryTarget();
@@ -234,7 +249,8 @@ export function useLivePadding({ api, session, identity, instance, onSaved }: {
     setUncertain(false);
     setPending("capabilities");
     message("");
-    const response = await send({ action: "capabilities", instance: target, property: "padding", context: { kind: "base" } });
+    property.current = requested;
+    const response = await send({ action: "capabilities", instance: target, property: requested, context: { kind: "base" } });
     if (!mounted.current || epoch.current !== token) return;
     setPending(undefined);
     if (captured !== identityNow.current || target !== instanceNow.current) {
@@ -244,7 +260,7 @@ export function useLivePadding({ api, session, identity, instance, onSaved }: {
     if (!response?.ok || response.value.state !== "available") {
       message(response && !response.ok
         ? response.error.message + " " + response.error.nextAction
-        : "Padding cannot be adjusted safely in this view.");
+        : labels[requested] + " cannot be adjusted safely in this view.");
       return;
     }
     command.current = undefined;
@@ -461,7 +477,7 @@ export function useLivePadding({ api, session, identity, instance, onSaved }: {
       const id = command.current;
       void cancel().then(() => {
         if (command.current === id && latest.current?.state === "unchanged")
-          message("The view changed, so the adjustment was cancelled. Your desired padding is retained; select the element and start again.");
+          message("The view changed, so the adjustment was cancelled. Your desired " + lower[property.current] + " is retained; select the element and start again.");
       });
     }
   }, [identity]);
@@ -484,31 +500,33 @@ export function useLivePadding({ api, session, identity, instance, onSaved }: {
   const editing = result?.state === "editing" && !uncertain && !pending && !draining;
   const restoring = restorationPending(result);
   const recoveryRequired = historyRecovery(result);
+  const capitalLabel = labels[property.current];
+  const lowerLabel = lower[property.current];
   const locked = !!pending || uncertain || draining || restoring || recoveryRequired ||
     ["available", "preparing", "editing", "saving", "verifying", "uncertain"].includes(result?.state ?? "");
   const recoveredElsewhere = editing && owner.current !== instance;
-  const historyPrefix = operation === "undo" ? "Padding undone" : operation === "redo" ? "Padding redone" : "Saved padding";
-  const status = pending === "capabilities" ? "Checking padding controls…"
-    : pending === "cancel" ? "Restoring padding…"
+  const historyPrefix = operation === "undo" ? lowerLabel + " undone" : operation === "redo" ? lowerLabel + " redone" : "Saved " + lowerLabel;
+  const status = pending === "capabilities" ? "Checking " + lowerLabel + " controls…"
+    : pending === "cancel" ? "Restoring " + lowerLabel + "…"
     : uncertain || result?.state === "uncertain" ? "Adjustment outcome unknown. Check status before continuing."
-    : restoring ? "Padding restoration is unconfirmed. Retry restoring before continuing."
-    : pending === "begin" ? "Preparing live padding…"
-    : result?.state === "preparing" ? result.intent === "edit" ? "Preparing live padding…" : result.intent === "undo" ? "Preparing padding undo…" : "Preparing padding redo…"
-    : pending === "undo" ? "Applying padding undo…"
-    : pending === "redo" ? "Applying padding redo…"
-    : pending === "commit" || result?.state === "saving" ? "Saving padding…"
+    : restoring ? capitalLabel + " restoration is unconfirmed. Retry restoring before continuing."
+    : pending === "begin" ? "Preparing live " + lowerLabel + "…"
+    : result?.state === "preparing" ? result.intent === "edit" ? "Preparing live " + lowerLabel + "…" : result.intent === "undo" ? "Preparing " + lowerLabel + " undo…" : "Preparing " + lowerLabel + " redo…"
+    : pending === "undo" ? "Applying " + lowerLabel + " undo…"
+    : pending === "redo" ? "Applying " + lowerLabel + " redo…"
+    : pending === "commit" || result?.state === "saving" ? "Saving " + lowerLabel + "…"
     : draining ? "Finishing the latest preview…"
-    : result?.state === "verifying" ? "Checking the saved padding…"
+    : result?.state === "verifying" ? "Checking the saved " + lowerLabel + "…"
     : result?.state === "verified" ? historyPrefix + " · Live value matches"
     : recoveryRequired ? historyPrefix + " · History recovery required"
     : result?.state === "saved-unverified" ? historyPrefix + (result.verification === "different" ? " · Live value differs" : " · Render unverified")
-    : result?.state === "unchanged" ? result.reason === "cancel" ? "Padding adjustment cancelled" : "Padding unchanged"
+    : result?.state === "unchanged" ? result.reason === "cancel" ? capitalLabel + " adjustment cancelled" : capitalLabel + " unchanged"
     : result?.state === "editing" ? recoveredElsewhere ? "Recovered adjustment. Select its element or cancel before continuing." : "Live preview · changes are not saved"
     : result?.state === "available" ? "Choose where to apply this adjustment"
     : "";
   return {
     supported: !!api.command, result, available, history, draft, error, status,
-    pending, locked, editing: editing && !recoveredElsewhere, owner: owner.current,
+    property: property.current, pending, locked, editing: editing && !recoveredElsewhere, owner: owner.current,
     value: valid(draft) ? Number(draft) : acknowledgedValue.current,
     valid: valid(draft), visible: !!result || !!pending || !!error || uncertain,
     restoring, recoveryRequired,
