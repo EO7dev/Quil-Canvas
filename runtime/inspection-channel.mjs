@@ -131,6 +131,7 @@ function matchesCommandPreview(value, query) {
     (!request.instance || value.instance === request.instance) &&
     (request.sequence === undefined || value.sequence === request.sequence) &&
     (request.value === undefined || value.value === request.value) &&
+    (request.action !== "begin" || value.property === request.property) &&
     (!value.proof || value.proof.instance === value.instance);
 }
 function matchesCommandHistory(value, query) {
