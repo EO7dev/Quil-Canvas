@@ -201,7 +201,7 @@ function createCommandPreview(inspection, live) {
     )
       return false;
     const keys = {
-      begin: "action,command,instance,property",
+      begin: payload.property === undefined ? "action,command,instance" : "action,command,instance,property",
       update: "action,command,sequence,value",
       finish: "action,command,sequence",
       cancel: "action,command",
@@ -212,7 +212,7 @@ function createCommandPreview(inspection, live) {
       return (
         uuid(payload.instance) &&
         ["width", "height", "padding", "border-radius"].includes(
-          payload.property,
+          payload.property ?? "padding",
         )
       );
     if (payload.action === "cancel") return true;
@@ -244,7 +244,8 @@ function createCommandPreview(inspection, live) {
       return fail(known.has(payload.command) ? "STALE_TARGET" : "BUSY");
     retired.set(payload.command, { clean: true, error: "STALE_TARGET" });
     observer.takeRecords();
-    const result = capture(payload.instance, { property: payload.property });
+    const property = payload.property ?? "padding";
+    const result = capture(payload.instance, { property });
     if (result.error) return result;
     const base = result.value,
       node = base.node;
@@ -262,14 +263,14 @@ function createCommandPreview(inspection, live) {
       return fail("UNSUPPORTED");
     const selector = layoutSelector(node);
     if (!selector) return fail("UNSUPPORTED");
-    const proof = inspection.commandProof(payload.instance, payload.property);
+    const proof = inspection.commandProof(payload.instance, property);
     if (proof.error) return proof;
     if (proof.value.activation || proof.value.interactionPreview)
       return fail("UNSUPPORTED");
     current = {
       command: payload.command,
       instance: payload.instance,
-      property: payload.property,
+      property,
       base,
       expected: base,
       selector,
@@ -285,7 +286,7 @@ function createCommandPreview(inspection, live) {
         action: "begin",
         command: payload.command,
         instance: payload.instance,
-        property: payload.property,
+        ...(payload.property === undefined ? {} : {property}),
         value: base.value,
         proof: proof.value,
       },
