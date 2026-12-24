@@ -17,6 +17,8 @@ const id = z.uuid(),
   digest = z.string().regex(/^[a-f0-9]{64}$/);
 const ref = z.strictObject({ file: id, site: id, revision: digest });
 const evidence = z.strictObject({
+  // Legacy discrete proofs omitted this field; live non-padding commands require it.
+  property: z.enum(["width", "height", "padding", "border-radius"]).optional(),
   compiled: compiledSchema,
   external: z.boolean(),
   styles: z.strictObject({
@@ -60,9 +62,13 @@ export const visualPreflightSchema=z.strictObject({
   dependencies:z.array(z.strictObject({file:id,revision:digest})).min(1).max(512)
     .refine(d=>new Set(d.map(x=>x.file)).size===d.length),
 });
+export function matchesCommandProperty(proof, property) {
+  return !!proof && (proof.property === undefined ? property === "padding" : proof.property === property);
+}
 export function matchesVisualPreflight(result,query){
   const proof=result.proof,report=result.report;
-  return proof.instance===query.instance &&
+  return (proof.property === undefined || proof.property === query.layout?.property) &&
+    proof.instance===query.instance &&
     matchesLayout(report,{...query,tool:"assess_layout_change"}) &&
     report.routeInstance===proof.routeInstance && report.state===proof.state &&
     report.layout===proof.layout &&
@@ -716,6 +722,7 @@ export function visualSourcePlan(lease, input) {
   if (!parsed.success || parsed.data.commit)
     refuse("INVALID_INPUT", "Choose a supported visual change.");
   const { proof, property, value, strategy, context } = parsed.data;
+  if (proof.property !== undefined && proof.property !== property) stale();
   const intent = sizingIntent(property, value, strategy);
   if (!intent) refuse("INVALID_INPUT", "Choose a supported size.");
   const names = new Map(lease.authored.map((name) => [lease.resolve(name).file, name]));
@@ -790,6 +797,7 @@ export function visualSession(now) {
     if (!parsed.success)
       refuse("INVALID_INPUT", "Choose a whole number between 0 and 10,000.");
     const { proof, property, value, strategy, commit, context } = parsed.data;
+    if (proof.property !== undefined && proof.property !== property) stale();
     const intent=sizingIntent(property,value,strategy);
     if(!intent)refuse("INVALID_INPUT","Choose a supported sizing mode and value.","Use pixels, 0–100%, fill, hug or auto.","layout");
     const fingerprint = hash(
