@@ -886,13 +886,19 @@ function createInspection(send, live, excluded = "#root,#app", canProbe = () => 
       uuid(value.file) && uuid(value.site) &&
       typeof value.revision === "string" && /^[a-f0-9]{64}$/.test(value.revision);
     const integer = (value, min) => Number.isSafeInteger(value) && value >= min;
-    if (!exact(item, "command,count,external,index,parent,parentCount,siblings,tag,target,value") ||
+    const property = item.property ?? "padding";
+    // Legacy padding targets omit the property; M07b records name it.
+    const keys = item.property === undefined
+      ? "command,count,external,index,parent,parentCount,siblings,tag,target,value"
+      : "command,count,external,index,parent,parentCount,property,siblings,tag,target,value";
+    if (!exact(item, keys) ||
         !uuid(item.command) || !ref(item.target) || (item.parent !== null && !ref(item.parent)) ||
         typeof item.external !== "boolean" || typeof item.tag !== "string" ||
         !/^[a-zA-Z][\w-]{0,63}$/.test(item.tag) ||
         !integer(item.index, 0) || !integer(item.siblings, 1) || item.index >= item.siblings ||
         !integer(item.count, 1) || !integer(item.parentCount, 0) ||
-        !integer(item.value, 0) || item.value > 10000 || !integer(intent, 0))
+        !integer(item.value, 0) || item.value > 10000 || !integer(intent, 0) ||
+        !["width", "height", "padding", "border-radius"].includes(property))
       return { error: "INVALID_INPUT" };
     // A direct guest deselection can precede its selection packet reaching
     // the parent. Never restore over intent the parent has not observed.
@@ -930,9 +936,9 @@ function createInspection(send, live, excluded = "#root,#app", canProbe = () => 
       : anchor;
     if (!node?.isConnected || !node.getClientRects().length ||
         getComputedStyle(node).visibility === "hidden" || node.localName !== item.tag ||
-        !["exact", "derived"].includes(observe(node).confidence))
+        ![("exact"), ("derived")].includes(observe(node).confidence))
       return { error: "STALE_TARGET" };
-    const proof = visualProof(node, identify(node), "padding");
+    const proof = visualProof(node, identify(node), property);
     if (proof.error) return proof;
     const sameRef = (a, b) => a === null || b === null ? a === b :
       a.file === b.file && a.revision === b.revision && a.site === b.site;
@@ -950,12 +956,14 @@ function createInspection(send, live, excluded = "#root,#app", canProbe = () => 
     mode = "edit";
     opaque = shields;
     choose(node, false);
-    return visualProof(node, selection, "padding");
+    return visualProof(node, selection, property);
   }
   // Internal browser-only baseline for the managed command preview. Its
   // semantic stamp excludes the observation counters changed by our own
   // preview, while retaining selection, source, native state and scenario.
-  function commandSnapshot(instance) {
+  function commandSnapshot(instance, property = "padding") {
+    if (!["width", "height", "padding", "border-radius"].includes(property))
+      return { error: "INVALID_INPUT" };
     if (layoutResetFailed) return { error: "RESET_FAILED" };
     if (!active || !live() || mode !== "edit" || selection !== instance ||
         location.href !== locationKey) return { error: "STALE_TARGET" };
@@ -984,7 +992,7 @@ function createInspection(send, live, excluded = "#root,#app", canProbe = () => 
     const family = layoutFamily(node.parentElement);
     if (!fingerprint || !family || family.some((element) => !layoutStable(element)))
       return { error: "UNVERIFIED" };
-    const value = layoutPx(layoutMeasured(getComputedStyle(node), "padding"));
+    const value = layoutPx(layoutMeasured(getComputedStyle(node), property));
     return { value: {
       node,
       family,
@@ -1000,8 +1008,10 @@ function createInspection(send, live, excluded = "#root,#app", canProbe = () => 
   return {
     request,
     commandSnapshot,
-    commandProof(instance) {
-      return request({ action: "visual", instance, property: "padding", routeInstance });
+    commandProof(instance, property = "padding") {
+      if (!["width", "height", "padding", "border-radius"].includes(property))
+        return { error: "INVALID_INPUT" };
+      return request({ action: "visual", instance, property, routeInstance });
     },
     blockPreview() { layoutResetFailed = true; },
     rollback() {
