@@ -95,21 +95,24 @@ const trace = z.strictObject({
 const commandId = z.uuid();
 const commandSequence = z.int().min(0).max(Number.MAX_SAFE_INTEGER);
 const commandValue = z.int().min(0).max(10000);
+const commandProperty = z.enum(["width","height","padding","border-radius"]);
 const historyRef = z.strictObject({file:commandId,site:commandId,revision:z.string().regex(/^[a-f0-9]{64}$/)});
 export const commandHistoryTargetSchema = z.strictObject({
   command:commandId,target:historyRef,parent:historyRef.nullable(),
   tag:z.string().regex(/^[a-zA-Z][\w-]{0,63}$/),external:z.boolean(),
   index:commandSequence,siblings:commandSequence.positive(),
   parentCount:commandSequence,count:commandSequence.positive(),value:commandValue,
+  // Legacy padding history targets omit the property; M07b records name it.
+  property:commandProperty.optional(),
 }).refine(value=>value.index<value.siblings);
 export const commandPreviewRequestSchema = z.discriminatedUnion("action", [
-  z.strictObject({action:z.literal("begin"),command:commandId,instance:commandId}),
+  z.strictObject({action:z.literal("begin"),command:commandId,instance:commandId,property:commandProperty}),
   z.strictObject({action:z.literal("update"),command:commandId,sequence:commandSequence.positive(),value:commandValue}),
   z.strictObject({action:z.literal("finish"),command:commandId,sequence:commandSequence}),
   z.strictObject({action:z.literal("cancel"),command:commandId}),
 ]);
 const commandPreviewResult = z.discriminatedUnion("action", [
-  z.strictObject({action:z.literal("begin"),command:commandId,instance:commandId,value:commandValue,proof:visualPreflightSchema.shape.proof}),
+  z.strictObject({action:z.literal("begin"),command:commandId,instance:commandId,property:commandProperty,value:commandValue,proof:visualPreflightSchema.shape.proof}),
   z.strictObject({action:z.literal("update"),command:commandId,instance:commandId,sequence:commandSequence.positive(),value:commandValue}),
   z.strictObject({action:z.literal("finish"),command:commandId,instance:commandId,sequence:commandSequence,value:commandValue,proof:visualPreflightSchema.shape.proof}),
   z.strictObject({action:z.literal("cancel"),command:commandId}),
@@ -117,7 +120,7 @@ const commandPreviewResult = z.discriminatedUnion("action", [
 const commandRenderCheck = z.strictObject({
   site:commandId,file:commandId,revision:z.string().regex(/^[a-f0-9]{64}$/),
   external:z.boolean(),tag:z.string().regex(/^[a-zA-Z][\w-]{0,63}$/),
-  context:z.strictObject({kind:z.literal("base")}),property:z.literal("padding"),
+  context:z.strictObject({kind:z.literal("base")}),property:commandProperty,
   value:commandValue,strategy:z.literal("fixed").optional(),
   expectedMeasured:dimension.optional(),interactionPreview:z.boolean().optional(),
   viewport:z.strictObject({width:dimension,height:dimension}).optional(),

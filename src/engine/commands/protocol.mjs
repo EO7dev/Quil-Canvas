@@ -7,6 +7,14 @@ const digest = z.string().regex(/^[a-f0-9]{64}$/);
 const scope = z.enum(["instance", "page", "global"]);
 const history = z.strictObject({ undo: integer, redo: integer });
 const context = z.strictObject({ kind: z.literal("base") });
+// M07b live sizing properties. One authoritative property-intent model: a
+// capability binds exactly one property and can never authorize another.
+export const commandPropertySchema = z.enum([
+  "width",
+  "height",
+  "padding",
+  "border-radius",
+]);
 const fault = z.strictObject({
   module: z.string().min(1).max(40),
   code: z.string().min(1).max(64),
@@ -37,7 +45,7 @@ const check = z.strictObject({
   external: z.boolean(),
   tag: z.string().min(1).max(64),
   context,
-  property: z.literal("padding"),
+  property: commandPropertySchema,
   value: pixels,
 });
 
@@ -46,7 +54,7 @@ export const commandRequestSchema = z.discriminatedUnion("action", [
   z.strictObject({
     action: z.literal("capabilities"),
     instance: id,
-    property: z.literal("padding"),
+    property: commandPropertySchema,
     context: context.default({ kind: "base" }),
   }),
   z.strictObject({
@@ -191,6 +199,10 @@ export const commandJournalSchema = z.strictObject({
   file: id,
   ordinal: integer.min(1),
   scope,
+  // Version 1 journals predate M07b and are always padding records; the
+  // default keeps them readable without reinterpreting them as another
+  // property. New records carry the exact edited property.
+  property: commandPropertySchema.default("padding"),
   valueBefore: pixels,
   valueAfter: pixels,
   patch: z
