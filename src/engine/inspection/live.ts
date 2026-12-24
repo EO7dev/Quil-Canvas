@@ -256,12 +256,17 @@ export function liveInspection(
             if (!v || v.command !== intent.command || v.action !== intent.action)
               return finish(failure("BRIDGE_UNAVAILABLE"));
             const keys = {
-              begin: "action,command,instance,proof,value",
+              begin: "action,command,instance,proof,property,value",
               update: "action,command,instance,sequence,value",
               finish: "action,command,instance,proof,sequence,value",
               cancel: "action,command",
             };
             if (Object.keys(v).sort().join() !== keys[intent.action])
+              return finish(failure("BRIDGE_UNAVAILABLE"));
+            if (
+              intent.action === "begin" &&
+              (v as { property?: string }).property !== intent.property
+            )
               return finish(failure("BRIDGE_UNAVAILABLE"));
             if (intent.action === "cancel") return ok(v);
             const expected = intent.action === "begin" ? intent.instance : previews.get(intent.command)?.instance;
@@ -431,13 +436,19 @@ export function liveInspection(
         !!value && exact(value, "file,revision,site") && id(value.file) && id(value.site) &&
         typeof value.revision === "string" && /^[a-f0-9]{64}$/.test(value.revision);
       const integer = (value: number, min: number) => Number.isSafeInteger(value) && value >= min;
-      if (!exact(history, "command,count,external,index,parent,parentCount,siblings,tag,target,value") ||
+      const properties = ["width", "height", "padding", "border-radius"];
+      // Legacy padding targets omit the property; M07b records name it.
+      const keys = history.property === undefined
+        ? "command,count,external,index,parent,parentCount,siblings,tag,target,value"
+        : "command,count,external,index,parent,parentCount,property,siblings,tag,target,value";
+      if (!exact(history, keys) ||
           !id(history.command) || !ref(history.target) || (history.parent !== null && !ref(history.parent)) ||
           typeof history.tag !== "string" || !/^[a-zA-Z][\w-]{0,63}$/.test(history.tag) ||
           typeof history.external !== "boolean" || !integer(history.index, 0) ||
           !integer(history.siblings, 1) || history.index >= history.siblings ||
           !integer(history.parentCount, 0) || !integer(history.count, 1) ||
-          !integer(history.value, 0) || history.value > 10000)
+          !integer(history.value, 0) || history.value > 10000 ||
+          (history.property !== undefined && !properties.includes(history.property)))
         return Promise.resolve(failure("INVALID_INPUT"));
       // The first current-generation selection packet supplies this epoch.
       // Capability negotiation alone is not evidence of current user intent.
@@ -454,11 +465,13 @@ export function liveInspection(
     async commandPreview(preview: CommandPreviewRequest): Task<CommandPreviewResult> {
       if (!enabled || !commandsEnabled) return failure("UNSUPPORTED");
       const keys = {
-        begin: "action,command,instance", update: "action,command,sequence,value",
+        begin: "action,command,instance,property", update: "action,command,sequence,value",
         finish: "action,command,sequence", cancel: "action,command",
       };
+      const properties = ["width", "height", "padding", "border-radius"];
       if (!preview || !id(preview.command) || Object.keys(preview).sort().join() !== keys[preview.action] ||
-          (preview.action === "begin" && !id(preview.instance)) ||
+          (preview.action === "begin" &&
+            (!id(preview.instance) || !properties.includes((preview as { property?: string }).property ?? ""))) ||
           ((preview.action === "update" || preview.action === "finish") &&
             (!Number.isSafeInteger(preview.sequence) || preview.sequence < (preview.action === "update" ? 1 : 0))) ||
           (preview.action === "update" && (!Number.isSafeInteger(preview.value) || preview.value < 0 || preview.value > 10000)))
