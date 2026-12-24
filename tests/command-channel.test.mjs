@@ -25,7 +25,7 @@ test("private command preview channel binds action, command, sequence, value and
   const channel = inspectionChannel();
   t.after(channel.reset);
   const command = uuid(), instance = uuid();
-  const begin = {action:"begin",command,instance};
+  const begin = {action:"begin",command,instance,property:"padding"};
   const value = {...begin,value:16,proof:proof(instance)};
   assert.deepEqual(await reply(channel, begin, value), value);
   for (const changed of [
@@ -47,7 +47,7 @@ test("private command preview refuses paths, patches, unknown fields and invalid
   const channel = inspectionChannel();
   const update = {action:"update",command:uuid(),sequence:1,value:24};
   for (const invalid of [
-    {...update,path:"main.jsx"}, {...update,patch:{}}, {...update,property:"width"},
+    {...update,path:"main.jsx"}, {...update,patch:{}},
     {...update,sequence:0}, {...update,sequence:1.5}, {...update,value:NaN},
     {...update,value:Infinity}, {...update,value:-1}, {...update,value:10001},
     {...update,command:"not-an-id"}, {action:"begin",command:uuid()},
