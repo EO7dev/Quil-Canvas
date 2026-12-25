@@ -313,7 +313,7 @@ export async function startLocal(
           const lease = await agent.changes.refreshedLease();
           if (app.snapshot(project)?.session !== args[1]) return send(400);
           const input=JSON.parse(args[2]);
-          if(appearance.isAppearance(input?.property))throw Object.assign(Error("Use the managed appearance command."),{reason:"UNSUPPORTED"});
+          if(appearance.isTyped(input?.property))throw Object.assign(Error("Use the managed typed command."),{reason:"UNSUPPORTED"});
           const value = await visual(
             lease,
             args[1],

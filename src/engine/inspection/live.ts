@@ -340,7 +340,7 @@ export function liveInspection(
                 v.tag !== expected.tag || v.external !== expected.external ||
                 v.index !== expected.index || v.siblings !== expected.siblings ||
                 v.count !== expected.count || v.parentCount !== expected.parentCount ||
-                v.current !== appearance.commandCss(expected.property??"padding",expected.value) || (v.property ?? "padding") !== (expected.property ?? "padding") || v.activation || v.interactionPreview)
+                v.current !== appearance.commandCurrent(expected.property??"padding",expected.value) || (v.property ?? "padding") !== (expected.property ?? "padding") || v.activation || v.interactionPreview)
               return finish(failure("BRIDGE_UNAVAILABLE"));
             return ok({ ...v, generation: frame.generation, document: frame.document });
           }
@@ -441,7 +441,7 @@ export function liveInspection(
         !!value && exact(value, "file,revision,site") && id(value.file) && id(value.site) &&
         typeof value.revision === "string" && /^[a-f0-9]{64}$/.test(value.revision);
       const integer = (value: number, min: number) => Number.isSafeInteger(value) && value >= min;
-      const properties = ["width", "height", "padding", "border-radius","padding-top","padding-right","padding-bottom","padding-left","padding-inline","padding-block","gap","row-gap","column-gap",...appearance.properties];
+      const properties = ["width", "height", "padding", "border-radius","padding-top","padding-right","padding-bottom","padding-left","padding-inline","padding-block","gap","row-gap","column-gap",...appearance.commandProperties];
       // Legacy padding targets omit the property; M07b records name it.
       const keys = history.property === undefined
         ? "command,count,external,index,parent,parentCount,siblings,tag,target,value"
@@ -473,13 +473,13 @@ export function liveInspection(
         begin: preview?.action === "begin" && preview.property === undefined ? "action,command,instance" : "action,command,instance,property", update: "action,command,sequence,value",
         finish: "action,command,sequence", cancel: "action,command",
       };
-      const properties = ["width", "height", "padding", "border-radius","padding-top","padding-right","padding-bottom","padding-left","padding-inline","padding-block","gap","row-gap","column-gap",...appearance.properties];
+      const properties = ["width", "height", "padding", "border-radius","padding-top","padding-right","padding-bottom","padding-left","padding-inline","padding-block","gap","row-gap","column-gap",...appearance.commandProperties];
       if (!preview || !id(preview.command) || Object.keys(preview).sort().join() !== keys[preview.action] ||
           (preview.action === "begin" &&
             (!id(preview.instance) || !properties.includes(preview.property ?? "padding"))) ||
           ((preview.action === "update" || preview.action === "finish") &&
             (!Number.isSafeInteger(preview.sequence) || preview.sequence < (preview.action === "update" ? 1 : 0))) ||
-          (preview.action === "update" && (previews.has(preview.command)?!appearance.validCommandValue(previews.get(preview.command)!.property,preview.value):!appearance.anyAppearance(preview.value)&&!appearance.validCommandValue("padding",preview.value))))
+          (preview.action === "update" && (previews.has(preview.command)?!appearance.validCommandValue(previews.get(preview.command)!.property,preview.value):!appearance.anyTyped(preview.value)&&!appearance.validCommandValue("padding",preview.value))))
         return failure("INVALID_INPUT");
       const frame = current();
       if (!frame || !epoch) return failure("STALE_TARGET");

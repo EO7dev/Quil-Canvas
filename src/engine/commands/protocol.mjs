@@ -10,8 +10,8 @@ const scope = z.enum(["instance", "page", "global"]);
 const context = z.strictObject({ kind: z.literal("base") });
 // M07b live sizing properties. One authoritative property-intent model: a
 // capability binds exactly one property and can never authorize another.
-export const commandPropertySchema = z.enum([...SIZE_PROPERTIES,...appearance.properties]);
-export const commandValueSchema=z.union([pixels,z.string().max(64).refine(appearance.anyAppearance)]);
+export const commandPropertySchema = z.enum([...SIZE_PROPERTIES,...appearance.commandProperties]);
+export const commandValueSchema=z.union([pixels,z.string().max(appearance.TEXT_LIMIT).refine(appearance.anyTyped)]);
 const valueBound=(v)=>appearance.validCommandValue(v.property??"padding",v.value);
 const gapOwner=z.strictObject({kind:z.enum(["flex","grid"]),children:z.int().min(2).max(64)});
 const history = z.strictObject({ undo: integer, redo: integer,

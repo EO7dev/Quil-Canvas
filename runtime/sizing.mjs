@@ -4,6 +4,7 @@ import { SIZE_PROPERTIES } from "../src/engine/commands/spacing.mjs";
 // No arbitrary CSS, token replacement, expressions, or prop type widening.
 export function sizingIntent(property,value,strategy){
   const mode=strategy??"fixed";
+  if(appearance.isText(property))return mode==="fixed"&&appearance.validText(value)?{mode,text:value,value,explicit:false}:null;
   if(appearance.isAppearance(property))return mode==="fixed"&&appearance.validAppearance(property,value)?{mode,css:value,value,explicit:false,jsx:JSON.stringify(value)}:null;
   if(!SIZE_PROPERTIES.includes(property)||
      !["fixed","relative","fill","hug","auto"].includes(mode)||

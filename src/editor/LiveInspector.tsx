@@ -136,7 +136,7 @@ function ChangeSize({
     }finally{setBusy(false);}
   }
   const dimension=property==="width"||property==="height";
-  const typed=appearance.isAppearance(property);
+  const typed=appearance.isTyped(property);
   const spacing=!["width","height","padding","border-radius"].includes(property);
   const numeric=strategy==="existing"||strategy==="fixed"||strategy==="relative";
   const valid=(kind!=="media"||/^[1-9]\d{0,3}$/.test(limit)) &&
@@ -189,6 +189,7 @@ function ChangeSize({
             {(["padding-inline","padding-block","padding-top","padding-right","padding-bottom","padding-left","gap","row-gap","column-gap"] as const).map(p=><option key={p} value={p}>{sizingLabel(p)}</option>)}
           </optgroup>
           <optgroup label="Appearance & alignment">{appearance.properties.map(p=><option key={p} value={p}>{sizingLabel(p as CommandProperty)}</option>)}</optgroup>
+          <optgroup label="Content"><option value="text">Literal text</option></optgroup>
         </select>
         {dimension&&<select aria-label="Sizing mode" value={strategy} disabled={busy||saving}
           onChange={e=>{setStrategy(e.target.value as SizingStrategy|"existing");setDraft("");clear();}}>
@@ -299,7 +300,7 @@ function ChangeSize({
             Adjust {sizingName(property)} live
           </button>
         )}
-      {spacing?<small>{typed?"Edit an existing literal appearance declaration. Inherited, ambiguous and dynamic styles are unavailable.":"Only existing, unambiguous pixel spacing can be changed. Select the flex or grid container to edit its gaps."}</small>:!plan ? (
+      {spacing?<small>{property==="text"?"Edit one existing literal text node. Expressions, generated, translated and ambiguous copy are unavailable.":typed?"Edit an existing literal appearance declaration. Inherited, ambiguous and dynamic styles are unavailable.":"Only existing, unambiguous pixel spacing can be changed. Select the flex or grid container to edit its gaps."}</small>:!plan ? (
         <button disabled={!valid || busy || saving || mismatch} onClick={() => void run()}>
           Choose where to apply
         </button>
@@ -489,17 +490,18 @@ export function LivePadding({ padding }: { padding: LivePaddingController }) {
             {capital}
             <input
               list={padding.appearance&&appearance.options(padding.property).length?"quil-live-appearance-values":undefined}
-              type={padding.appearance?"text":"number"}
-              min={padding.appearance?undefined:0}
-              max={padding.appearance?undefined:10000}
-              step={padding.appearance?undefined:1}
-              aria-label={"Live " + name + (padding.appearance?" value":" in pixels")}
+              type={padding.typed?"text":"number"}
+              maxLength={padding.text?appearance.TEXT_LIMIT:undefined}
+              min={padding.typed?undefined:0}
+              max={padding.typed?undefined:10000}
+              step={padding.typed?undefined:1}
+              aria-label={"Live " + name + (padding.typed?" value":" in pixels")}
               aria-invalid={!padding.valid}
               value={padding.draft}
               disabled={!padding.editing}
               onChange={(event) => padding.change(event.target.value)}
               onKeyDown={(event) => {
-                if (!padding.appearance&&(event.key === "ArrowUp" || event.key === "ArrowDown")) {
+                if (!padding.typed&&(event.key === "ArrowUp" || event.key === "ArrowDown")) {
                   event.preventDefault();
                   padding.nudge((event.key === "ArrowUp" ? 1 : -1) * (event.shiftKey ? 10 : 1));
                 } else if (event.key === "Enter") {
@@ -513,12 +515,12 @@ export function LivePadding({ padding }: { padding: LivePaddingController }) {
               }}
             />
             {padding.appearance&&appearance.options(padding.property).length>0&&<datalist id="quil-live-appearance-values">{appearance.options(padding.property).map(option=><option key={option} value={option}/>)}</datalist>}
-            {!padding.appearance&&"px"}
+            {!padding.typed&&"px"}
           </label>
           {padding.appearance&&["color","background-color","border-color"].includes(padding.property)&&<input type="color" aria-label={"Pick "+name} disabled={!padding.editing} value={/^#[0-9a-f]{6}$/.test(padding.draft)?padding.draft:"#000000"} onChange={e=>padding.change(e.target.value)}/>}
-          {padding.appearance&&<small>{appearance.hint(padding.property)}</small>}
-          {!padding.valid && <small>{padding.appearance?"Choose a supported value for this property.":"Enter a whole number from 0 to 10,000."}</small>}
-          {!padding.appearance&&<PaddingScrubber padding={padding} />}
+          {padding.typed&&<small>{appearance.hint(padding.property)}</small>}
+          {!padding.valid && <small>{padding.text?"Enter nonblank single-line copy without control characters.":padding.appearance?"Choose a supported value for this property.":"Enter a whole number from 0 to 10,000."}</small>}
+          {!padding.typed&&<PaddingScrubber padding={padding} />}
           <button disabled={!padding.editing || !padding.valid} onClick={() => void padding.commit()}>Apply {name}</button>
           <small>The preview checks this element. Other routes and states have not been verified.</small>
         </>
@@ -527,7 +529,7 @@ export function LivePadding({ padding }: { padding: LivePaddingController }) {
       {padding.locked && padding.cancellable && <button disabled={padding.pending === "cancel"} onClick={() => void padding.cancel()}>{padding.restoring ? "Retry restoring " + name : "Cancel " + name + " adjustment"}</button>}
       {persisting && <button onClick={() => void padding.recover()}>Check {name} status</button>}
       {result?.state === "saved-unverified" && !padding.recoveryRequired && <button disabled={!!padding.pending} onClick={() => void padding.verifyAgain()}>Verify {name} again</button>}
-      {(result?.state === "rejected" || (result?.state === "unchanged" && padding.error)) && padding.draft && <p>Requested {name}: {padding.draft}{padding.appearance?"":"px"}. Your desired value is retained.</p>}
+      {(result?.state === "rejected" || (result?.state === "unchanged" && padding.error)) && padding.draft && <p>Requested {name}: {padding.draft}{padding.typed?"":"px"}. Your desired value is retained.</p>}
       {padding.error && <p role="alert">{padding.error}</p>}
     </section>
   );
@@ -683,6 +685,7 @@ export function Inspector({
             X {round(value.bounds.x)} &nbsp; Y {round(value.bounds.y)}
           </p>
           {value.text && <p>{value.text}</p>}
+          {value.text&&value.target.site&&padding.supported&&!padding.locked&&<button disabled={saving||!!value.interactionPreview} onClick={()=>void padding.prepare(value.target.instance,"text")}>Edit literal copy</button>}
 
           {value.parentDisplay && (
             <p>

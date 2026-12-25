@@ -52,14 +52,14 @@ const evidence = z.strictObject({
   parentCount: z.int().nonnegative(),
   count: z.int().positive(),
   tag: z.string().max(64),
-  current: z.string().max(64),
+  current: z.string().max(appearance.TEXT_LIMIT),
   specified: z.string().max(64).nullable(),
   viewport: z.int().positive(),
   viewportHeight:z.int().positive(),
   activeStates:z.array(z.enum(["hover","focus","focus-visible","active","disabled"])).max(5),
   interactionPreview:z.strictObject({kind:z.enum(["hover","focus","focus-visible","active","disabled"]),
     token:id,file:id,revision:digest,authored:z.boolean()}).nullable().optional(),
-}).refine(v=>isGap(v.property)===!!v.gapOwner && isSpacingProperty(v.property)===!!v.spacingMode&&(!appearance.isAppearance(v.property)||appearance.validAppearance(v.property,v.current)));
+}).refine(v=>isGap(v.property)===!!v.gapOwner && isSpacingProperty(v.property)===!!v.spacingMode&&(appearance.isTyped(v.property)?appearance.validCommandValue(v.property,v.current):v.current.length<=64));
 export const visualPreflightSchema=z.strictObject({
   proof:evidence,
   report:layoutReport,
@@ -91,6 +91,12 @@ export function layoutWriteRefusal(report,proof,property,value,strategy) {
      report.proposal?.property!==property||report.proposal?.value!==(value??null)||
      report.proposal?.strategy!==intent.mode) return "STALE_TARGET";
   if(a?.issues.includes("inactive"))return "UNVERIFIED";
+  if(appearance.isText(property)){
+    if(!matchesCommandProperty(proof,property)||!appearance.validText(proof.current)||report.constraints.length!==1||c?.property!==property||
+      report.confidence==="unstable"||report.confidence==="approximate"||report.identity==="uncertain"||a?.measurement!=="simulated"||a.measured===null||
+      a.issues.includes("unverified")||a.issues.includes("incomplete")||!appearance.validText(a.textValue)||a.appliedCss!==null)return "UNVERIFIED";
+    return a.textValue!==value||a.issues.some(i=>["clamped","overflow-x","overflow-y"].includes(i))?"UNSAFE_LAYOUT":null;
+  }
   if(appearance.isAppearance(property)){
     if(!matchesCommandProperty(proof,property)||!appearance.validAppearance(property,proof.current)||report.constraints.length!==1||c?.property!==property||
       report.confidence==="unstable"||report.confidence==="approximate"||report.identity==="uncertain"||a?.measurement!=="simulated"||a.measured===null||
@@ -556,13 +562,44 @@ function externalCall(path, sheet) {
     unsupported();
   return child;
 }
+// A literal text command may never convert an expression into its current
+// value. Preserve native JSXText syntax, including the original entity bytes
+// on cancellation/no-op and exact inverses. No prop, class or nested markup
+// is modified. Reject generated/conditional/repeated target syntax.
+function literalTextChild(path,source) {
+  if(!path||!path.isJSXOpeningElement()||!safe(path.node)||!appearance.textTag(path.node.name.name))return null;
+  const element=path.parentPath;
+  if(!element.isJSXElement()||element.node.children.length!==1)return null;
+  const child=element.node.children[0];
+  if(child.type!=="JSXText"||!appearance.validText(child.value))return null;
+  const raw=source.text.slice(child.start,child.end);
+  if(!raw||/[\r\n\t]/.test(raw))return null;
+  const fn=path.getFunctionParent();
+  if(fn){
+    const parent=fn.parentPath;
+    const direct=fn.isFunctionDeclaration()&&(parent.isProgram()||parent.isExportDefaultDeclaration()||parent.isExportNamedDeclaration());
+    const variable=(fn.isArrowFunctionExpression()||fn.isFunctionExpression())&&parent.isVariableDeclarator()&&
+      parent.parentPath.isVariableDeclaration()&&(parent.parentPath.parentPath.isProgram()||parent.parentPath.parentPath.isExportNamedDeclaration());
+    if(fn.node.async||fn.node.generator||!direct&&!variable)return null;
+  }
+  for(let p=element;p&&p!==fn;p=p.parentPath){
+    if(p.isJSXExpressionContainer()||p.isConditionalExpression()||p.isLogicalExpression()||p.isLoop()||p.isIfStatement()||p.isSwitchStatement()||p.isTryStatement())return null;
+    if(p.isJSXElement()){
+      const opening=p.node.openingElement;
+      if(!safe(opening)||opening.name.type!=="JSXIdentifier"||!/^[a-z]/.test(opening.name.name)||
+        opening.attributes.some(a=>appearance.textProtectedAttribute(a.name?.name)||p===element&&["aria-label","aria-labelledby"].includes(a.name?.name)))return null;
+    }
+  }
+  return {child,raw};
+}
 function choices(lease, project, proof, property, value, context, intent, unchanged = false) {
   const fixed=intent.mode==="fixed";
   // A number-only public prop cannot be widened to CSS strings without a
   // proven component contract. Explicit non-pixel edits use supported CSS.
   if(!fixed&&proof.external&&!proof.styles.sheet)unsupported();
   const key = fields[property];
-  const visual=appearance.isAppearance(property);
+  const visual=appearance.isAppearance(property),textEdit=appearance.isText(property);
+  if(textEdit&&(context.kind!=="base"||proof.activation||proof.interactionPreview||proof.external||proof.count!==1||!matchesCommandProperty(proof,property)||!appearance.validText(proof.current)))unsupported();
   if(visual&&(proof.external||context.kind!=="base"||proof.activation||proof.interactionPreview||!matchesCommandProperty(proof,property)||!appearance.validAppearance(property,proof.current)))unsupported();
   const [owner, parent = owner] = project.sources;
   const anchor = locate(owner, proof.target.site);
@@ -610,9 +647,19 @@ function choices(lease, project, proof, property, value, context, intent, unchan
         .filter((p) => p.end <= start)
         .reduce((n, p) => n + p.replacement.length - (p.end - p.start), 0);
       site = marker(next, start + offset);
-      locate(next, site);
+      const located=locate(next, site);
+      if(textEdit&&literalTextChild(located,next)?.child.value!==value)refuse("INVALID_PATCH","The proposed text did not parse as the exact literal copy.");
     }
     options.set(scope, { source, text, site });
+  }
+  if(textEdit){
+    if(path.node.name.name!==proof.tag||proof.siblings!==1)return options;
+    const literal=literalTextChild(path,owner);
+    if(!literal||literal.child.value!==proof.current)return options;
+    const replacement=value===proof.current?literal.raw:appearance.escapeText(value);
+    if(replacement===null)return options;
+    add(root(path,owner)?"instance":"global",owner,[{start:literal.child.start,end:literal.child.end,render:()=>replacement}]);
+    return options;
   }
   const { sheet, inline, conflict } = proof.styles;
   if(isSpacingProperty(property)&&(proof.spacingMode!=="horizontal-ltr"||(isGap(property)&&!proof.gapOwner)))return options;

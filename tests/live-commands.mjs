@@ -1405,3 +1405,211 @@ test("M07d mixed string and numeric history replays the actual recorded property
   }
   assert.equal((await journal(app)).length,6);assert.deepEqual(app.errors,[]);
 });
+
+ 
+// M07e copy is a bounded literal command, not an HTML editor. Exercise the
+// actual running text node, exact authored bytes and the single journal.
+const copyMain='import React from "react";import {createRoot} from "react-dom/client";import "./app.css";\r\nconst before="🌱";\r\ncreateRoot(document.getElementById("root")).render(<main><article id="copy">Pay &amp; review 🚀</article><article id="peer">Keep <strong>inner</strong> copy</article></main>);\r\n';
+const copyCSS="body{margin:8px}main{width:640px;max-width:100%}article{box-sizing:border-box;width:100%;min-height:40px;padding:8px;font-size:16px}";
+const initialCopy="Pay & review 🚀";
+const attackCopy='<img src=x onerror="window.__quilTextAttack=1"> {window.__quilTextAttack=2} &amp; "ok" \'yes\' 👋';
+const encodedCopy="&lt;img src=x onerror=&quot;window.__quilTextAttack=1&quot;&gt; &#123;window.__quilTextAttack=2&#125; &amp;amp; &quot;ok&quot; &#39;yes&#39; 👋";
+async function textRendered(app,value,selector="#copy"){
+  await currentFrame(app).waitForFunction(({selector,value})=>{
+    const e=document.querySelector(selector);
+    return e?.childNodes.length===1&&e.firstChild.nodeType===3&&e.firstChild.data===value&&
+      !document.querySelector("img")&&window.__quilTextAttack===undefined;
+  },{selector,value});
+}
+async function textPanel(app,initial=initialCopy,selector="#copy",scope="This instance"){
+  await app.live.getByText("Live",{exact:true}).waitFor();
+  const edit=app.live.getByRole("button",{name:"Edit",exact:true});if(await edit.count())await edit.click();
+  await app.frame.locator(selector).click();
+  const tag=await app.frame.locator(selector).evaluate(node=>node.localName);
+  await app.live.getByRole("navigation",{name:"Element hierarchy"}).locator("strong").filter({hasText:new RegExp("^"+tag+"$")}).waitFor();
+  await app.live.getByLabel("Size property").selectOption("text");
+  const available=await responseFor(app,"capabilities",()=>app.button("Adjust text live").click());
+  assert.equal(available.state,"available",JSON.stringify(available));assert.equal(available.value,initial);assert.equal(available.property,"text");
+  const panel=app.live.getByRole("region",{name:"Live text adjustment"});
+  const started=await responseFor(app,"begin",()=>panel.getByRole("button",{name:scope,exact:true}).click());
+  assert.equal(started.state,"editing",JSON.stringify(started));assert.equal(started.property,"text");
+  const field=panel.getByLabel("Live text value");await field.waitFor();assert.equal(await field.inputValue(),initial);
+  return {panel,started,field,available};
+}
+test("M07e literal copy safely escapes markup, braces, entities and Unicode with exact cancel, reload and inverse",{timeout:120000},async t=>{
+  const app=await setup(t,copyMain,{"app.css":copyCSS},0),a=await textPanel(app);
+  await currentFrame(app).evaluate(()=>{window.originalQuilCopy=document.querySelector("#copy").firstChild;});
+  await a.field.fill(attackCopy);await textRendered(app,attackCopy);
+  assert.equal(await currentFrame(app).evaluate(()=>document.querySelector("#copy").firstChild===window.originalQuilCopy),true);
+  assert.equal(await currentFrame(app).evaluate(()=>document.querySelector("#peer").textContent),"Keep inner copy");
+  assert.equal(await app.read(),copyMain);assert.equal((await journal(app)).length,0);
+  await a.field.press("Escape");assert.equal((await settled(app,a.started.command)).state,"unchanged");await textRendered(app,initialCopy);
+  assert.equal(await currentFrame(app).evaluate(()=>document.querySelector("#copy").firstChild===window.originalQuilCopy),true);
+  const b=await textPanel(app);
+  await b.field.fill(attackCopy);await textRendered(app,attackCopy);
+  await b.panel.getByRole("button",{name:"Apply text",exact:true}).click();
+  const saved=await settled(app,b.started.command);
+  assert.equal(saved.state,"verified",JSON.stringify(saved));assert.equal(saved.property,"text");assert.equal(saved.check.value,attackCopy);
+  const expected=copyMain.replace("Pay &amp; review 🚀",encodedCopy);
+  assert.equal(await app.read(),expected);assert.equal((await journal(app)).length,1);
+  const page=await app.page.context().browser().newPage();
+  try{
+    await page.goto(app.origin+"/");await page.locator("#copy").waitFor();
+    assert.equal(await page.locator("#copy").textContent(),attackCopy);
+    assert.equal(await page.locator("img").count(),0);assert.equal(await page.evaluate(()=>window.__quilTextAttack),undefined);
+    assert.equal(await page.locator("#peer strong").textContent(),"inner");
+  }finally{await page.close();}
+  await selectCurrent(app,0);
+  await app.live.getByLabel("Inspect property").selectOption("text");
+  await app.button("Explain source").click();
+  const explain=app.live.getByRole("region",{name:"Source"});
+  await explain.getByText(/main\.jsx/).waitFor();
+  assert.ok((await explain.innerText()).includes(encodedCopy),"escaped authored source remains explainable");
+  const undo=await responseFor(app,"undo",()=>app.button("Undo text adjustment").click());
+  assert.equal((await settled(app,undo.command)).state,"verified");assert.equal(await app.read(),copyMain);await textRendered(app,initialCopy);
+  await selectCurrent(app,0);
+  const redo=await responseFor(app,"redo",()=>app.button("Redo text adjustment").click());
+  assert.equal((await settled(app,redo.command)).state,"verified");assert.equal(await app.read(),expected);await textRendered(app,attackCopy);
+  assert.equal((await journal(app)).length,3);assert.deepEqual(app.errors,[]);
+});
+test("M07e untouched copy is a true no-op; nested text is only editable at its literal leaf",{timeout:120000},async t=>{
+  const app=await setup(t,copyMain,{"app.css":copyCSS},0),a=await textPanel(app);
+  await a.panel.getByRole("button",{name:"Apply text",exact:true}).click();
+  const noop=await settled(app,a.started.command);assert.equal(noop.state,"unchanged");assert.equal(noop.reason,"no-op");
+  assert.equal(await app.read(),copyMain);assert.equal((await journal(app)).length,0);
+  await app.frame.locator("#peer strong").click();
+  const hierarchy=app.live.getByRole("navigation",{name:"Element hierarchy"});
+  await hierarchy.locator("strong").filter({hasText:/^strong$/}).waitFor();
+  await hierarchy.getByRole("button",{name:"article",exact:true}).click();
+  await hierarchy.locator("strong").filter({hasText:/^article$/}).waitFor();
+  await app.live.getByLabel("Size property").selectOption("text");
+  let pending=app.page.waitForResponse(r=>commandRequest(r.request())?.payload.action==="capabilities");
+  await app.button("Adjust text live").click();
+  let result=await (await pending).json();assert.equal(result.ok,false);
+  assert.equal(await app.read(),copyMain);
+  const b=await textPanel(app,"inner","#peer strong");
+  await b.field.fill("inner & chosen");await textRendered(app,"inner & chosen","#peer strong");
+  await b.panel.getByRole("button",{name:"Apply text",exact:true}).click();
+  const saved=await settled(app,b.started.command);assert.equal(saved.state,"verified",JSON.stringify(saved));
+  assert.equal(await app.read(),copyMain.replace("<strong>inner</strong>","<strong>inner &amp; chosen</strong>"));
+  assert.equal(await currentFrame(app).evaluate(()=>document.querySelector("#peer").textContent),"Keep inner & chosen copy");
+  assert.equal((await journal(app)).length,1);assert.deepEqual(app.errors,[]);
+});
+const guardedCopy='import React from "react";import {createRoot} from "react-dom/client";import "./app.css";const message="Dynamic";function Repeat(){return <article>Repeat literal</article>}createRoot(document.getElementById("root")).render(<main><article>{message}</article><article data-i18n="translated">Translation</article><article className="generated">Generated</article><article aria-live="polite">Announcement</article><Repeat/><Repeat/>{location.pathname==="/"&&<article>Conditional copy</article>}<article>Eligible</article></main>)';
+test("M07e expressions, translations, generated/live text, repeated sites and conditional copy are refused",{timeout:120000},async t=>{
+  const app=await setup(t,guardedCopy,{"app.css":copyCSS+'.generated::before{content:"Prefix"}'},0);
+  for(const [i,copy] of [[0,"Dynamic"],[1,"Translation"],[2,"Generated"],[3,"Announcement"],[4,"Repeat literal"],[6,"Conditional copy"]]){
+    await selectCurrent(app,i);
+    await app.live.getByText(copy,{exact:true}).waitFor();
+    await app.live.getByRole("navigation",{name:"Element hierarchy"}).locator("strong").filter({hasText:/^article$/}).waitFor();
+    await app.live.getByLabel("Size property").selectOption("text");
+    const pending=app.page.waitForResponse(r=>commandRequest(r.request())?.payload.action==="capabilities");
+    await app.button("Adjust text live").click();
+    const response=await (await pending).json();
+    assert.equal(response.ok,false,JSON.stringify(response));assert.ok(["UNSUPPORTED","AMBIGUOUS_SOURCE","UNVERIFIED","STALE_TARGET"].includes(response.error.code),JSON.stringify(response));
+    assert.equal(await app.read(),guardedCopy);assert.deepEqual(await history(app),{undo:0,redo:0});assert.equal((await journal(app)).length,0);
+  }
+  const b=await textPanel(app,"Eligible","article:nth-last-child(1)");
+  await b.field.fill("Eligible edit");await b.panel.getByRole("button",{name:"Apply text",exact:true}).click();
+  assert.equal((await settled(app,b.started.command)).state,"verified");
+  assert.equal(await app.read(),guardedCopy.replace(">Eligible</article>",">Eligible edit</article>"));
+});
+test("M07e malformed and oversized text payloads cannot reach the node or the writer",{timeout:90000},async t=>{
+  const app=await setup(t,copyMain,{"app.css":copyCSS},0),a=await textPanel(app);
+  for(const value of [""," ","\n", "foo\tbar", "\u0000", "\ud800", "\u202eabc","x".repeat(513),33]){
+    const invalid=await app.rpc({action:"update",command:a.started.command,sequence:1,value});
+    assert.equal(invalid.ok,false,JSON.stringify(invalid));assert.equal(invalid.error.code,"INVALID_INPUT");
+    await textRendered(app,initialCopy);assert.equal(await app.read(),copyMain);
+  }
+  const cancelled=await app.rpc({action:"cancel",command:a.started.command});assert.equal(cancelled.ok,true);assert.equal(cancelled.value.state,"unchanged");
+  assert.equal((await journal(app)).length,0);
+});
+test("M07e overlong copy cannot create hidden overflow or a durable write",{timeout:90000},async t=>{
+  const app=await setup(t,copyMain,{"app.css":copyCSS+"#copy{width:190px;height:40px;overflow:hidden;white-space:nowrap}"},0),a=await textPanel(app);
+  await a.field.fill("W".repeat(200));
+  const result=await settled(app,a.started.command);
+  assert.equal(result.state,"rejected",JSON.stringify(result));assert.equal(result.error.code,"UNSAFE_LAYOUT");
+  await textRendered(app,initialCopy);assert.equal(await app.read(),copyMain);assert.equal((await journal(app)).length,0);
+});
+test("M07e concurrent runtime copy wins; unconfirmed restoration blocks edits without overwriting app data",{timeout:90000},async t=>{
+  const app=await setup(t,copyMain,{"app.css":copyCSS},0),a=await textPanel(app);
+  await a.field.fill("Preview only");await textRendered(app,"Preview only");
+  await currentFrame(app).evaluate(()=>{document.querySelector("#copy").firstChild.data="Application change";});
+  await textRendered(app,"Application change");
+  const result=await app.rpc({action:"cancel",command:a.started.command});
+  assert.equal(result.ok,true,JSON.stringify(result));
+  assert.equal(result.value.state,"rejected",JSON.stringify(result.value));assert.equal(result.value.error.code,"RESET_FAILED");
+  await textRendered(app,"Application change");
+  assert.equal(await app.read(),copyMain);assert.deepEqual(await history(app),{undo:0,redo:0});assert.equal((await journal(app)).length,0);
+  const cap=await app.rpc({action:"capabilities",instance:a.started.instance,property:"text",context:{kind:"base"}});
+  assert.equal(cap.ok,false);
+});
+test("M07e concurrent source changes survive text preview invalidation",{timeout:90000},async t=>{
+  const app=await setup(t,copyMain,{"app.css":copyCSS},0),a=await textPanel(app);
+  await a.field.fill("Preview only");await textRendered(app,"Preview only");
+  const outside=copyMain.replace("Pay &amp; review 🚀","Author changed");
+  await app.f.write("main.jsx",outside);
+  await a.panel.getByRole("alert").waitFor();
+  const outcome=await settled(app,a.started.command);
+  assert.ok(["rejected","unchanged"].includes(outcome.state),JSON.stringify(outcome));
+  assert.equal(await app.read(),outside);assert.equal((await journal(app)).length,0);assert.equal(await a.panel.getByText(/Saved text/).count(),0);
+});
+test("M07e a forged finish proof with the same typed string cannot substitute a color property",{timeout:90000},async t=>{
+  const source=copyMain.replace("Pay &amp; review 🚀","#112233");
+  const app=await setup(t,source,{"app.css":copyCSS},0),a=await textPanel(app,"#112233");
+  await a.field.fill("#445566");await textRendered(app,"#445566");
+  let forged=false;
+  await app.page.route("**/rpc",async route=>{
+    const reply=inspectionReply(route.request());
+    if(reply?.value?.action==="finish"&&reply.value.command===a.started.command){
+      const tuple=route.request().postDataJSON();assert.equal(reply.value.proof.property,"text");
+      reply.value.proof.property="color";tuple[2]=JSON.stringify(reply);forged=true;
+      await route.continue({postData:JSON.stringify(tuple)});
+    }else await route.continue();
+  });
+  await a.panel.getByRole("button",{name:"Apply text",exact:true}).click();
+  const result=await settled(app,a.started.command);
+  assert.equal(forged,true);assert.equal(result.state,"rejected");assert.equal(result.error.code,"UNVERIFIED");
+  await textRendered(app,"#112233");assert.equal(await app.read(),source);assert.equal((await journal(app)).length,0);
+});
+test("M07e lost copy save reply and host restart preserve one exact receipt and text history",{timeout:150000},async t=>{
+  const app=await setup(t,copyMain,{"app.css":copyCSS},0),a=await textPanel(app);
+  await a.field.fill("Saved & checked");await textRendered(app,"Saved & checked");
+  let receipt,dropped=false;const gate=Promise.withResolvers();t.after(()=>gate.resolve());
+  await app.page.route("**/rpc",async route=>{
+    const req=commandRequest(route.request());
+    if(req?.payload.action==="commit"&&!dropped){
+      dropped=true;const response=await route.fetch(),data=await response.json();
+      assert.equal(data.ok,true,JSON.stringify(data));assert.equal(data.value.property,"text");receipt=data.value.receipt;
+      await route.abort("failed");
+    }else if(req?.payload.action==="status"&&dropped){await gate.promise;await route.continue();}
+    else await route.continue();
+  });
+  await a.panel.getByRole("button",{name:"Apply text",exact:true}).click();
+  await a.panel.getByText("Adjustment outcome unknown. Check status before continuing.",{exact:true}).waitFor();
+  const expected=copyMain.replace("Pay &amp; review 🚀","Saved &amp; checked");assert.equal(await app.read(),expected);
+  gate.resolve();const recovered=await settled(app,a.started.command);
+  assert.equal(recovered.receipt.transaction,receipt.transaction);assert.equal(recovered.property,"text");
+  assert.equal(app.commands.filter(q=>q.payload.action==="commit").length,1);assert.equal((await journal(app)).length,1);
+  await app.page.unroute("**/rpc");await app.page.close();await app.runtime.stop();
+  const fresh=await studio(t,app.f.root,{state:app.state});const historyResponse=fresh.page.waitForResponse(r=>commandRequest(r.request())?.payload.action==="history");
+  await fresh.launch();const historyData=await (await historyResponse).json();
+  assert.equal(historyData.ok,true);assert.equal(historyData.value.latest,a.started.command);assert.deepEqual(historyData.value.history,{undo:1,redo:0,undoProperty:"text"});
+  await fresh.live.getByRole("region",{name:"Live text adjustment"}).getByText(/Saved text/).waitFor();
+  await fresh.live.getByRole("button",{name:"Edit",exact:true}).click();await fresh.frame.locator("#copy").click();
+  const reply=await responseFor(fresh,"undo",()=>fresh.button("Undo text adjustment").click());
+  assert.equal(reply.state,"verified",JSON.stringify(reply));assert.equal(reply.property,"text");assert.equal(await app.read(),copyMain);
+  assert.equal((await journal(app)).length,2);assert.deepEqual(fresh.errors,[]);
+});
+
+test("M07e same-final-value external Text mutations revoke rollback ownership",{timeout:90000},async t=>{
+  const app=await setup(t,copyMain,{"app.css":copyCSS},0),a=await textPanel(app);
+  await a.field.fill("Preview only");await textRendered(app,"Preview only");
+  // A write followed by an equal-value write is not our own mutation, even
+  // though the final bytes happen to match the draft.
+  await currentFrame(app).evaluate(()=>{const node=document.querySelector("#copy").firstChild;node.data="External intermediate";node.data="Preview only";});
+  const result=await app.rpc({action:"cancel",command:a.started.command});
+  assert.equal(result.ok,true,JSON.stringify(result));assert.equal(result.value.state,"rejected",JSON.stringify(result.value));
+  assert.equal(result.value.error.code,"RESET_FAILED");
+  await textRendered(app,"Preview only");assert.equal(await app.read(),copyMain);assert.equal((await journal(app)).length,0);
+});

@@ -539,6 +539,28 @@ function createInspection(send, live, excluded = "#root,#app", canProbe = () => 
     "cut",
   ])
     addEventListener(type, gesture, { capture: true, passive: false });
+  function inspectLayout(el,m,privateText){
+    if(appearance.isText(m.layout?.property)&&!privateText)return {error:"UNSUPPORTED"};
+        if (layoutResetFailed) return { error: "RESET_FAILED" };
+        if (!canProbe()) return { error: "BUSY" };
+        if (!el || selection !== m.instance || mode !== "edit")
+          return { error: "STALE_TARGET" };
+        const view = observe(el);
+        const pin=currentInteraction(el,true);
+        if(interaction.node&&!pin)return {error:"STALE_TARGET"};
+        const status = playback.status();
+        if ((status && status !== "verified") ||
+            (view.context.scenario && !playback.mappingState()))
+          return { error: "UNVERIFIED" };
+        const valid = () => live() && canProbe() && mode === "edit" &&
+          selection === m.instance && lookup(selection) === el &&
+          location.href === locationKey && routeInstance === view.context.routeInstance &&
+          innerWidth === view.context.viewport.width && innerHeight === view.context.viewport.height &&
+          (!pin||currentInteraction(el)?.token===pin.token);
+        const result = layoutProbe(el, view, m.tool, m.layout, valid,pin?.kind??null);
+        if (result.error === "RESET_FAILED") layoutResetFailed = true;
+        return result;
+        }
   function request(m) {
     navigation();
     if (!active || m.routeInstance !== routeInstance)
@@ -693,7 +715,8 @@ function createInspection(send, live, excluded = "#root,#app", canProbe = () => 
           const owner=gapProperty(check.property)?layoutGapChildren(node):null;
           const eligible=(!liveSpacingProperties.includes(check.property)||spacingMode(node))&&
             (!gapProperty(check.property)||(owner&&check.gapOwner&&check.gapOwner.kind===owner.kind&&check.gapOwner.children===owner.children.length));
-          if(appearance.isAppearance(check.property))matches=eligible&&appearanceSnapshot(node,check.property)?.value===check.value;
+          if(appearance.isText(check.property))matches=eligible&&literalTextSnapshot(node)?.value===check.value;
+          else if(appearance.isAppearance(check.property))matches=eligible&&appearanceSnapshot(node,check.property)?.value===check.value;
           else {
             const measured=eligible?layoutPx(layoutMeasured(getComputedStyle(node),check.property)):null;
             matches=intent.proposal.strategy==="fixed"?measured!==null&&Math.abs(measured-check.value)<=0.5:
@@ -705,27 +728,7 @@ function createInspection(send, live, excluded = "#root,#app", canProbe = () => 
         }
         return restored?{value:matches?"matched":"different"}:{error:"RESET_FAILED"};
       }
-      case "layout-probe": {
-        if (layoutResetFailed) return { error: "RESET_FAILED" };
-        if (!canProbe()) return { error: "BUSY" };
-        if (!el || selection !== m.instance || mode !== "edit")
-          return { error: "STALE_TARGET" };
-        const view = observe(el);
-        const pin=currentInteraction(el,true);
-        if(interaction.node&&!pin)return {error:"STALE_TARGET"};
-        const status = playback.status();
-        if ((status && status !== "verified") ||
-            (view.context.scenario && !playback.mappingState()))
-          return { error: "UNVERIFIED" };
-        const valid = () => live() && canProbe() && mode === "edit" &&
-          selection === m.instance && lookup(selection) === el &&
-          location.href === locationKey && routeInstance === view.context.routeInstance &&
-          innerWidth === view.context.viewport.width && innerHeight === view.context.viewport.height &&
-          (!pin||currentInteraction(el)?.token===pin.token);
-        const result = layoutProbe(el, view, m.tool, m.layout, valid,pin?.kind??null);
-        if (result.error === "RESET_FAILED") layoutResetFailed = true;
-        return result;
-      }
+      case "layout-probe": return inspectLayout(el,m,false);
       case "visual-preflight": {
         if (layoutResetFailed) return {error:"RESET_FAILED"};
         if (!canProbe()) return {error:"BUSY"};
@@ -737,7 +740,7 @@ function createInspection(send, live, excluded = "#root,#app", canProbe = () => 
         const first=request({...m,action:"visual",property:m.layout.property});
         if(first.error) return first;
         const snapshot=layoutFingerprint(el,identify);
-        const typed=appearance.isAppearance(m.layout.property),visualStamp=typed?appearanceStamp(el,m.layout.property):null;
+        const typed=appearance.isTyped(m.layout.property),visualStamp=typed?appearanceStamp(el,m.layout.property):null;
         if(!snapshot||(typed&&!visualStamp)) return {error:"UNVERIFIED"};
         const modules=Array.from(previewDriver.modules()??[]);
         if(!modules.length||modules.length>512) return {error:"UNVERIFIED"};
@@ -748,7 +751,7 @@ function createInspection(send, live, excluded = "#root,#app", canProbe = () => 
         });
         if(dependencies.some(d=>!d))return {error:"STALE_REVISION"};
         dependencies.sort((a,b)=>a.file.localeCompare(b.file));
-        const result=request({...m,action:"layout-probe",tool:"assess_layout_change"});
+        const result=inspectLayout(el,{...m,tool:"assess_layout_change"},true);
         if(result.error)return result;
         if(layoutFingerprint(el,identify)!==snapshot || (typed&&appearanceStamp(el,m.layout.property)!==visualStamp) || !checkInteraction()){
           layoutResetFailed=true;
@@ -823,8 +826,8 @@ function createInspection(send, live, excluded = "#root,#app", canProbe = () => 
     if(liveSpacingProperties.includes(property)&&!spacingMode(node))return {error:"UNSUPPORTED"};
     const gap=gapProperty(property)?layoutGapChildren(node):null;
     if(gapProperty(property)&&!gap)return {error:"UNSUPPORTED"};
-    const visual=appearance.isAppearance(property)?appearanceSnapshot(node,property):null;
-    if(appearance.isAppearance(property)&&!visual)return {error:"UNSUPPORTED"};
+    const visual=appearance.isText(property)?literalTextSnapshot(node):appearance.isAppearance(property)?appearanceSnapshot(node,property):null;
+    if(appearance.isTyped(property)&&!visual)return {error:"UNSUPPORTED"};
     const view = observe(node),
       status = playback.status();
     if (
@@ -869,7 +872,7 @@ function createInspection(send, live, excluded = "#root,#app", canProbe = () => 
         ...(liveSpacingProperties.includes(property)?{spacingMode:"horizontal-ltr"}:{}),
         ...(gap?{gapOwner:{kind:gap.kind,children:gap.children.length}}:{}),
         compiled: property === "width" ? compiledWidth(node) : null,
-        styles: visualStyles(node, property, modules),
+        styles: appearance.isText(property)?{sheet:null,inline:false,conflict:false}:visualStyles(node, property, modules),
         external,
         instance,
         target,
@@ -880,7 +883,7 @@ function createInspection(send, live, excluded = "#root,#app", canProbe = () => 
         siblings: siblings.length,
         index: siblings.indexOf(node),
         current: visual?visual.value:liveSpacingProperties.includes(property)?layoutMeasured(getComputedStyle(node),property):getComputedStyle(node).getPropertyValue(property),
-        specified:layoutSpecified(node,property),
+        specified:appearance.isText(property)?null:layoutSpecified(node,property),
         viewport: innerWidth,
         viewportHeight: innerHeight,
         activeStates:view.states.filter(s=>interactionKinds.includes(s)),
@@ -963,7 +966,7 @@ function createInspection(send, live, excluded = "#root,#app", canProbe = () => 
         value.index !== item.index || value.siblings !== item.siblings ||
         value.count !== item.count || value.parentCount !== item.parentCount ||
         value.external !== item.external || value.tag !== item.tag ||
-        value.current !== appearance.commandCss(property,item.value) || value.activation || value.interactionPreview)
+        value.current !== appearance.commandCurrent(property,item.value) || value.activation || value.interactionPreview)
       return { error: "STALE_TARGET" };
     const shields = Array.from(document.querySelectorAll("iframe"));
     if (shields.length > 64) return { error: "UNSUPPORTED" };
@@ -1011,8 +1014,8 @@ function createInspection(send, live, excluded = "#root,#app", canProbe = () => 
     if(liveSpacingProperties.includes(property)&&!spacingMode(node))return {error:"UNSUPPORTED"};
     const gap=gapProperty(property)?layoutGapChildren(node):null;
     if(gapProperty(property)&&!gap)return {error:"UNSUPPORTED"};
-    const visual=appearance.isAppearance(property)?appearanceSnapshot(node,property):null;
-    if(appearance.isAppearance(property)&&!visual)return {error:"UNSUPPORTED"};
+    const visual=appearance.isText(property)?literalTextSnapshot(node):appearance.isAppearance(property)?appearanceSnapshot(node,property):null;
+    if(appearance.isTyped(property)&&!visual)return {error:"UNSUPPORTED"};
     const value = visual?visual.value:mountedCommandValue(node,property);
     return { value: {
       gap,

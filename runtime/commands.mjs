@@ -125,8 +125,8 @@ function proofValue(input, instance, property = "padding") {
       !matchesCommandProperty(parsed.data, property)) fail("UNVERIFIED");
   const proof = parsed.data;
   if(isSpacingProperty(property)&&(proof.spacingMode!=="horizontal-ltr"||(isGap(property)&&!proof.gapOwner)))fail("UNVERIFIED");
-  if(appearance.isAppearance(property)){
-    if(proof.activation||proof.interactionPreview||!appearance.validAppearance(property,proof.current))fail("UNSUPPORTED");
+  if(appearance.isTyped(property)){
+    if(proof.activation||proof.interactionPreview||!appearance.validCommandValue(property,proof.current))fail("UNSUPPORTED");
     return {proof,value:proof.current};
   }
   if (

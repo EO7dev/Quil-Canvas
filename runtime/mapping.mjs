@@ -1,3 +1,4 @@
+import { appearance } from "../src/engine/commands/appearance.mjs";
 import { compiledSchema, compiledOwner } from "./compiled.mjs";
 import { locate } from "./visual.mjs";
 import { z } from "zod";
@@ -191,8 +192,9 @@ export function mappingSession(now = Date.now) {
           site.literal.start,
           site.literal.end,
         );
+        const decoded=!/[\r\n\t]/.test(raw)&&appearance.validText(site.literalValue)?[site.literalValue]:[];
         data.text =
-          [raw, raw.trim()].find((v) => hash(v) === proof.textHash) ?? null;
+          [raw, raw.trim(),...decoded].find((v) => hash(v) === proof.textHash) ?? null;
       }
       let generated;
       if (proof.compiled) {

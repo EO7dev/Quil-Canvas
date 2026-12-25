@@ -23,8 +23,9 @@ const historyRecovery = (r?: LiveCommandResult) =>
 const terminal = (r?: LiveCommandResult) =>
   saved(r) || r?.state === "unchanged" || (r?.state === "rejected" && !restorationPending(r));
 
-const properties:CommandProperty[] = ["width","height","padding","border-radius","padding-top","padding-right","padding-bottom","padding-left","padding-inline","padding-block","gap","row-gap","column-gap",...appearance.properties as CommandProperty[]];
+const properties:CommandProperty[] = ["width","height","padding","border-radius","padding-top","padding-right","padding-bottom","padding-left","padding-inline","padding-block","gap","row-gap","column-gap",...appearance.commandProperties as CommandProperty[]];
 const labels: Record<CommandProperty, string> = {
+  text:"Text",
   "text-align":"Text alignment","justify-self":"Horizontal alignment","align-self":"Vertical alignment","align-items":"Align items","justify-content":"Justify content",
   "font-family":"Font family","font-size":"Font size","font-weight":"Font weight","font-style":"Font style","line-height":"Line height","letter-spacing":"Letter spacing",
   color:"Text color","background-color":"Background color","border-color":"Border color","border-width":"Border width","border-style":"Border style",opacity:"Opacity",
@@ -36,6 +37,7 @@ const labels: Record<CommandProperty, string> = {
   "padding-inline":"Horizontal padding","padding-block":"Vertical padding",gap:"Gap","row-gap":"Row gap","column-gap":"Column gap",
 };
 const lower: Record<CommandProperty, string> = {
+  text:"text",
   "text-align":"text alignment","justify-self":"horizontal alignment","align-self":"vertical alignment","align-items":"align items","justify-content":"justify content",
   "font-family":"font family","font-size":"font size","font-weight":"font weight","font-style":"font style","line-height":"line height","letter-spacing":"letter spacing",
   color:"text color","background-color":"background color","border-color":"border color","border-width":"border width","border-style":"border style",opacity:"opacity",
@@ -365,7 +367,7 @@ export function useLivePadding({ api, session, identity, instance, onSaved }: {
     void pump();
   }
   function nudge(amount: number) {
-    if(appearance.isAppearance(property.current))return;
+    if(appearance.isTyped(property.current))return;
     const from = inputValue(draftNow.current)??acknowledgedValue.current;
     if(typeof from==="number")change(String(Math.max(0, Math.min(10000, from + amount))));
   }
@@ -566,6 +568,8 @@ export function useLivePadding({ api, session, identity, instance, onSaved }: {
     supported: !!api.command, result, available, history, draft, error, status,
     property: property.current, pending, locked, editing: editing && !recoveredElsewhere, owner: owner.current,
     appearance: appearance.isAppearance(property.current),
+    text: appearance.isText(property.current),
+    typed: appearance.isTyped(property.current),
     value: typeof inputValue(draft)==="number"?Number(inputValue(draft)):typeof acknowledgedValue.current==="number"?acknowledgedValue.current:0,
     valid: valid(draft), visible: !!result || !!pending || !!error || uncertain,
     restoring, recoveryRequired,

@@ -145,7 +145,7 @@ function matchesCommandHistory(value, query) {
     a.file === b.file && a.site === b.site && a.revision === b.revision;
   return sameRef(value.target,expected.target) && sameRef(value.parent,expected.parent) &&
     ["tag","external","index","siblings","parentCount","count"].every(key=>value[key]===expected[key]) &&
-    value.current === appearance.commandCss(expected.property??"padding",expected.value) && matchesCommandProperty(value, expected.property ?? "padding");
+    value.current === appearance.commandCurrent(expected.property??"padding",expected.value) && matchesCommandProperty(value, expected.property ?? "padding");
 }
 const tools = {
   command_history_target:visualPreflightSchema.shape.proof,
@@ -236,6 +236,7 @@ export function inspectionChannel() {
   }
   function ask(session, tool, instance, scenario, mapping, layout, command, check, history) {
     if (!Object.hasOwn(tools, tool)) reject("UNSUPPORTED");
+    if(Object.hasOwn(layoutTools,tool)&&appearance.isText(layout?.property))reject("INVALID_INPUT");
     if (tool === "command_preview") {
       const parsed = commandPreviewRequestSchema.safeParse(command);
       if (!parsed.success) reject("INVALID_INPUT");

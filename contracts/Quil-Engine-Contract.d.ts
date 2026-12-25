@@ -224,8 +224,8 @@ export type LegacySizeProperty = "width" | "height" | "padding" | "border-radius
 export type SpacingProperty = "padding-top" | "padding-right" | "padding-bottom" | "padding-left" | "padding-inline" | "padding-block" | "gap" | "row-gap" | "column-gap";
 export type SizeProperty = LegacySizeProperty | SpacingProperty;
 export type AppearanceProperty = "text-align"|"justify-self"|"align-self"|"align-items"|"justify-content"|"font-family"|"font-size"|"font-weight"|"font-style"|"line-height"|"letter-spacing"|"color"|"background-color"|"border-color"|"border-width"|"border-style"|"opacity";
-export type CommandProperty = SizeProperty | AppearanceProperty;
-// Appearance strings are validated against the property-specific finite grammar at every boundary.
+export type CommandProperty = SizeProperty | AppearanceProperty | "text";
+// Appearance strings use a finite grammar; text is bounded literal data, never JSX or CSS code.
 export type CommandValue = number | string;
 export interface GapOwner {kind:"flex"|"grid";children:number}
 export type Alignment = "start" | "center" | "end";
@@ -279,7 +279,7 @@ export interface LayoutProbeReport {
   flex:{direction:"row"|"row-reverse"|"column"|"column-reverse";wrap:"nowrap"|"wrap"|"wrap-reverse";grow:number;shrink:number}|null;
   alignment:{cellWidth:number;itemWidth:number;options:{value:Alignment;offset:number}[]}|null;
   gapOwner?:GapOwner;
-  assessment:{issues:LayoutIssue[];moved:number;measured:number|null;measurement:"none"|"observed"|"simulated";appliedCss:string|null;gapMoved?:number;gapResized?:number;appearance?:string;appearanceMoved?:boolean}|null;
+  assessment:{issues:LayoutIssue[];moved:number;measured:number|null;measurement:"none"|"observed"|"simulated";appliedCss:string|null;gapMoved?:number;gapResized?:number;appearance?:string;appearanceMoved?:boolean;textValue?:string}|null;
   sourceEditable:false; coverage:"mounted-only";
 }
 export interface LayoutAssessment {
