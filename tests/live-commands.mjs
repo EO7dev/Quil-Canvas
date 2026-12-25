@@ -836,11 +836,12 @@ async function sizingHistory(app,action,item,expected) {
 for (const item of sizing) test("M07b "+item.name+" previews, cancels, saves once, reloads and undoes exactly", {timeout:120000},async t=>{
   const app=await setup(t,sizingMain,{},0);
   let {panel,field,started}=await openSizing(app,item);
-  await field.press("ArrowUp");
+  const scrubber=panel.getByRole("slider",{name:item.name[0].toUpperCase()+item.name.slice(1)+" scrubber"});
+  await scrubber.press("ArrowRight");
   await sizingRendered(app,item,item.initial+1);
   assert.equal(await app.read(),sizingMain);
   assert.equal((await journal(app)).length,0);
-  await field.press("Escape");
+  await scrubber.press("Escape");
   const cancelled=await settled(app,started.command);
   assert.equal(cancelled.state,"unchanged",JSON.stringify(cancelled));
   assert.equal(cancelled.reason,"cancel");
@@ -971,4 +972,35 @@ test("M07b a lost radius commit response and host restart preserve the original 
   assert.equal(await app.read(),sizingMain);
   assert.equal((await journal(app)).length,2);
   assert.deepEqual(fresh.errors,[]);
+});
+
+
+test("M07b a substituted finish proof is rejected before persistence",{timeout:90000},async t=>{
+  const item=sizing[0],app=await setup(t,sizingMain,{},0);
+  const {field,started,panel}=await openSizing(app,item);
+  await field.fill(String(item.next));
+  await sizingRendered(app,item,item.next);
+  let substituted=false;
+  await app.page.route("**/rpc",async route=>{
+    const reply=inspectionReply(route.request());
+    if(reply?.value?.action==="finish"&&reply.value.command===started.command) {
+      const tuple=route.request().postDataJSON();
+      assert.equal(reply.value.proof.property,"width");
+      reply.value.proof.property="height";
+      tuple[2]=JSON.stringify(reply);
+      substituted=true;
+      await route.continue({postData:JSON.stringify(tuple)});
+    } else await route.continue();
+  });
+  await panel.getByRole("button",{name:"Apply width",exact:true}).click();
+  const result=await settled(app,started.command);
+  assert.equal(substituted,true);
+  assert.equal(result.state,"rejected",JSON.stringify(result));
+  assert.equal(result.error.code,"UNVERIFIED");
+  assert.equal(await app.read(),sizingMain);
+  assert.deepEqual(await history(app),{undo:0,redo:0});
+  assert.equal((await journal(app)).length,0);
+  await sizingRendered(app,item,item.initial);
+  assert.equal(await panel.getByText(/Saved width/).count(),0);
+  assert.deepEqual(app.errors,[]);
 });
