@@ -1463,8 +1463,8 @@ test("M07e literal copy safely escapes markup, braces, entities and Unicode with
   await app.live.getByLabel("Inspect property").selectOption("text");
   await app.button("Explain source").click();
   const explain=app.live.getByRole("region",{name:"Source"});
-  await explain.getByText(/main\.jsx/).waitFor();
-  assert.ok((await explain.innerText()).includes(encodedCopy),"escaped authored source remains explainable");
+  await explain.getByText(/^main\.jsx · line 3 \[/).waitFor();
+  assert.equal(await explain.locator("strong").textContent(),encodedCopy,"escaped authored source remains explainable");
   const undo=await responseFor(app,"undo",()=>app.button("Undo text adjustment").click());
   assert.equal((await settled(app,undo.command)).state,"verified");assert.equal(await app.read(),copyMain);await textRendered(app,initialCopy);
   await selectCurrent(app,0);
@@ -1612,4 +1612,55 @@ test("M07e same-final-value external Text mutations revoke rollback ownership",{
   assert.equal(result.ok,true,JSON.stringify(result));assert.equal(result.value.state,"rejected",JSON.stringify(result.value));
   assert.equal(result.value.error.code,"RESET_FAILED");
   await textRendered(app,"Preview only");assert.equal(await app.read(),copyMain);assert.equal((await journal(app)).length,0);
+});
+
+test("M07e reusable literal copy offers only explicit shared scope and replays exact bytes",{timeout:120000},async t=>{
+  const componentSource='import React from "react";export function Copy(){return <article id="copy">Shared &amp; chosen</article>}';
+  const source='import React from "react";import {createRoot} from "react-dom/client";import {Copy} from "./Copy";import "./app.css";createRoot(document.getElementById("root")).render(<main><Copy/><article id="peer">Peer unchanged</article></main>);';
+  const app=await setup(t,source,{"Copy.jsx":componentSource,"app.css":copyCSS},0);
+  const a=await textPanel(app,"Shared & chosen","#copy","Across the product");
+  assert.deepEqual(a.available.scopes,["global"]);
+  await a.field.fill("Updated & shared");await textRendered(app,"Updated & shared");
+  assert.equal(await app.read("Copy.jsx"),componentSource);assert.equal(await app.read(),source);
+  await a.panel.getByRole("button",{name:"Apply text",exact:true}).click();
+  const saved=await settled(app,a.started.command);assert.equal(saved.state,"verified",JSON.stringify(saved));
+  const expected=componentSource.replace("Shared &amp; chosen","Updated &amp; shared");
+  assert.equal(await app.read("Copy.jsx"),expected);assert.equal(await app.read(),source);
+  const page=await app.page.context().browser().newPage();
+  try{
+    await page.goto(app.origin+"/other");await page.locator("#copy").waitFor();
+    assert.equal(await page.locator("#copy").textContent(),"Updated & shared");
+    assert.equal(await page.locator("#peer").textContent(),"Peer unchanged");
+  }finally{await page.close();}
+  await selectCurrent(app,0);
+  let action=await responseFor(app,"undo",()=>app.button("Undo text adjustment").click());
+  assert.equal((await settled(app,action.command)).state,"verified");assert.equal(await app.read("Copy.jsx"),componentSource);await textRendered(app,"Shared & chosen");
+  await selectCurrent(app,0);
+  action=await responseFor(app,"redo",()=>app.button("Redo text adjustment").click());
+  assert.equal((await settled(app,action.command)).state,"verified");assert.equal(await app.read("Copy.jsx"),expected);assert.equal((await journal(app)).length,3);
+  assert.deepEqual(app.errors,[]);
+});
+test("M07e text, numeric sizing and exact mixed history stay property-bound",{timeout:120000},async t=>{
+  const source=copyMain.replace('<article id="copy">','<article id="copy" style={{width:300}}>');
+  const app=await setup(t,source,{"app.css":copyCSS.replace("width:100%;","")},0);
+  const a=await textPanel(app);
+  await a.field.fill("Edited copy & emoji 🚀");await textRendered(app,"Edited copy & emoji 🚀");
+  await a.panel.getByRole("button",{name:"Apply text",exact:true}).click();assert.equal((await settled(app,a.started.command)).state,"verified");
+  const middle=source.replace("Pay &amp; review 🚀","Edited copy &amp; emoji 🚀");assert.equal(await app.read(),middle);
+  await selectCurrent(app,0);await app.live.getByLabel("Size property").selectOption("width");
+  const available=await responseFor(app,"capabilities",()=>app.button("Adjust width live").click());
+  assert.equal(available.state,"available",JSON.stringify(available));assert.equal(available.value,300);
+  const panel=app.live.getByRole("region",{name:"Live width adjustment"});
+  const b=await responseFor(app,"begin",()=>panel.getByRole("button",{name:"This instance",exact:true}).click());
+  assert.equal(b.state,"editing",JSON.stringify(b));await panel.getByLabel("Live width in pixels").fill("320");
+  await currentFrame(app).waitForFunction(()=>getComputedStyle(document.querySelector("#copy")).width==="320px");
+  await panel.getByRole("button",{name:"Apply width",exact:true}).click();assert.equal((await settled(app,b.command)).state,"verified");
+  const final=middle.replace("width:300","width:320");assert.equal(await app.read(),final);
+  for(const [action,property,expected] of [["undo","width",middle],["undo","text",source],["redo","text",middle],["redo","width",final]]){
+    await selectCurrent(app,0);
+    const next=await responseFor(app,action,()=>app.button((action==="undo"?"Undo ":"Redo ")+property+" adjustment").click());
+    const result=await settled(app,next.command);assert.equal(result.state,"verified",JSON.stringify(result));assert.equal(result.property,property);
+    assert.equal(await app.read(),expected);
+  }
+  assert.equal((await journal(app)).length,6);assert.deepEqual(app.errors,[]);
 });
