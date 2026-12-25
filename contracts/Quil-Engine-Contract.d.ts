@@ -571,8 +571,9 @@ export type LiveCommandRequest =
   | {action:"commit";command:string;sequence:number}
   | {action:"cancel"|"status"|"verifyAgain"|"undo"|"redo";command:string}
   | {action:"history"};
-export interface LiveCommandHistory {undo:number;redo:number}
-export type LiveCommandResult = {history:LiveCommandHistory} & (
+export interface LiveCommandHistory {undo:number;redo:number;undoProperty?:SizeProperty;redoProperty?:SizeProperty}
+// M07b non-padding results identify their property; legacy M06 results omit it.
+export type LiveCommandResult = {history:LiveCommandHistory;property?:SizeProperty} & (
   | {state:"preparing";command:string;intent:Intent}
   | {state:"available";capability:string;instance:string;value:number;scopes:EditScope[];expires:number}
   | {state:"editing"|"saving"|"verifying";command:string;instance:string;sequence:number;value:number;scope:EditScope;sourcePreview?:string}
