@@ -1,0 +1,58 @@
+name: M07 property acceptance matrix
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'runtime/**'
+      - 'src/**'
+      - 'contracts/**'
+      - 'tests/**'
+      - 'package*.json'
+      - '.github/workflows/m07-matrix.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: m07-matrix-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+jobs:
+  browser-matrix:
+    name: ${{ matrix.framework }} / ${{ matrix.width }} / ${{ matrix.profile }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 70
+    strategy:
+      fail-fast: false
+      max-parallel: 12
+      matrix:
+        framework: [vite, pages, app]
+        width: [390, 768, 1440]
+        profile: [instance, global, module]
+    env:
+      HEADLESS: "1"
+      QUIL_MATRIX_FRAMEWORK: ${{ matrix.framework }}
+      QUIL_MATRIX_WIDTH: ${{ matrix.width }}
+      QUIL_MATRIX_PROFILE: ${{ matrix.profile }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Install Chromium
+        run: |
+          npx playwright-core install --with-deps chromium
+          echo "CHROMIUM=$(node --input-type=module -e 'import {chromium} from "playwright-core";console.log(chromium.executablePath())')" >> "$GITHUB_ENV"
+      - run: npm run build
+      - name: Install Next.js 16
+        if: matrix.framework != 'vite'
+        run: |
+          npm install --no-save --package-lock=false --ignore-scripts --no-audit --no-fund next@16
+          node -p 'require("next/package.json").version'
+      - id: acceptance
+        name: Verify every command property
+        run: node --test --test-concurrency=1 tests/m07-matrix.mjs
+      - name: Verify supported forwarded page scopes
+        if: ${{ !cancelled() && matrix.profile == 'instance' && (steps.acceptance.outcome == 'success' || steps.acceptance.outcome == 'failure') }}
+        env:
+          QUIL_MATRIX_PROFILE: page
+        run: node --test --test-concurrency=1 tests/m07-matrix.mjs
