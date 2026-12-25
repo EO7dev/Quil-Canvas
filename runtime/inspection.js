@@ -852,6 +852,7 @@ function createInspection(send, live, excluded = "#root,#app", canProbe = () => 
         );
     return {
       value: {
+        property,
         compiled: property === "width" ? compiledWidth(node) : null,
         styles: visualStyles(node, property, modules),
         external,
