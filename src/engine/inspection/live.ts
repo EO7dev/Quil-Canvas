@@ -170,7 +170,7 @@ export function liveInspection(
   }
   const previews = new Map<string, {
     doc: string; generation: number; route: string | undefined; routeInstance: string;
-    instance: string; uncertain: boolean;
+    instance: string; property: string; uncertain: boolean;
   }>();
   function abortPreview(command: string) {
     const item = previews.get(command);
@@ -276,7 +276,9 @@ export function liveInspection(
                 (intent.action === "update" && v.value !== intent.value))
               return finish(failure("BRIDGE_UNAVAILABLE"));
             if (intent.action === "update") return ok(v);
-            if (v.proof?.instance !== v.instance || v.proof.routeInstance !== epoch || !id(v.proof.target?.site))
+            const property = intent.action === "begin" ? intent.property ?? "padding" : previews.get(intent.command)?.property;
+            if (v.proof?.instance !== v.instance || v.proof.routeInstance !== epoch || !id(v.proof.target?.site) ||
+                !property || (v.proof.property ?? "padding") !== property)
               return finish(failure("BRIDGE_UNAVAILABLE"));
             return ok({ ...v, proof: { ...v.proof, generation: frame.generation, document: frame.document } });
           }
@@ -308,6 +310,7 @@ export function liveInspection(
             action === "visual-preflight" &&
             v?.proof?.instance===fields.instance &&
             v.proof.routeInstance===epoch && id(v.proof.target?.site) &&
+            (v.proof.property === undefined || v.proof.property === (fields.layout as LayoutQuery).property) &&
             v.report?.instance===fields.instance && v.report.routeInstance===epoch &&
             typeof v.snapshot==="string" && v.snapshot.length<=120000 &&
             Array.isArray(v.dependencies)&&v.dependencies.length<=512
@@ -316,6 +319,7 @@ export function liveInspection(
             action === "visual" &&
             v?.instance === fields.instance &&
             v.routeInstance === epoch &&
+            (v.property === undefined || v.property === fields.property) &&
             id(v.target?.site)
           )
             return ok({
@@ -335,7 +339,7 @@ export function liveInspection(
                 v.tag !== expected.tag || v.external !== expected.external ||
                 v.index !== expected.index || v.siblings !== expected.siblings ||
                 v.count !== expected.count || v.parentCount !== expected.parentCount ||
-                v.current !== expected.value + "px" || v.activation || v.interactionPreview)
+                v.current !== expected.value + "px" || (v.property ?? "padding") !== (expected.property ?? "padding") || v.activation || v.interactionPreview)
               return finish(failure("BRIDGE_UNAVAILABLE"));
             return ok({ ...v, generation: frame.generation, document: frame.document });
           }
@@ -481,7 +485,7 @@ export function liveInspection(
       if (preview.action === "begin") {
         if (previews.size) return failure("BUSY");
         previews.set(preview.command, { doc: frame.document, generation: frame.generation,
-          route: route(), routeInstance: epoch, instance: preview.instance, uncertain: false });
+          route: route(), routeInstance: epoch, instance: preview.instance, property: preview.property ?? "padding", uncertain: false });
       } else if (preview.action !== "cancel") {
         const active = previews.get(preview.command);
         if (!active) return failure("STALE_TARGET");
