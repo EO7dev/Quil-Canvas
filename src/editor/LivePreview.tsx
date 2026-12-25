@@ -501,8 +501,8 @@ export function LivePreview({
         )}
         {(padding.history.undo > 0 || padding.history.redo > 0) && (
           <span className="live-padding-history">
-            <button disabled={saving || padding.locked || padding.history.undo === 0} onClick={() => void padding.undo()}>Undo {padding.property === "border-radius" ? "radius" : padding.property} adjustment</button>
-            <button disabled={saving || padding.locked || padding.history.redo === 0} onClick={() => void padding.redo()}>Redo {padding.property === "border-radius" ? "radius" : padding.property} adjustment</button>
+            <button disabled={saving || padding.locked || padding.history.undo === 0} onClick={() => void padding.undo()}>Undo {padding.history.undoProperty === "border-radius" ? "radius" : padding.history.undoProperty ?? "padding"} adjustment</button>
+            <button disabled={saving || padding.locked || padding.history.redo === 0} onClick={() => void padding.redo()}>Redo {padding.history.redoProperty === "border-radius" ? "radius" : padding.history.redoProperty ?? "padding"} adjustment</button>
           </span>
         )}
         {server.instrumented && (
