@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { SIZE_PROPERTIES,isGap } from "../src/engine/commands/spacing.mjs";
 import { layoutTools, layoutReport, matchesLayout } from "./layout-tools.mjs";
 import { visualPreflightSchema, matchesVisualPreflight, matchesCommandProperty } from "./visual.mjs";
 import { reject } from "./coordination.mjs";
@@ -95,7 +96,7 @@ const trace = z.strictObject({
 const commandId = z.uuid();
 const commandSequence = z.int().min(0).max(Number.MAX_SAFE_INTEGER);
 const commandValue = z.int().min(0).max(10000);
-const commandProperty = z.enum(["width","height","padding","border-radius"]);
+const commandProperty = z.enum(SIZE_PROPERTIES);
 const historyRef = z.strictObject({file:commandId,site:commandId,revision:z.string().regex(/^[a-f0-9]{64}$/)});
 export const commandHistoryTargetSchema = z.strictObject({
   command:commandId,target:historyRef,parent:historyRef.nullable(),
@@ -124,7 +125,8 @@ const commandRenderCheck = z.strictObject({
   value:commandValue,strategy:z.literal("fixed").optional(),
   expectedMeasured:dimension.optional(),interactionPreview:z.boolean().optional(),
   viewport:z.strictObject({width:dimension,height:dimension}).optional(),
-});
+  gapOwner:z.strictObject({kind:z.enum(["flex","grid"]),children:z.int().min(2).max(64)}).optional(),
+}).refine(v=>isGap(v.property)===!!v.gapOwner);
 function matchesCommandPreview(value, query) {
   const request = query.command;
   return value.command === request.command && value.action === request.action &&

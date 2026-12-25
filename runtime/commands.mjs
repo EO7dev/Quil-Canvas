@@ -1,6 +1,7 @@
 // Host-owned live gestures. The browser owns only a temporary stylesheet;
 // the existing coordinator remains the sole source writer and recovery log.
 import { randomUUID } from "node:crypto";
+import { isSpacingProperty,isGap } from "../src/engine/commands/spacing.mjs";
 import { difference, applyReplacement, inverseReplacement } from "./transform.mjs";
 import { hash } from "../src/engine/project/disk.ts";
 import { openSources } from "../dist/sites.mjs";
@@ -122,6 +123,7 @@ function proofValue(input, instance, property = "padding") {
   if (!parsed.success || parsed.data.instance !== instance ||
       !matchesCommandProperty(parsed.data, property)) fail("UNVERIFIED");
   const proof = parsed.data;
+  if(isSpacingProperty(property)&&(proof.spacingMode!=="horizontal-ltr"||(isGap(property)&&!proof.gapOwner)))fail("UNVERIFIED");
   if (
     proof.activation ||
     proof.interactionPreview ||
@@ -257,6 +259,7 @@ export function commandSession({
       tag: metadata.binding.tag,
       context: base,
       property: propertyOf(metadata),
+      ...(metadata.binding.gapOwner?{gapOwner:metadata.binding.gapOwner}:{}),
       value: metadata.valueAfter,
     };
   }
@@ -290,6 +293,7 @@ export function commandSession({
         !same(patch, metadata.patch) ||
         metadata.scope !== m.scope ||
         propertyOf(metadata) !== propertyOf(m) ||
+        !same(metadata.binding.gapOwner??null,m.binding.gapOwner??null) ||
         metadata.valueBefore !== (undo ? m.valueAfter : m.valueBefore) ||
         metadata.valueAfter !== (undo ? m.valueBefore : m.valueAfter)
       )
@@ -510,6 +514,7 @@ export function commandSession({
       siblings: proof.siblings,
       parentCount: proof.parentCount,
       count: proof.count,
+      ...(proof.gapOwner?{gapOwner:proof.gapOwner}:{}),
     };
   }
   function metadata(operation, lease, proof, plan, deps) {
@@ -1185,7 +1190,8 @@ export function commandSession({
         proof.index === history.index &&
         proof.siblings === history.siblings &&
         proof.parentCount === history.parentCount &&
-        proof.count === history.count
+        proof.count === history.count &&
+        same(proof.gapOwner??null,b.gapOwner??null)
       )
         break;
       // A source receipt can precede HMR. Wait only for the exact old render

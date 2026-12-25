@@ -211,7 +211,7 @@ function createCommandPreview(inspection, live) {
     if (payload.action === "begin")
       return (
         uuid(payload.instance) &&
-        ["width", "height", "padding", "border-radius"].includes(
+        liveSizeProperties.includes(
           payload.property ?? "padding",
         )
       );
@@ -328,6 +328,10 @@ function createCommandPreview(inspection, live) {
         )
           throw Error("STALE_TARGET");
         if (applied.value.value !== payload.value) throw Error("UNSAFE_LAYOUT");
+        if(gapProperty(record.property)){
+          const impact=gapGeometry(record.base.gap,applied.value.gap);
+          if(!impact||impact.resized||(payload.value!==record.base.value&&!impact.moved))throw Error("UNSAFE_LAYOUT");
+        }
         record.sequence = payload.sequence;
         record.value = payload.value;
         record.expected = applied.value;

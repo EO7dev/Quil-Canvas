@@ -2,6 +2,7 @@
 import postcss from "postcss";
 import { applySpans } from "./transform.mjs";
 import { sizingIntent,sourceSizingAllowed } from "./sizing.mjs";
+import { isSpacingProperty, spacingRelated, spacingEdits } from "../src/engine/commands/spacing.mjs";
 import { posix } from "node:path";
 import { rawSpan } from "../dist/sites.mjs";
 import { refuse } from "../src/engine/mapping/result.ts";
@@ -66,6 +67,7 @@ export function modulePatch(owner, path, sheet, property, context, value, live, 
       if (slot === "base") baseRule = true;
       if (slots.has(slot)) ambiguous();
       let decl;
+      const spacing=[];
       for (const item of rule.nodes) {
         if (item.type === "comment") continue;
         if (
@@ -75,6 +77,10 @@ export function modulePatch(owner, path, sheet, property, context, value, live, 
         )
           ambiguous();
         const key = item.prop.toLowerCase();
+        if(isSpacingProperty(property)) {
+          if(spacingRelated(key,property))spacing.push({key,raw:item.value,unsafe:!!item.important,decl:item});
+          continue;
+        }
         if (
           (property === "padding" && key.startsWith("padding-")) ||
           (property === "border-radius" && /^border-.*-radius$/.test(key)) ||
@@ -86,7 +92,7 @@ export function modulePatch(owner, path, sheet, property, context, value, live, 
         if (decl || item.important) ambiguous();
         decl = item;
       }
-      slots.set(slot, { rule, decl });
+      slots.set(slot, { rule, decl, spacing });
     }
   }
   visit(tree.nodes);
@@ -94,6 +100,19 @@ export function modulePatch(owner, path, sheet, property, context, value, live, 
   const slot =
     context.kind === "media" ? context.edge + ":" + context.px : context.kind;
   const target = slots.get(slot);
+  if(isSpacingProperty(property)) {
+    if(slot!=="base"||!live||[...slots].some(([k,v])=>k!=="base"&&v.spacing.length))ambiguous();
+    const edits=spacingEdits(property,target?.spacing,value);
+    if(!edits||edits.some(e=>e.selectedBefore.some(n=>n+"px"!==live.current)))ambiguous();
+    const spans=edits.map(({declaration,css,changed})=>{
+      const {start,end}=rawSpan(sheet,declaration.decl), expected=sheet.text.slice(start,end);
+      if(expected.trim()!==declaration.raw.trim())ambiguous();
+      return {start,end,expected,replacement:changed?css:expected};
+    });
+    const text=applySpans(sheet.text,spans);
+    postcss.parse(text,{from:undefined});
+    return text;
+  }
   if(live){
     const active=(key)=>{
       if(key==="base")return true;

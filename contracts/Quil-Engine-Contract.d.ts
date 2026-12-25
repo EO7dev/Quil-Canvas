@@ -220,10 +220,13 @@ export interface InspectionPort {
 }
 
 // M04 • Mapping
-export type SizeProperty = "width" | "height" | "padding" | "border-radius";
+export type LegacySizeProperty = "width" | "height" | "padding" | "border-radius";
+export type SpacingProperty = "padding-top" | "padding-right" | "padding-bottom" | "padding-left" | "padding-inline" | "padding-block" | "gap" | "row-gap" | "column-gap";
+export type SizeProperty = LegacySizeProperty | SpacingProperty;
+export interface GapOwner {kind:"flex"|"grid";children:number}
 export type Alignment = "start" | "center" | "end";
 export type Change =
-  | { readonly property: SizeProperty; readonly px: number }
+  | { readonly property: LegacySizeProperty; readonly px: number }
   | { readonly property: "justify-self"; readonly value: Alignment }
   | { readonly property: "text"; readonly value: string };
 export type Property = Change["property"];
@@ -271,7 +274,8 @@ export interface LayoutProbeReport {
   positioning:"flow"|"absolute"|"fixed"|"relative"|"sticky";
   flex:{direction:"row"|"row-reverse"|"column"|"column-reverse";wrap:"nowrap"|"wrap"|"wrap-reverse";grow:number;shrink:number}|null;
   alignment:{cellWidth:number;itemWidth:number;options:{value:Alignment;offset:number}[]}|null;
-  assessment:{issues:LayoutIssue[];moved:number;measured:number|null;measurement:"none"|"observed"|"simulated";appliedCss:string|null}|null;
+  gapOwner?:GapOwner;
+  assessment:{issues:LayoutIssue[];moved:number;measured:number|null;measurement:"none"|"observed"|"simulated";appliedCss:string|null;gapMoved?:number;gapResized?:number}|null;
   sourceEditable:false; coverage:"mounted-only";
 }
 export interface LayoutAssessment {
@@ -557,6 +561,7 @@ export interface RenderCheck {
   value?:number;
   strategy?:SizingStrategy;
   expectedMeasured?:number;
+  gapOwner?:GapOwner;
   interactionPreview?:boolean;
   viewport?:{width:number;height:number};
 }

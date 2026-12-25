@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { SIZE_PROPERTIES,isGap } from "./spacing.mjs";
 
 const id = z.uuid();
 const integer = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
@@ -8,12 +9,8 @@ const scope = z.enum(["instance", "page", "global"]);
 const context = z.strictObject({ kind: z.literal("base") });
 // M07b live sizing properties. One authoritative property-intent model: a
 // capability binds exactly one property and can never authorize another.
-export const commandPropertySchema = z.enum([
-  "width",
-  "height",
-  "padding",
-  "border-radius",
-]);
+export const commandPropertySchema = z.enum(SIZE_PROPERTIES);
+const gapOwner=z.strictObject({kind:z.enum(["flex","grid"]),children:z.int().min(2).max(64)});
 const history = z.strictObject({ undo: integer, redo: integer,
   undoProperty: commandPropertySchema.optional(), redoProperty: commandPropertySchema.optional(),
 });
@@ -49,7 +46,8 @@ const check = z.strictObject({
   context,
   property: commandPropertySchema,
   value: pixels,
-});
+  gapOwner:gapOwner.optional(),
+}).refine(v=>isGap(v.property)===!!v.gapOwner);
 
 // Source, patches, paths, proofs and permits never arrive in a command request.
 export const commandRequestSchema = z.discriminatedUnion("action", [
@@ -240,6 +238,7 @@ export const commandJournalSchema = z.strictObject({
     siblings: integer.min(1),
     parentCount: integer,
     count: integer.min(1),
+    gapOwner:gapOwner.optional(),
   }),
   dependencies: z
     .array(
@@ -251,4 +250,4 @@ export const commandJournalSchema = z.strictObject({
     .min(1)
     .max(512)
     .refine((items) => new Set(items.map((d) => d.path)).size === items.length),
-});
+}).refine(v=>isGap(v.property)===!!v.binding.gapOwner);

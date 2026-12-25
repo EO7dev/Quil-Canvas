@@ -1004,3 +1004,192 @@ test("M07b a substituted finish proof is rejected before persistence",{timeout:9
   assert.equal(await panel.getByText(/Saved width/).count(),0);
   assert.deepEqual(app.errors,[]);
 });
+
+
+// M07c native spacing commands: the fixture is independent authored code.
+// Exact source, visible spacing, unaffected values and persistent history
+// are checked separately; a computed value alone cannot authorize a write.
+const spacingJSX='import React from "react";import {createRoot} from "react-dom/client";import "./app.css";createRoot(document.getElementById("root")).render(<main style={{display:"grid",gridTemplateColumns:"190px 190px",alignItems:"start"}}><article style={{width:160,height:96,padding:"8px 12px"}}>One</article><article style={{width:140,height:80,padding:4}}>Two</article></main>)';
+const spacingCases=[
+  {property:"padding-inline",name:"horizontal padding",initial:12,next:20,expected:[8,20,8,20]},
+  {property:"padding-block",name:"vertical padding",initial:8,next:10,expected:[10,12,10,12]},
+  {property:"padding-top",name:"top padding",initial:8,next:10,expected:[10,12,8,12]},
+  {property:"padding-right",name:"right padding",initial:12,next:14,expected:[8,14,8,12]},
+  {property:"padding-bottom",name:"bottom padding",initial:8,next:10,expected:[8,12,10,12]},
+  {property:"padding-left",name:"left padding",initial:12,next:14,expected:[8,12,8,14]},
+];
+function currentFrame(app){const frame=app.page.frames().find(f=>f!==app.page.mainFrame()&&f.url().startsWith(app.origin));assert.ok(frame);return frame;}
+async function spacingValues(app,expected) {
+  await currentFrame(app).waitForFunction(expected=>{
+    const els=[...document.querySelectorAll("article")];
+    const keys=["paddingTop","paddingRight","paddingBottom","paddingLeft"];
+    return els.length===2&&els.every((el,i)=>keys.every((key,j)=>getComputedStyle(el)[key]===expected[i][j]+"px"));
+  },expected);
+}
+async function chooseSpacing(app,item,container=false,scope="This instance") {
+  if(container) {
+    await app.live.getByText("Live",{exact:true}).waitFor();
+    const edit=app.live.getByRole("button",{name:"Edit",exact:true});
+    if(await edit.count())await edit.click();
+    await app.frame.locator("main").click({position:{x:5,y:110}});
+  } else await selectCurrent(app,0);
+  await app.live.getByLabel("Size property").selectOption(item.property);
+  const available=await responseFor(app,"capabilities",()=>app.button("Adjust "+item.name+" live").click());
+  assert.equal(available.state,"available",JSON.stringify(available));
+  assert.equal(available.property,item.property);
+  assert.equal(available.value,item.initial);
+  const panel=app.live.getByRole("region",{name:"Live "+item.name+" adjustment"});
+  const started=await responseFor(app,"begin",()=>panel.getByRole("button",{name:scope,exact:true}).click());
+  assert.equal(started.state,"editing",JSON.stringify(started));
+  assert.equal(started.property,item.property);
+  const field=panel.getByLabel("Live "+item.name+" in pixels");
+  await field.waitFor();
+  return {panel,started,field};
+}
+for(const item of spacingCases)test("M07c "+item.name+" edits only the intended shorthand slots",{timeout:90000},async t=>{
+  const app=await setup(t,spacingJSX,{},0);
+  const {panel,field,started}=await chooseSpacing(app,item);
+  await field.fill(String(item.next));
+  await spacingValues(app,[item.expected,[4,4,4,4]]);
+  assert.equal(await app.read(),spacingJSX);
+  assert.equal((await journal(app)).length,0);
+  await panel.getByRole("button",{name:"Apply "+item.name,exact:true}).click();
+  const saved=await settled(app,started.command);
+  assert.equal(saved.state,"verified",JSON.stringify(saved));
+  assert.equal(saved.property,item.property);
+  const replacement=item.expected.map(n=>n+"px").join(" ");
+  const expected=spacingJSX.replace("8px 12px",replacement);
+  assert.equal(await app.read(),expected);
+  assert.equal((await journal(app)).length,1);
+  const page=await app.page.context().browser().newPage();
+  try{
+    await page.goto(app.origin+"/");
+    await page.locator("article").first().waitFor();
+    const result=await page.locator("article").evaluateAll(nodes=>nodes.map(node=>["paddingTop","paddingRight","paddingBottom","paddingLeft"].map(k=>Number.parseInt(getComputedStyle(node)[k],10))));
+    assert.deepEqual(result,[item.expected,[4,4,4,4]]);
+  }finally{await page.close();}
+  await selectCurrent(app,0);
+  const undo=await responseFor(app,"undo",()=>app.button("Undo "+item.name+" adjustment").click());
+  assert.equal((await settled(app,undo.command)).state,"verified");
+  assert.equal(await app.read(),spacingJSX);
+  await spacingValues(app,[[8,12,8,12],[4,4,4,4]]);
+  await selectCurrent(app,0);
+  const redo=await responseFor(app,"redo",()=>app.button("Redo "+item.name+" adjustment").click());
+  assert.equal((await settled(app,redo.command)).state,"verified");
+  assert.equal(await app.read(),expected);
+  assert.equal((await journal(app)).length,3);
+  assert.deepEqual(app.errors,[]);
+});
+test("M07c existing independent edge declarations form one atomic axis edit",{timeout:90000},async t=>{
+  const source=spacingJSX.replace('padding:"8px 12px"','paddingTop:8,paddingBottom:8,paddingLeft:12,paddingRight:12');
+  const app=await setup(t,source,{},0);
+  const item=spacingCases[1],{panel,field,started}=await chooseSpacing(app,item);
+  await field.fill(String(item.next));
+  await spacingValues(app,[item.expected,[4,4,4,4]]);
+  assert.equal(await app.read(),source);
+  await field.press("Escape");
+  assert.equal((await settled(app,started.command)).state,"unchanged");
+  await spacingValues(app,[[8,12,8,12],[4,4,4,4]]);
+  assert.equal((await journal(app)).length,0);
+  const second=await chooseSpacing(app,item);
+  await second.field.fill(String(item.next));
+  await spacingValues(app,[item.expected,[4,4,4,4]]);
+  await second.panel.getByRole("button",{name:"Apply "+item.name,exact:true}).click();
+  const saved=await settled(app,second.started.command);
+  assert.equal(saved.state,"verified",JSON.stringify(saved));
+  assert.equal(await app.read(),source.replace("paddingTop:8,paddingBottom:8","paddingTop:10,paddingBottom:10"));
+  assert.equal((await journal(app)).length,1);
+  assert.equal(await panel.getByRole("alert").count(),0);
+});
+
+const flexJSX='import React from "react";import {createRoot} from "react-dom/client";import "./app.css";createRoot(document.getElementById("root")).render(<main style={{display:"flex",gap:8,width:400,height:120,alignItems:"flex-start"}}><article style={{width:80,height:60,flexShrink:0}}>One</article><article style={{width:80,height:60,flexShrink:0}}>Two</article></main>)';
+async function gapValues(app,property,value,distance) {
+  await currentFrame(app).waitForFunction(({property,value,distance})=>{
+    const main=document.querySelector("main"),nodes=[...main.children];
+    const a=nodes[0].getBoundingClientRect(),b=nodes[1].getBoundingClientRect();
+    return getComputedStyle(main).getPropertyValue(property)===value+"px"&&
+      a.width===80&&b.width===80&&a.height===60&&b.height===60&&Math.abs(b.x-a.right-distance)<.5;
+  },{property,value,distance});
+}
+test("M07c flex gap belongs to the container and moves children without resizing them",{timeout:120000},async t=>{
+  const app=await setup(t,flexJSX,{},0),item={property:"gap",name:"gap",initial:8,next:16};
+  const {panel,field,started}=await chooseSpacing(app,item,true);
+  await field.fill("16");await gapValues(app,"gap",16,16);
+  assert.equal(await app.read(),flexJSX);
+  await panel.getByRole("button",{name:"Apply gap",exact:true}).click();
+  const saved=await settled(app,started.command);
+  assert.equal(saved.state,"verified",JSON.stringify(saved));
+  assert.deepEqual(saved.check.gapOwner,{kind:"flex",children:2});
+  assert.equal(await app.read(),flexJSX.replace("gap:8","gap:16"));
+  const page=await app.page.context().browser().newPage();
+  try{
+    await page.goto(app.origin+"/");
+    await page.locator("article").first().waitFor();
+    assert.equal(await page.locator("main").evaluate(node=>getComputedStyle(node).gap),"16px");
+  }finally{await page.close();}
+  const edit=app.live.getByRole("button",{name:"Edit",exact:true});if(await edit.count())await edit.click();
+  await app.frame.locator("main").click({position:{x:5,y:110}});
+  const undo=await responseFor(app,"undo",()=>app.button("Undo gap adjustment").click());
+  assert.equal((await settled(app,undo.command)).state,"verified");
+  assert.equal(await app.read(),flexJSX);await gapValues(app,"gap",8,8);
+  await app.frame.locator("main").click({position:{x:5,y:110}});
+  const redo=await responseFor(app,"redo",()=>app.button("Redo gap adjustment").click());
+  assert.equal((await settled(app,redo.command)).state,"verified");
+  assert.equal(await app.read(),flexJSX.replace("gap:8","gap:16"));await gapValues(app,"gap",16,16);
+  assert.equal((await journal(app)).length,3);assert.deepEqual(app.errors,[]);
+});
+const gridJSX='import React from "react";import {createRoot} from "react-dom/client";import s from "./grid.module.css";import "./app.css";createRoot(document.getElementById("root")).render(<main className={s.grid}><article style={{width:80,height:60}}>One</article><article style={{width:80,height:60}}>Two</article><article style={{width:80,height:60}}>Three</article><article style={{width:80,height:60}}>Four</article></main>)';
+const gridCSS='.grid {display:grid;grid-template-columns:100px 100px;grid-template-rows:70px 70px;gap:8px 12px;height:190px;align-items:start;}';
+for(const item of [{property:"row-gap",name:"row gap",initial:8,next:14,expected:"14px 12px"},{property:"column-gap",name:"column gap",initial:12,next:18,expected:"8px 18px"}])test("M07c CSS Module "+item.name+" edits only its axis",{timeout:120000},async t=>{
+  const app=await setup(t,gridJSX,{"grid.module.css":gridCSS},0);
+  // Choose the empty track area rather than a descendant.
+  await app.live.getByText("Live",{exact:true}).waitFor();
+  await app.frame.locator("main").click({position:{x:300,y:110}});
+  await app.live.getByLabel("Size property").selectOption(item.property);
+  const cap=await responseFor(app,"capabilities",()=>app.button("Adjust "+item.name+" live").click());
+  assert.equal(cap.state,"available",JSON.stringify(cap));
+  assert.deepEqual(cap.scopes,["global"]);
+  const panel=app.live.getByRole("region",{name:"Live "+item.name+" adjustment"});
+  const started=await responseFor(app,"begin",()=>panel.getByRole("button",{name:"Across the product",exact:true}).click());
+  assert.equal(started.state,"editing",JSON.stringify(started));
+  await panel.getByLabel("Live "+item.name+" in pixels").fill(String(item.next));
+  await currentFrame(app).waitForFunction(({property,next})=>getComputedStyle(document.querySelector("main")).getPropertyValue(property)===next+"px",item);
+  assert.equal(await app.read("grid.module.css"),gridCSS);
+  await panel.getByRole("button",{name:"Apply "+item.name,exact:true}).click();
+  const saved=await settled(app,started.command);
+  assert.equal(saved.state,"verified",JSON.stringify(saved));
+  assert.deepEqual(saved.check.gapOwner,{kind:"grid",children:4});
+  assert.equal(await app.read("grid.module.css"),gridCSS.replace("8px 12px",item.expected));
+  assert.equal(await app.read(),gridJSX);
+  assert.equal((await journal(app)).length,1);assert.deepEqual(app.errors,[]);
+});
+test("M07c ambiguous shorthand/longhand ownership and non-container gap refuse without writes",{timeout:90000},async t=>{
+  const source=spacingJSX.replace('padding:"8px 12px"','padding:8,paddingTop:4,gap:8');
+  const app=await setup(t,source,{},0);
+  for(const item of [{property:"padding-top",name:"top padding"},{property:"gap",name:"gap"}]){
+    await selectCurrent(app,0);
+    await app.live.getByLabel("Size property").selectOption(item.property);
+    const pending=app.page.waitForResponse(r=>commandRequest(r.request())?.payload.action==="capabilities");
+    await app.button("Adjust "+item.name+" live").click();
+    const response=await (await pending).json();
+    assert.equal(response.ok,false,JSON.stringify(response));
+    assert.ok(["UNSUPPORTED","AMBIGUOUS_SOURCE","UNVERIFIED"].includes(response.error.code),JSON.stringify(response));
+    assert.equal(await app.read(),source);
+    assert.deepEqual(await history(app),{undo:0,redo:0});
+    assert.equal((await journal(app)).length,0);
+  }
+});
+test("M07c gap enlargement that shrinks children refuses and restores the complete preview",{timeout:90000},async t=>{
+  const source=flexJSX.replace("width:400","width:150").replaceAll("flexShrink:0","flexShrink:1");
+  const app=await setup(t,source,{},0),item={property:"gap",name:"gap",initial:8,next:24};
+  const {field,started}=await chooseSpacing(app,item,true);
+  await field.fill("24");
+  const result=await settled(app,started.command);
+  assert.equal(result.state,"rejected",JSON.stringify(result));
+  assert.equal(result.error.code,"UNSAFE_LAYOUT",JSON.stringify(result));
+  assert.equal(await app.read(),source);
+  await currentFrame(app).waitForFunction(()=>getComputedStyle(document.querySelector("main")).gap==="8px");
+  assert.deepEqual(await history(app),{undo:0,redo:0});
+  assert.equal((await journal(app)).length,0);
+  assert.deepEqual(app.errors,[]);
+});

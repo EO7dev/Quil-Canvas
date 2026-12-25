@@ -440,7 +440,7 @@ export function liveInspection(
         !!value && exact(value, "file,revision,site") && id(value.file) && id(value.site) &&
         typeof value.revision === "string" && /^[a-f0-9]{64}$/.test(value.revision);
       const integer = (value: number, min: number) => Number.isSafeInteger(value) && value >= min;
-      const properties = ["width", "height", "padding", "border-radius"];
+      const properties = ["width", "height", "padding", "border-radius","padding-top","padding-right","padding-bottom","padding-left","padding-inline","padding-block","gap","row-gap","column-gap"];
       // Legacy padding targets omit the property; M07b records name it.
       const keys = history.property === undefined
         ? "command,count,external,index,parent,parentCount,siblings,tag,target,value"
@@ -472,7 +472,7 @@ export function liveInspection(
         begin: preview?.action === "begin" && preview.property === undefined ? "action,command,instance" : "action,command,instance,property", update: "action,command,sequence,value",
         finish: "action,command,sequence", cancel: "action,command",
       };
-      const properties = ["width", "height", "padding", "border-radius"];
+      const properties = ["width", "height", "padding", "border-radius","padding-top","padding-right","padding-bottom","padding-left","padding-inline","padding-block","gap","row-gap","column-gap"];
       if (!preview || !id(preview.command) || Object.keys(preview).sort().join() !== keys[preview.action] ||
           (preview.action === "begin" &&
             (!id(preview.instance) || !properties.includes(preview.property ?? "padding"))) ||

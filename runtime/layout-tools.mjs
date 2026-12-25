@@ -1,6 +1,7 @@
 import { z } from "zod";
+import { SIZE_PROPERTIES,isGap } from "../src/engine/commands/spacing.mjs";
 const instance=z.uuid();
-const property=z.enum(["width","height","padding","border-radius"]);
+const property=z.enum(SIZE_PROPERTIES);
 const value=z.number().int().min(0).max(10000);
 const context={instance};
 const constraint={instance,property};
@@ -47,7 +48,8 @@ export const layoutReport=z.strictObject({
   positioning:z.enum(["flow","absolute","fixed","relative","sticky"]),
   flex:z.strictObject({direction:z.enum(["row","row-reverse","column","column-reverse"]),wrap:z.enum(["nowrap","wrap","wrap-reverse"]),grow:dimension,shrink:dimension}).nullable(),
   alignment,
-  assessment:z.strictObject({issues,moved:z.int().min(0).max(64),measured:dimension.nullable(),measurement:z.enum(["none","observed","simulated"]),appliedCss:z.string().max(64).nullable()}).nullable(),
+  gapOwner:z.strictObject({kind:z.enum(["flex","grid"]),children:z.int().min(2).max(64)}).optional(),
+  assessment:z.strictObject({issues,moved:z.int().min(0).max(64),measured:dimension.nullable(),measurement:z.enum(["none","observed","simulated"]),appliedCss:z.string().max(64).nullable(),gapMoved:z.int().min(0).max(64).optional(),gapResized:z.int().min(0).max(64).optional()}).nullable(),
   interactionPreview:z.enum(["hover","focus","focus-visible","active","disabled"]).optional(),
   sourceEditable:z.literal(false),coverage:z.literal("mounted-only"),
 });
@@ -59,7 +61,11 @@ export function matchesLayout(report,query){
   if(has&&(report.proposal.property!==expected.property||report.proposal.value!==(expected.value??null)||report.proposal.strategy!==(expected.strategy??"fixed")))return false;
   const names=report.constraints.map(c=>c.property);
   if(expected.property?names.length!==1||names[0]!==expected.property:names.length!==4||new Set(names).size!==4)return false;
+  if(isGap(expected.property)!==!!report.gapOwner)return false;
   const a=report.assessment;
+  if(a?.measurement==="simulated"&&isGap(expected.property)&&
+    (a.gapMoved===undefined||a.gapResized===undefined||a.gapMoved>report.gapOwner.children||a.gapResized>report.gapOwner.children))return false;
+  if(!isGap(expected.property)&&a&&(a.gapMoved!==undefined||a.gapResized!==undefined))return false;
   if(a&&(query.tool==="verify_layout"?a.measurement!=="observed":a.measurement==="observed"))return false;
   if(a?.measurement==="simulated"&&a.measured===null)return false;
   return true;

@@ -123,6 +123,7 @@ function visualStyles(node, property, modules) {
   const related = (k) =>
     k === "all" ||
     k === property ||
+    (liveSpacingProperties.includes(property)&&(gapProperty(property)?gapProperty(k):k==="padding"||k.startsWith("padding-"))) ||
     aliases[property]?.some(
       (a) =>
         k.startsWith(a) &&

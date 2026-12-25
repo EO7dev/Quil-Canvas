@@ -6,12 +6,12 @@ import type {
   LiveCommandResult,
   SessionId,
   StudioRuntime,
+  SizeProperty,
 } from "../../contracts/Quil-Engine-Contract";
 
 type Available = Extract<LiveCommandResult, { state: "available" }>;
 type History = { undo: number; redo: number; undoProperty?: SizeProperty; redoProperty?: SizeProperty };
 type Pending = "capabilities" | "begin" | "commit" | "cancel" | "undo" | "redo" | "status" | "verifyAgain";
-type SizeProperty = "width" | "height" | "padding" | "border-radius";
 const saved = (r?: LiveCommandResult) =>
   r?.state === "verified" || r?.state === "saved-unverified";
 const restorationPending = (r?: LiveCommandResult) =>
@@ -21,19 +21,25 @@ const historyRecovery = (r?: LiveCommandResult) =>
 const terminal = (r?: LiveCommandResult) =>
   saved(r) || r?.state === "unchanged" || (r?.state === "rejected" && !restorationPending(r));
 const valid = (text: string) => /^\d{1,5}$/.test(text) && Number(text) <= 10000;
-const properties = ["width", "height", "padding", "border-radius"];
+const properties:SizeProperty[] = ["width","height","padding","border-radius","padding-top","padding-right","padding-bottom","padding-left","padding-inline","padding-block","gap","row-gap","column-gap"];
 const labels: Record<SizeProperty, string> = {
   width: "Width",
   height: "Height",
   padding: "Padding",
   "border-radius": "Radius",
+  "padding-top":"Top padding","padding-right":"Right padding","padding-bottom":"Bottom padding","padding-left":"Left padding",
+  "padding-inline":"Horizontal padding","padding-block":"Vertical padding",gap:"Gap","row-gap":"Row gap","column-gap":"Column gap",
 };
 const lower: Record<SizeProperty, string> = {
   width: "width",
   height: "height",
   padding: "padding",
   "border-radius": "radius",
+  "padding-top":"top padding","padding-right":"right padding","padding-bottom":"bottom padding","padding-left":"left padding",
+  "padding-inline":"horizontal padding","padding-block":"vertical padding",gap:"gap","row-gap":"row gap","column-gap":"column gap",
 };
+export const sizingName=(p:SizeProperty)=>lower[p];
+export const sizingLabel=(p:SizeProperty)=>labels[p];
 
 /** Owns the command outside the keyed inspector. A lost response is recovered
  * by ID; it is never converted into a new write or an optimistic success. */

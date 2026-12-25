@@ -1,8 +1,9 @@
+import { SIZE_PROPERTIES } from "../src/engine/commands/spacing.mjs";
 // A sizing intent is an explicit authored decision, not a computed pixel value.
 // No arbitrary CSS, token replacement, expressions, or prop type widening.
 export function sizingIntent(property,value,strategy){
   const mode=strategy??"fixed";
-  if(!["width","height","padding","border-radius"].includes(property)||
+  if(!SIZE_PROPERTIES.includes(property)||
      !["fixed","relative","fill","hug","auto"].includes(mode)||
      (mode!=="fixed"&&!["width","height"].includes(property)))return null;
   const numeric=mode==="fixed"||mode==="relative";

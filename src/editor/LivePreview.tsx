@@ -14,7 +14,7 @@ import type {
   Catalog,
 } from "../../contracts/Quil-Engine-Contract";
 import { connectFrame, localRoute, type View } from "../engine/runtime/frame";
-import { useLivePadding, type LivePaddingController } from "./useLivePadding";
+import { useLivePadding, sizingName, type LivePaddingController } from "./useLivePadding";
 
 export function LivePreview({
   server,
@@ -504,8 +504,8 @@ export function LivePreview({
         )}
         {(padding.history.undo > 0 || padding.history.redo > 0) && (
           <span className="live-padding-history">
-            <button disabled={saving || padding.locked || padding.history.undo === 0} onClick={() => void padding.undo()}>Undo {padding.history.undoProperty === "border-radius" ? "radius" : padding.history.undoProperty ?? "padding"} adjustment</button>
-            <button disabled={saving || padding.locked || padding.history.redo === 0} onClick={() => void padding.redo()}>Redo {padding.history.redoProperty === "border-radius" ? "radius" : padding.history.redoProperty ?? "padding"} adjustment</button>
+            <button disabled={saving || padding.locked || padding.history.undo === 0} onClick={() => void padding.undo()}>Undo {sizingName(padding.history.undoProperty ?? "padding")} adjustment</button>
+            <button disabled={saving || padding.locked || padding.history.redo === 0} onClick={() => void padding.redo()}>Redo {sizingName(padding.history.redoProperty ?? "padding")} adjustment</button>
           </span>
         )}
         {server.instrumented && (

@@ -36,7 +36,7 @@ function layoutConstraint(property, data) {
   return {property,min,max,measured,basis,issues};
 }
 function layoutIntent(tool, query) {
-  const names = ["width","height","padding","border-radius"];
+  const names = liveSizeProperties;
   const valueTool = ["assess_layout_change","get_layout_impact","verify_layout"].includes(tool);
   const propertyTool = valueTool || tool === "get_layout_constraints";
   if (!query || typeof query !== "object" || Array.isArray(query) ||
@@ -66,11 +66,20 @@ function gridAlignment(cell, width, marginStart, marginEnd) {
 }
 
 const layoutProperties = ["width", "height", "padding", "border-radius"];
+const liveSpacingProperties = ["padding-top","padding-right","padding-bottom","padding-left","padding-inline","padding-block","gap","row-gap","column-gap"];
+const liveSizeProperties = [...layoutProperties,...liveSpacingProperties];
+const gapProperty = p => ["gap","row-gap","column-gap"].includes(p);
+const spacingMode = node => {const css=getComputedStyle(node);return css.writingMode==="horizontal-tb"&&css.direction==="ltr";};
 const layoutNames = [
   "get_layout_context", "get_layout_constraints", "get_editable_properties",
   "assess_layout_change", "get_layout_impact", "verify_layout", "get_layout_issues",
 ];
 function layoutMeasured(css, property) {
+  if (property==="padding-inline"||property==="padding-block"||property==="gap") {
+    const keys=property==="padding-inline"?["padding-left","padding-right"]:property==="padding-block"?["padding-top","padding-bottom"]:["row-gap","column-gap"];
+    const values=keys.map(k=>css.getPropertyValue(k));
+    return values.every(v=>v===values[0])?values[0]:"";
+  }
   if (property === "padding" || property === "border-radius") {
     const keys = property === "padding"
       ? ["padding-top", "padding-right", "padding-bottom", "padding-left"]
@@ -138,6 +147,35 @@ function layoutFamily(parent) {
   }
   return family;
 }
+// A gap belongs to a mounted flex/grid container, never to an item or
+// anonymous/unobservable layout. Reject unbounded, wrapped and invisible
+// children; their geometry cannot be attributed to one authored gap.
+function layoutGapChildren(node) {
+  const css=getComputedStyle(node),kind=layoutParent(css);
+  if(!["flex","grid"].includes(kind)||!spacingMode(node)||
+    (kind==="flex"&&css.flexWrap!=="nowrap")||
+    node.childElementCount<2||node.childElementCount>64||node.childNodes.length>256||
+    [...node.childNodes].some(n=>n.nodeType===Node.TEXT_NODE&&(n.length>4096||n.textContent.trim())))return null;
+  const children=[...node.children].map(child=>{
+    const style=getComputedStyle(child),rect=layoutRect(child);
+    return rect&&rect[2]>0&&rect[3]>0&&child instanceof HTMLElement&&
+      style.visibility==="visible"&&!["none","contents"].includes(style.display)&&
+      ["static","relative"].includes(style.position)&&layoutStable(child)?{child,rect}:null;
+  });
+  return children.every(Boolean)?{kind,children}:null;
+}
+function gapGeometry(before,after) {
+  if(!before||!after||before.kind!==after.kind||before.children.length!==after.children.length||
+    before.children.some((entry,i)=>entry.child!==after.children[i].child))return null;
+  let moved=0,resized=0;
+  for(const [i,entry] of before.children.entries()){
+    const a=entry.rect,b=after.children[i].rect;
+    if(!layoutSame(a.slice(0,2),b.slice(0,2)))moved++;
+    if(!layoutSame(a.slice(2,4),b.slice(2,4))||
+      b[4]-b[6]>Math.max(0,a[4]-a[6])+1||b[5]-b[7]>Math.max(0,a[5]-a[7])+1)resized++;
+  }
+  return {moved,resized};
+}
 function layoutFingerprint(node,identify) {
   const parent=node.parentElement;
   if(!parent || parent.childElementCount>65) return null;
@@ -146,7 +184,7 @@ function layoutFingerprint(node,identify) {
   const values=family.map(el=>{
     const r=layoutRect(el),s=getComputedStyle(el);
     return r&&[identify(el),r.map(v=>Math.round(v*1000)/1000),
-      s.display,s.position,s.boxSizing,s.minWidth,s.maxWidth,s.minHeight,s.maxHeight,
+      s.display,s.position,s.writingMode,s.direction,s.boxSizing,s.minWidth,s.maxWidth,s.minHeight,s.maxHeight,
       s.aspectRatio,s.flexDirection,s.flexWrap,s.flexGrow,s.flexShrink,s.flexBasis,
       s.gridTemplateColumns,s.gridTemplateRows,s.gridColumnStart,s.gridColumnEnd,
       s.gridRowStart,s.gridRowEnd,s.rowGap,s.columnGap,s.justifyContent,s.alignItems,
@@ -179,6 +217,9 @@ function layoutProbe(node, view, tool, query, valid, interactionPreview=null) {
   if (!valid() || !node.parentElement) return {error:"STALE_TARGET"};
   const parent=node.parentElement, css=getComputedStyle(node), parentCSS=getComputedStyle(parent);
   const kind=layoutParent(parentCSS);
+  if(liveSpacingProperties.includes(property)&&!spacingMode(node))return {error:"UNSUPPORTED"};
+  const gapBefore=gapProperty(property)?layoutGapChildren(node):null;
+  if(gapProperty(property)&&!gapBefore)return {error:"UNSUPPORTED"};
   const sizes=(axis)=> {
     const sides=axis==="width"?["left","right"]:["top","bottom"];
     const parts=sides.flatMap(s=>[layoutPx(css.getPropertyValue("padding-"+s)),layoutPx(css.getPropertyValue("border-"+s+"-width"))]);
@@ -212,6 +253,7 @@ function layoutProbe(node, view, tool, query, valid, interactionPreview=null) {
       parentCSS.writingMode==="horizontal-tb" && !["absolute","fixed"].includes(css.position)
       ? gridAlignment(view.cell,rect[2],layoutPx(css.marginLeft),layoutPx(css.marginRight)):null,
     ...(interactionPreview?{interactionPreview}:{}),
+    ...(gapBefore?{gapOwner:{kind:gapBefore.kind,children:gapBefore.children.length}}:{}),
     assessment:null,sourceEditable:false,coverage:"mounted-only",
   };
   if (!needsValue) return {value:report};
@@ -255,7 +297,7 @@ function layoutProbe(node, view, tool, query, valid, interactionPreview=null) {
   if(familyBefore.some(r=>!r)){issue("unverified");return {value:report};}
   if(before.some(r=>!r)){issue("unverified");return {value:report};}
   const original=Array.from(document.adoptedStyleSheets??[]);
-  let sheet, after, actual=null, appliedCss=null,restored=false, conflict=false, applied=false, failed=false;
+  let sheet, after, actual=null, appliedCss=null,restored=false, conflict=false, applied=false, failed=false,gapImpact=null;
   const sameSheets=(a,b)=>a.length===b.length&&a.every((s,i)=>s===b[i]);
   try{
     // A constructed stylesheet avoids changing any authored style attribute
@@ -267,6 +309,7 @@ function layoutProbe(node, view, tool, query, valid, interactionPreview=null) {
     after=[layoutRect(node),layoutRect(parent),...peers.map(layoutRect)];
     actual=layoutPx(layoutMeasured(getComputedStyle(node),property));
     appliedCss=layoutSpecified(node,property);
+    if(gapBefore){gapImpact=gapGeometry(gapBefore,layoutGapChildren(node));if(!gapImpact)failed=true;}
     if(!fixed&&appliedCss!==intent.css)failed=true;
     if(after.some(r=>!r)||!valid()||family.some(n=>!layoutStable(n))) failed=true;
   }catch{failed=true;}
@@ -291,6 +334,8 @@ function layoutProbe(node, view, tool, query, valid, interactionPreview=null) {
   if(!restored) return {error:"RESET_FAILED"};
   if(failed||!applied||!after||actual===null){issue("unverified");return {value:report};}
   result.measurement="simulated";result.measured=actual;result.appliedCss=appliedCss;
+  if(gapImpact){result.gapMoved=gapImpact.moved;result.gapResized=gapImpact.resized;}
+  if(gapImpact?.resized)issue("clamped");
   // Do not compare a resolved pixel measurement to a percentage or a keyword.
   if(fixed&&Math.abs(actual-value)>0.5) issue("clamped");
   if(constraint.measured===null && ["padding","border-radius"].includes(property))

@@ -1,6 +1,6 @@
 # Quil Canvas · Ten-module engine contract
 
-**Version 0.12.1 · M07b live command property binding (wire 0.12) · 25 December 2026**
+**Version 0.12.2 · M07c spacing (wire 0.12) · 25 December 2026**
 
 **Product promise.** Open a trusted local React application, select a rendered element, edit its appearance and see the live result and proposed source change during the gesture. Release to save once. Reopen the project outside Quil and see the same result.
 
@@ -28,6 +28,12 @@ See the [M06 plan](../docs/M06-Plan.md). The imported-application adapter is `St
 Fixed whole-pixel width, height and uniform border-radius extend the same base-style live command lifecycle. The wire version remains 0.12; paired hosts and browser guests support this additive extension. Non-padding capability and command results carry `property`, including recovery from the existing journal. `undoProperty` and `redoProperty` identify the next non-padding history record when present. Omitted properties retain only the original M06 padding meaning; they must not authorize a width, height or radius command. Padding commands and older padding journals retain their existing result shape and replay semantics.
 
 All new guest source proofs name the measured property; capture, begin/finish, layout preflight and history recovery reject substituted or missing property evidence for non-padding. Post-save checks are tied to the recorded property and exact source receipt. A history action uses the next recorded property, not the currently displayed inspector property. Existing discrete visual proofs and operations are unchanged. Unsupported source ownership, non-fixed sizes and asymmetric radius remain explicit refusals.
+
+### 0.12.2 additive M07c spacing extension
+
+The same live command accepts `padding-top/right/bottom/left`, `padding-inline/block` (horizontal/vertical), `gap`, `row-gap` and `column-gap`. Existing uniform padding remains on its original path. Current and proposed values must be bounded whole pixels, and logical axes require a verified horizontal-tb LTR view. An asymmetric axis cannot be reduced to one scalar. Existing literal JSX and direct CSS Module declarations may own one or several physical slots; the source plan updates only those slots, expanding a shorthand in its own value where necessary. Every requested slot must have exactly one owner. Overlap, unsupported logical aliases, non-pixel/dynamic declarations, absence, ambiguous cascade, and unsupported scope are refusals, never implicit inline overrides. Conditional live spacing, forwarded prop/utility/injected spacing, margins and non-fixed modes remain deferred. Repeated direct source has only an explicitly confirmed shared scope; do not claim page isolation.
+
+Gap is a container operation. A gap proof binds a bounded mounted flex/grid owner (2–64 observed in-flow children, nowrap flex, no anonymous content) and the post-save check carries the same owner kind and count. A simulated change must move affected children without resizing or introducing overflow; inactive axes, wrapping, missing ownership and unstable geometry refuse. Preview restores its owned stylesheet on failure and does not write. Journal replay binds the recorded property and gap owner; exact guarded undo/redo remain on the existing coordinator. Old 0.12/M06 padding and 0.12.1 size records remain compatible. Generic legacy layout summaries still return their original four constraints; new property-specific queries report their bounded evidence.
 
 ## 0.11 · Browser layout assessment
 

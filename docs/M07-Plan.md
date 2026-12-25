@@ -13,3 +13,10 @@ The imported-app visual resolver already handles supported JSX styles and forwar
 5. Literal content and conditions: syntax-aware literal text, no dynamic/translated text, injection-safe escaping; explicit supported tokens and conditions only.
 
 Each new control must pass source ownership and revision checks, preview/cancel without writes, one confirmed save, reload, preservation of unaffected source and scope, exact undo/redo and failure tests. Keep unsupported combinations visible as refusals. No multi-file visual transactions, structural rewriting, implicit scope expansion, new journal or duplicate writer. Report implemented slices separately; do not close M07 on partial delivery.
+
+## M07c bounded implementation profile
+
+- Fixed whole-pixel spacing: existing individual physical padding edges, horizontal/vertical linked axes, and flex/grid gap (uniform, row or column). Literal JSX and direct CSS Module shorthands/longhands are eligible only when all requested slots have unique existing source ownership. Refuse overlapping, dynamic, nonpixel, missing, logical start/end alias and non-horizontal-LTR contexts. A mixed axis is not a scalar.
+- The edited declaration retains unrelated spacing values. A shorthand may expand in its own bounded syntax span; no new style, class, source file or writer is introduced. For direct repeated syntax, only explicitly confirmed shared scope is offered; forwarded props, compiled utilities, conditional live spacing and margins remain excluded.
+- Gap requires a real bounded flex/grid container and stable visible in-flow children, with nowrap flex. Both simulation and managed preview refuse resizing; save and history rely on the exact recorded property, gap owner and source bytes. Existing M06/M07b commands remain supported.
+- Required evidence: test exact source, independent reload, unaffected sides/peers, cancellation/no writes, one save, guarded inverse, gap owner/child geometry, malformed and substituted property, missing ownership, conflicting shorthand/longhand/logical declaration, unsafe layout and full CI.

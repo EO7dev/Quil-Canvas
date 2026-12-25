@@ -5,6 +5,7 @@ import { applySpans } from "./transform.mjs";
 import { compiledOwner, compiledSchema } from "./compiled.mjs";
 import { layoutReport, matchesLayout } from "./layout-tools.mjs";
 import { sizingIntent, sourceSizingAllowed } from "./sizing.mjs";
+import { SIZE_PROPERTIES, isSpacingProperty, isGap, cssKey, spacingEdits } from "../src/engine/commands/spacing.mjs";
 import { parse } from "@babel/parser";
 import traverse from "@babel/traverse";
 import { z } from "zod";
@@ -18,7 +19,9 @@ const id = z.uuid(),
 const ref = z.strictObject({ file: id, site: id, revision: digest });
 const evidence = z.strictObject({
   // Legacy discrete proofs omitted this field; live non-padding commands require it.
-  property: z.enum(["width", "height", "padding", "border-radius"]).optional(),
+  property: z.enum(SIZE_PROPERTIES).optional(),
+  spacingMode: z.literal("horizontal-ltr").optional(),
+  gapOwner: z.strictObject({kind:z.enum(["flex","grid"]),children:z.int().min(2).max(64)}).optional(),
   compiled: compiledSchema,
   external: z.boolean(),
   styles: z.strictObject({
@@ -54,7 +57,7 @@ const evidence = z.strictObject({
   activeStates:z.array(z.enum(["hover","focus","focus-visible","active","disabled"])).max(5),
   interactionPreview:z.strictObject({kind:z.enum(["hover","focus","focus-visible","active","disabled"]),
     token:id,file:id,revision:digest,authored:z.boolean()}).nullable().optional(),
-});
+}).refine(v=>isGap(v.property)===!!v.gapOwner && isSpacingProperty(v.property)===!!v.spacingMode);
 export const visualPreflightSchema=z.strictObject({
   proof:evidence,
   report:layoutReport,
@@ -86,6 +89,9 @@ export function layoutWriteRefusal(report,proof,property,value,strategy) {
      report.proposal?.property!==property||report.proposal?.value!==(value??null)||
      report.proposal?.strategy!==intent.mode) return "STALE_TARGET";
   if(a?.issues.includes("inactive"))return "UNVERIFIED";
+  if(isGap(property)&&(!proof.gapOwner||!report.gapOwner||proof.gapOwner.kind!==report.gapOwner.kind||
+    proof.gapOwner.children!==report.gapOwner.children||a?.gapResized===undefined||a?.gapMoved===undefined))return "UNVERIFIED";
+  if(isGap(property)&&(a.gapResized!==0||(proof.current!==value+"px"&&!a.gapMoved)))return "UNSAFE_LAYOUT";
   if(c?.basis==="unsupported"||report.confidence==="unstable"||report.confidence==="approximate"||
      report.identity==="uncertain"||a?.measurement!=="simulated"||a.measured===null||
      a.issues.includes("unverified"))return "UNVERIFIED";
@@ -103,6 +109,8 @@ const fields = {
   height: "height",
   padding: "padding",
   "border-radius": "borderRadius",
+  "padding-top":"paddingTop","padding-right":"paddingRight","padding-bottom":"paddingBottom","padding-left":"paddingLeft",
+  "padding-inline":"paddingInline","padding-block":"paddingBlock",gap:"gap","row-gap":"rowGap","column-gap":"columnGap",
 };
 const request = z.strictObject({
   proof: evidence,
@@ -169,6 +177,28 @@ function overlaps(obj, key) {
       (key === "borderRadius" && /^border.+(?:Radius|-radius)$/.test(k)) ||
       (["height", "width"].includes(key) && /^(inlineSize|blockSize)$/.test(k))
     );
+  });
+}
+// New spacing controls never create an inline override. Every changed
+// physical slot is owned by one existing literal declaration.
+function existingSpacing(node, property, value, source, current) {
+  if(!safe(node))return null;
+  const obj=attr(node,"style")?.value?.expression;
+  if(obj?.type!=="ObjectExpression"||obj.properties.length>128||obj.properties.some(p=>p.type!=="ObjectProperty"||p.computed||p.shorthand))return null;
+  const keys=obj.properties.map(p=>p.key.name??p.key.value);
+  if(keys.some(k=>typeof k!=="string"||["__proto__","constructor","prototype"].includes(k))||new Set(keys.map(cssKey)).size!==keys.length)return null;
+  const declarations=obj.properties.map(p=>{
+    const key=cssKey(p.key.name??p.key.value),v=p.value;
+    const raw=v.type==="NumericLiteral"&&Number.isSafeInteger(v.value)&&v.value>=0?v.value+"px":
+      v.type==="StringLiteral"?v.value:null;
+    return {key,raw,unsafe:raw===null,node:v};
+  });
+  const edits=spacingEdits(property,declarations,value);
+  if(!edits||edits.some(e=>e.selectedBefore.some(n=>n+"px"!==current)))return null;
+  return edits.map(({declaration,css,changed})=>{
+    const v=declaration.node, original=source.text.slice(v.start,v.end);
+    const literal=!changed?original:v.type==="NumericLiteral"&&/^\d+px$/.test(css)?String(Number.parseInt(css,10)):JSON.stringify(css);
+    return {start:v.start,end:v.end,render:()=>literal};
   });
 }
 function style(node, key, intent) {
@@ -553,11 +583,12 @@ function choices(lease, project, proof, property, value, context, intent, unchan
     options.set(scope, { source, text, site });
   }
   const { sheet, inline, conflict } = proof.styles;
+  if(isSpacingProperty(property)&&(proof.spacingMode!=="horizontal-ltr"||(isGap(property)&&!proof.gapOwner)))return options;
   if(proof.interactionPreview && (context.kind!==proof.interactionPreview.kind ||
     sheet?.file!==proof.interactionPreview.file || sheet.revision!==proof.interactionPreview.revision))
     refuse("UNVERIFIED","Clear the interaction preview or edit its matching CSS rule.","Preview the intended rule again.","layout");
   if (sheet) {
-    if (inline || conflict || !safe(path.node)) unsupported();
+    if (inline || conflict || !safe(path.node) || (isSpacingProperty(property)&&context.kind!=="base")) unsupported();
     const source = project.sources.find(
       (s) =>
         s.file.endsWith(".module.css") &&
@@ -572,6 +603,15 @@ function choices(lease, project, proof, property, value, context, intent, unchan
       "UNSUPPORTED",
       "Choose a direct CSS Module class to edit this state or breakpoint.",
     );
+  if (isSpacingProperty(property)) {
+    if (context.kind!=="base"||proof.external||conflict||!inline||!fixed||
+        !/^[a-z]/.test(path.node.name.name??"")||!safe(path.node)||
+        (attr(path.node,"className")&&attr(path.node,"className").value?.type!=="StringLiteral"))return options;
+    const patches=existingSpacing(path.node,property,value,owner,proof.current);
+    if(!patches)return options;
+    add(proof.count===1&&root(path,owner)?"instance":"global",owner,patches);
+    return options;
+  }
   if (!proof.external && key === "width" && proof.compiled) {
     const signal = proof.compiled;
     const patch = compiledOwner(
@@ -936,6 +976,7 @@ export function visualSession(now) {
               property,
               value,
               strategy,
+              ...(proof.gapOwner?{gapOwner:proof.gapOwner}:{}),
               ...(proof.interactionPreview?{interactionPreview:true}:{}),
               ...(intent.mode!=="fixed"?{expectedMeasured:accepted.assessment.measured,
                 viewport:accepted.viewport}:{}),

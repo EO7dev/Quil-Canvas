@@ -15,7 +15,7 @@ import type {
   LiveObservation as Observation,
 } from "../../contracts/Quil-Engine-Contract";
 import type { Selection } from "../engine/inspection/live";
-import type { LivePaddingController } from "./useLivePadding";
+import { sizingName,sizingLabel,type LivePaddingController } from "./useLivePadding";
 
 const fields = {
   "Size & position": [
@@ -134,13 +134,14 @@ function ChangeSize({
     }finally{setBusy(false);}
   }
   const dimension=property==="width"||property==="height";
+  const spacing=!["width","height","padding","border-radius"].includes(property);
   const numeric=strategy==="existing"||strategy==="fixed"||strategy==="relative";
   const valid=(kind!=="media"||/^[1-9]\d{0,3}$/.test(limit)) &&
     (!numeric||(/^\d{1,5}$/.test(draft)&&Number(draft)<=(strategy==="relative"?100:10000)));
   const proposed=numeric?draft+(strategy==="relative"?"%":"px"):
     strategy==="fill"?"Fill (100%)":strategy==="hug"?"Hug content":"Auto";
   async function run(scope?: EditScope) {
-    if (busy || saving || !valid || mismatch) return;
+    if (spacing || busy || saving || !valid || mismatch) return;
     setBusy(true);
     setError("");
     try {
@@ -167,11 +168,12 @@ function ChangeSize({
       <div>
         <select
           aria-label="Size property"
-          disabled={busy || saving}
+          disabled={busy || saving || padding.locked}
           value={property}
           onChange={(e) => {
             choose(e.target.value as SizeProperty);
             setStrategy("existing");
+            if(!["width","height","padding","border-radius"].includes(e.target.value)) setKind("base");
             setDraft("");
             clear();
           }}
@@ -180,6 +182,9 @@ function ChangeSize({
           <option value="height">Height</option>
           <option value="padding">Padding</option>
           <option value="border-radius">Radius</option>
+          <optgroup label="Spacing">
+            {(["padding-inline","padding-block","padding-top","padding-right","padding-bottom","padding-left","gap","row-gap","column-gap"] as const).map(p=><option key={p} value={p}>{sizingLabel(p)}</option>)}
+          </optgroup>
         </select>
         {dimension&&<select aria-label="Sizing mode" value={strategy} disabled={busy||saving}
           onChange={e=>{setStrategy(e.target.value as SizingStrategy|"existing");setDraft("");clear();}}>
@@ -190,7 +195,7 @@ function ChangeSize({
           <option value="hug">Hug content</option>
           <option value="auto">Auto</option>
         </select>}
-        {numeric&&<><input
+        {!spacing&&numeric&&<><input
           aria-label={strategy==="relative"?"New size in percent":"New size in pixels"}
           inputMode="numeric"
           disabled={busy || saving}
@@ -207,7 +212,7 @@ function ChangeSize({
         <label htmlFor="style-context">Rule</label>
         <select
           id="style-context"
-          disabled={busy || saving}
+          disabled={busy || saving || spacing}
           value={kind}
           onChange={(e) => {
             setKind(e.target.value as StyleContext["kind"]);
@@ -273,7 +278,7 @@ function ChangeSize({
       {/* M07b live sizing: width, height and radius reuse the exact M06
           command lifecycle. They get numeric, keyboard and scrubber entry;
           the canvas spacing handle stays padding-only geometry. */}
-      {["width", "height", "border-radius"].includes(property) &&
+      {property!=="padding" &&
         kind === "base" &&
         padding.supported &&
         !padding.locked && (
@@ -283,14 +288,14 @@ function ChangeSize({
               clear();
               void padding.prepare(
                 value.target.instance,
-                property as "width" | "height" | "border-radius",
+                property,
               );
             }}
           >
-            Adjust {property === "border-radius" ? "radius" : property} live
+            Adjust {sizingName(property)} live
           </button>
         )}
-      {!plan ? (
+      {spacing?<small>Only existing, unambiguous pixel spacing can be changed. Select the flex or grid container to edit its gaps.</small>:!plan ? (
         <button disabled={!valid || busy || saving || mismatch} onClick={() => void run()}>
           Choose where to apply
         </button>
@@ -359,10 +364,7 @@ function PaddingScrubber({ padding, axis = "x", scale = 1, style, canvas = false
   style?: CSSProperties;
   canvas?: boolean;
 }) {
-  const scrubberLabel =
-    padding.property === "border-radius"
-      ? "Radius"
-      : padding.property[0].toUpperCase() + padding.property.slice(1);
+  const scrubberLabel = sizingLabel(padding.property);
   const controller = useRef(padding);
   controller.current = padding;
   const drag = useRef<{ pointer: number; start: number; value: number; last: number; scale: number } | null>(null);
@@ -392,7 +394,7 @@ function PaddingScrubber({ padding, axis = "x", scale = 1, style, canvas = false
       style={canvas && !padding.editing && releasedBounds.current
         ? { ...style, ...releasedBounds.current, position: "fixed" }
         : style}
-      title={"Drag to adjust " + padding.property + ". Enter applies; Escape cancels."}
+      title={"Drag to adjust " + sizingName(padding.property) + ". Enter applies; Escape cancels."}
       onPointerDown={(event) => {
         if (!padding.editing || event.button !== 0 || !event.isPrimary || drag.current) return;
         releasedBounds.current = null;
@@ -463,8 +465,8 @@ export function LivePadding({ padding }: { padding: LivePaddingController }) {
   const result = padding.result;
   const persisting = padding.recoverable || ["commit", "undo", "redo"].includes(padding.pending ?? "");
   const sourcePreview = result && "sourcePreview" in result ? result.sourcePreview : undefined;
-  const name = padding.property === "border-radius" ? "radius" : padding.property;
-  const capital = name[0].toUpperCase() + name.slice(1);
+  const name = sizingName(padding.property);
+  const capital = sizingLabel(padding.property);
   return (
     <section className="live-padding" aria-label={"Live " + name + " adjustment"} data-state={result?.state ?? padding.pending ?? "unavailable"}>
       <h4>Live {name}</h4>
