@@ -1,3 +1,4 @@
+import { appearance } from "../commands/appearance.mjs";
 import type {
   Frame,
   RegisteredCase,
@@ -170,7 +171,7 @@ export function liveInspection(
   }
   const previews = new Map<string, {
     doc: string; generation: number; route: string | undefined; routeInstance: string;
-    instance: string; uncertain: boolean;
+    instance: string; property: string; uncertain: boolean;
   }>();
   function abortPreview(command: string) {
     const item = previews.get(command);
@@ -256,22 +257,29 @@ export function liveInspection(
             if (!v || v.command !== intent.command || v.action !== intent.action)
               return finish(failure("BRIDGE_UNAVAILABLE"));
             const keys = {
-              begin: "action,command,instance,proof,value",
+              begin: intent.action === "begin" && intent.property === undefined ? "action,command,instance,proof,value" : "action,command,instance,proof,property,value",
               update: "action,command,instance,sequence,value",
               finish: "action,command,instance,proof,sequence,value",
               cancel: "action,command",
             };
             if (Object.keys(v).sort().join() !== keys[intent.action])
               return finish(failure("BRIDGE_UNAVAILABLE"));
+            if (
+              intent.action === "begin" &&
+              (v as { property?: string }).property !== intent.property
+            )
+              return finish(failure("BRIDGE_UNAVAILABLE"));
             if (intent.action === "cancel") return ok(v);
             const expected = intent.action === "begin" ? intent.instance : previews.get(intent.command)?.instance;
-            if (!id(v.instance) || v.instance !== expected ||
-                !Number.isSafeInteger(v.value) || v.value < 0 || v.value > 10000 ||
+            const property = intent.action === "begin" ? intent.property ?? "padding" : previews.get(intent.command)?.property;
+            if (!id(v.instance) || v.instance !== expected || !property ||
+                !appearance.validCommandValue(property,v.value) ||
                 (intent.action !== "begin" && v.sequence !== intent.sequence) ||
                 (intent.action === "update" && v.value !== intent.value))
               return finish(failure("BRIDGE_UNAVAILABLE"));
             if (intent.action === "update") return ok(v);
-            if (v.proof?.instance !== v.instance || v.proof.routeInstance !== epoch || !id(v.proof.target?.site))
+            if (v.proof?.instance !== v.instance || v.proof.routeInstance !== epoch || !id(v.proof.target?.site) ||
+                !property || (v.proof.property ?? "padding") !== property)
               return finish(failure("BRIDGE_UNAVAILABLE"));
             return ok({ ...v, proof: { ...v.proof, generation: frame.generation, document: frame.document } });
           }
@@ -303,6 +311,7 @@ export function liveInspection(
             action === "visual-preflight" &&
             v?.proof?.instance===fields.instance &&
             v.proof.routeInstance===epoch && id(v.proof.target?.site) &&
+            (v.proof.property === undefined || v.proof.property === (fields.layout as LayoutQuery).property) &&
             v.report?.instance===fields.instance && v.report.routeInstance===epoch &&
             typeof v.snapshot==="string" && v.snapshot.length<=120000 &&
             Array.isArray(v.dependencies)&&v.dependencies.length<=512
@@ -311,6 +320,7 @@ export function liveInspection(
             action === "visual" &&
             v?.instance === fields.instance &&
             v.routeInstance === epoch &&
+            (v.property === undefined || v.property === fields.property) &&
             id(v.target?.site)
           )
             return ok({
@@ -330,7 +340,7 @@ export function liveInspection(
                 v.tag !== expected.tag || v.external !== expected.external ||
                 v.index !== expected.index || v.siblings !== expected.siblings ||
                 v.count !== expected.count || v.parentCount !== expected.parentCount ||
-                v.current !== expected.value + "px" || v.activation || v.interactionPreview)
+                v.current !== appearance.commandCurrent(expected.property??"padding",expected.value) || (v.property ?? "padding") !== (expected.property ?? "padding") || v.activation || v.interactionPreview)
               return finish(failure("BRIDGE_UNAVAILABLE"));
             return ok({ ...v, generation: frame.generation, document: frame.document });
           }
@@ -431,13 +441,19 @@ export function liveInspection(
         !!value && exact(value, "file,revision,site") && id(value.file) && id(value.site) &&
         typeof value.revision === "string" && /^[a-f0-9]{64}$/.test(value.revision);
       const integer = (value: number, min: number) => Number.isSafeInteger(value) && value >= min;
-      if (!exact(history, "command,count,external,index,parent,parentCount,siblings,tag,target,value") ||
+      const properties = ["width", "height", "padding", "border-radius","padding-top","padding-right","padding-bottom","padding-left","padding-inline","padding-block","gap","row-gap","column-gap",...appearance.commandProperties];
+      // Legacy padding targets omit the property; M07b records name it.
+      const keys = history.property === undefined
+        ? "command,count,external,index,parent,parentCount,siblings,tag,target,value"
+        : "command,count,external,index,parent,parentCount,property,siblings,tag,target,value";
+      if (!exact(history, keys) ||
           !id(history.command) || !ref(history.target) || (history.parent !== null && !ref(history.parent)) ||
           typeof history.tag !== "string" || !/^[a-zA-Z][\w-]{0,63}$/.test(history.tag) ||
           typeof history.external !== "boolean" || !integer(history.index, 0) ||
           !integer(history.siblings, 1) || history.index >= history.siblings ||
           !integer(history.parentCount, 0) || !integer(history.count, 1) ||
-          !integer(history.value, 0) || history.value > 10000)
+          !appearance.validCommandValue(history.property??"padding",history.value) ||
+          (history.property !== undefined && !properties.includes(history.property)))
         return Promise.resolve(failure("INVALID_INPUT"));
       // The first current-generation selection packet supplies this epoch.
       // Capability negotiation alone is not evidence of current user intent.
@@ -454,21 +470,23 @@ export function liveInspection(
     async commandPreview(preview: CommandPreviewRequest): Task<CommandPreviewResult> {
       if (!enabled || !commandsEnabled) return failure("UNSUPPORTED");
       const keys = {
-        begin: "action,command,instance", update: "action,command,sequence,value",
+        begin: preview?.action === "begin" && preview.property === undefined ? "action,command,instance" : "action,command,instance,property", update: "action,command,sequence,value",
         finish: "action,command,sequence", cancel: "action,command",
       };
+      const properties = ["width", "height", "padding", "border-radius","padding-top","padding-right","padding-bottom","padding-left","padding-inline","padding-block","gap","row-gap","column-gap",...appearance.commandProperties];
       if (!preview || !id(preview.command) || Object.keys(preview).sort().join() !== keys[preview.action] ||
-          (preview.action === "begin" && !id(preview.instance)) ||
+          (preview.action === "begin" &&
+            (!id(preview.instance) || !properties.includes(preview.property ?? "padding"))) ||
           ((preview.action === "update" || preview.action === "finish") &&
             (!Number.isSafeInteger(preview.sequence) || preview.sequence < (preview.action === "update" ? 1 : 0))) ||
-          (preview.action === "update" && (!Number.isSafeInteger(preview.value) || preview.value < 0 || preview.value > 10000)))
+          (preview.action === "update" && (previews.has(preview.command)?!appearance.validCommandValue(previews.get(preview.command)!.property,preview.value):!appearance.anyTyped(preview.value)&&!appearance.validCommandValue("padding",preview.value))))
         return failure("INVALID_INPUT");
       const frame = current();
       if (!frame || !epoch) return failure("STALE_TARGET");
       if (preview.action === "begin") {
         if (previews.size) return failure("BUSY");
         previews.set(preview.command, { doc: frame.document, generation: frame.generation,
-          route: route(), routeInstance: epoch, instance: preview.instance, uncertain: false });
+          route: route(), routeInstance: epoch, instance: preview.instance, property: preview.property ?? "padding", uncertain: false });
       } else if (preview.action !== "cancel") {
         const active = previews.get(preview.command);
         if (!active) return failure("STALE_TARGET");

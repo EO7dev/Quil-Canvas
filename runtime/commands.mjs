@@ -1,6 +1,9 @@
 // Host-owned live gestures. The browser owns only a temporary stylesheet;
 // the existing coordinator remains the sole source writer and recovery log.
 import { randomUUID } from "node:crypto";
+import { appearance } from "../src/engine/commands/appearance.mjs";
+import { isSpacingProperty,isGap } from "../src/engine/commands/spacing.mjs";
+import { difference, applyReplacement, inverseReplacement } from "./transform.mjs";
 import { hash } from "../src/engine/project/disk.ts";
 import { openSources } from "../dist/sites.mjs";
 import {
@@ -8,16 +11,31 @@ import {
   commandResultSchema,
   commandJournalSchema,
   commandReceiptSchema,
+  commandPropertySchema,
 } from "../src/engine/commands/protocol.mjs";
 import {
   visualSourcePlan,
   visualPreflightSchema,
   matchesVisualPreflight,
+  matchesCommandProperty,
   layoutWriteRefusal,
   remapVisualSite,
 } from "./visual.mjs";
 
 const base = Object.freeze({ kind: "base" });
+// Property-aware intents. M06 padding records stay byte-compatible; every
+// M07b capability, plan, journal entry and check names its exact property.
+const sourceInput = (proof, property, value) => ({
+  proof,
+  property,
+  value,
+  context: base,
+});
+const queryFor = (property, value) => ({
+  property,
+  value,
+  context: base,
+});
 const canonical = (value) =>
   JSON.stringify(value, (_, v) =>
     v && typeof v === "object" && !Array.isArray(v)
@@ -30,22 +48,19 @@ const canonical = (value) =>
   );
 const same = (a, b) => canonical(a) === canonical(b);
 const identity = ({ state, layout, ...proof }) => proof;
+const historyProperty = (entries) => entries.at(-1)?.liveCommand?.property ?? "padding";
 const counts = (workspace) => ({
   undo: workspace.undo.length,
   redo: workspace.redo.length,
+  ...(historyProperty(workspace.undo) === "padding" ? {} : { undoProperty: historyProperty(workspace.undo) }),
+  ...(historyProperty(workspace.redo) === "padding" ? {} : { redoProperty: historyProperty(workspace.redo) }),
 });
-const sourceInput = (proof, value) => ({
-  proof,
-  property: "padding",
-  value,
-  context: base,
-});
-const queryFor = (value) => ({ property: "padding", value, context: base });
 const savedState = (state) =>
   state === "verified" || state === "saved-unverified";
+const propertyOf = (metadata) => metadata.property ?? "padding";
 
 function fault(error, command) {
-  const source = error?.fault;
+    const source = error?.fault;
   const reason = source?.code ?? error?.reason ?? "INTERNAL";
   const code =
     {
@@ -55,13 +70,13 @@ function fault(error, command) {
       SELECT_PROJECT: "PROJECT_INVALID",
     }[reason] ?? reason;
   const messages = {
-    INVALID_INPUT: "Choose a supported padding command and whole pixel value.",
+    INVALID_INPUT: "Choose a supported property and value.",
     STALE_TARGET: "The selected element or live command context changed.",
     STALE_REVISION:
       "Source changed after this command began. No replacement was authorized.",
-    UNSUPPORTED: "This selection does not support a base padding command.",
+    UNSUPPORTED: "This selection does not support a live command for this property.",
     UNVERIFIED: "The preview could not establish current layout evidence.",
-    UNSAFE_LAYOUT: "This padding would exceed the verified layout limits.",
+    UNSAFE_LAYOUT: "This change would exceed the verified layout limits.",
     BUSY: "Another command or source mutation is still in progress.",
     ID_REUSED:
       "This command identity was already used for a different request.",
@@ -104,10 +119,16 @@ function fail(code) {
 function throwFault(code, command) {
   throw Object.assign(Error(code), { fault: fault({ reason: code }, command) });
 }
-function proofValue(input, instance) {
+function proofValue(input, instance, property = "padding") {
   const parsed = visualPreflightSchema.shape.proof.safeParse(input);
-  if (!parsed.success || parsed.data.instance !== instance) fail("UNVERIFIED");
+  if (!parsed.success || parsed.data.instance !== instance ||
+      !matchesCommandProperty(parsed.data, property)) fail("UNVERIFIED");
   const proof = parsed.data;
+  if(isSpacingProperty(property)&&(proof.spacingMode!=="horizontal-ltr"||(isGap(property)&&!proof.gapOwner)))fail("UNVERIFIED");
+  if(appearance.isTyped(property)){
+    if(proof.activation||proof.interactionPreview||!appearance.validCommandValue(property,proof.current))fail("UNSUPPORTED");
+    return {proof,value:proof.current};
+  }
   if (
     proof.activation ||
     proof.interactionPreview ||
@@ -116,6 +137,15 @@ function proofValue(input, instance) {
     fail("UNSUPPORTED");
   const value = Number(proof.current.slice(0, -2));
   if (!Number.isSafeInteger(value) || value < 0 || value > 10000)
+    fail("UNSUPPORTED");
+  // A clamped or constrained fixed size does not render at its authored
+  // value; refuse rather than adopt the computed pixel value as intent.
+  // Percentages, auto, fit-content and tokens keep their discrete workflow.
+  if (
+    (property === "width" || property === "height") &&
+    proof.specified !== null &&
+    proof.specified !== proof.current
+  )
     fail("UNSUPPORTED");
   return { proof, value };
 }
@@ -130,42 +160,9 @@ function sourceText(lease, path) {
     project.close();
   }
 }
-function difference(before, after) {
-  let start = 0,
-    end = 0;
-  while (
-    start < before.length &&
-    start < after.length &&
-    before[start] === after[start]
-  )
-    start++;
-  while (
-    end < before.length - start &&
-    end < after.length - start &&
-    before[before.length - end - 1] === after[after.length - end - 1]
-  )
-    end++;
-  const patch = {
-    start,
-    expected: before.slice(start, before.length - end),
-    replacement: after.slice(start, after.length - end),
-  };
-  if (patch.expected.length > 65536 || patch.replacement.length > 65536)
-    fail("UNSUPPORTED");
-  return patch;
-}
 function apply(text, patch) {
-  if (
-    patch.start > text.length ||
-    text.slice(patch.start, patch.start + patch.expected.length) !==
-      patch.expected
-  )
-    fail("HISTORY_CONFLICT");
-  return (
-    text.slice(0, patch.start) +
-    patch.replacement +
-    text.slice(patch.start + patch.expected.length)
-  );
+  try { return applyReplacement(text,patch); }
+  catch { fail("HISTORY_CONFLICT"); }
 }
 function previewText(plan) {
   if (plan.before === plan.after) return "";
@@ -212,6 +209,7 @@ export function commandSession({
   function result(operation) {
     return commandResultSchema.parse({
       ...operation.result,
+      ...(operation.property && operation.property !== "padding" ? {property: operation.property} : {}),
       history: counts(operation.workspace),
     });
   }
@@ -265,8 +263,14 @@ export function commandSession({
       external: metadata.binding.external,
       tag: metadata.binding.tag,
       context: base,
-      property: "padding",
+      property: propertyOf(metadata),
+      ...(metadata.binding.gapOwner?{gapOwner:metadata.binding.gapOwner}:{}),
       value: metadata.valueAfter,
+      ...(metadata.binding.page ? {page:{
+        parentSite:metadata.binding.parent.siteAfter,
+        values:metadata.binding.page.after,
+        viewport:metadata.binding.page.viewport,
+      }} : {}),
     };
   }
   function replay(workspace, event) {
@@ -292,18 +296,19 @@ export function commandSession({
         fail("RECOVERY_REQUIRED");
       const undo = metadata.intent === "undo",
         m = original.liveCommand;
-      const patch = undo
-        ? {
-            start: m.patch.start,
-            expected: m.patch.replacement,
-            replacement: m.patch.expected,
-          }
-        : m.patch;
+      const patch = undo ? inverseReplacement(m.patch) : m.patch;
       if (
         event.before !== (undo ? original.after : original.before) ||
         event.after !== (undo ? original.before : original.after) ||
         !same(patch, metadata.patch) ||
         metadata.scope !== m.scope ||
+        propertyOf(metadata) !== propertyOf(m) ||
+        !same(metadata.binding.gapOwner??null,m.binding.gapOwner??null) ||
+        !same(metadata.binding.page??null,m.binding.page ? {
+          before:undo?m.binding.page.after:m.binding.page.before,
+          after:undo?m.binding.page.before:m.binding.page.after,
+          viewport:m.binding.page.viewport,
+        }:null) ||
         metadata.valueBefore !== (undo ? m.valueAfter : m.valueBefore) ||
         metadata.valueAfter !== (undo ? m.valueBefore : m.valueAfter)
       )
@@ -398,6 +403,7 @@ export function commandSession({
           transaction: event.change,
           path: event.path,
           intent: m.intent,
+          property: propertyOf(m),
           recovered: true,
           updates: new Map([[m.sequence, m.valueAfter]]),
         };
@@ -471,15 +477,16 @@ export function commandSession({
     }
     if (!lease.inputsCurrent()) fail("STALE_REVISION");
   }
-  async function assessment(session, instance, value, expected) {
+  async function assessment(session, instance, property, value, expected) {
     const parsed = visualPreflightSchema.safeParse(
-      await inspect(session, instance, queryFor(value)),
+      await inspect(session, instance, queryFor(property, value)),
     );
     if (
       !parsed.success ||
+      !matchesCommandProperty(parsed.data.proof, property) ||
       !matchesVisualPreflight(parsed.data, {
         instance,
-        layout: queryFor(value),
+        layout: queryFor(property, value),
       })
     )
       fail("UNVERIFIED");
@@ -488,13 +495,13 @@ export function commandSession({
     const refusal = layoutWriteRefusal(
       data.report,
       data.proof,
-      "padding",
+      property,
       value,
     );
     if (refusal) fail(refusal);
     return data;
   }
-  function bind(lease, proof, plan, patch) {
+  function bind(lease, proof, plan, operation) {
     let parent = null;
     if (proof.parent) {
       const path = lease.authored.find(
@@ -510,18 +517,38 @@ export function commandSession({
         siteAfter: remapVisualSite(source, proof.parent.site, after),
       };
     }
+    let page;
+    if (operation.scope === "page" && !proof.external && !proof.activation && parent &&
+        proof.parentCount === 1 && proof.siblings === proof.count) {
+      const original = operation.original?.liveCommand.binding.page;
+      if (original) {
+        const undo = operation.intent === "undo";
+        const before = undo ? original.after : original.before;
+        if (!same(proof.pageValues,before) || !same(original.viewport,{width:proof.viewport,height:proof.viewportHeight}))
+          fail("HISTORY_CONFLICT");
+        page = {before,after:undo?original.before:original.after,viewport:original.viewport};
+      } else if (!operation.original && plan.pageIndices && proof.pageValues?.length === proof.siblings &&
+          plan.pageIndices.includes(proof.index) &&
+          plan.pageIndices.every(i => proof.pageValues[i] === operation.initial)) {
+        const before = proof.pageValues;
+        page = {before,after:before.map((n,i)=>plan.pageIndices.includes(i)?operation.value:n),
+          viewport:{width:proof.viewport,height:proof.viewportHeight}};
+      }
+    }
     return {
       owner: plan.owner,
       siteBefore: plan.siteBefore,
       siteAfter: plan.siteAfter,
       tag: plan.tag,
       external: plan.external,
-      verifiable: proof.count === 1 && !proof.activation,
+      verifiable: !!page || proof.count === 1 && !proof.activation,
+      ...(page ? {page} : {}),
       parent,
       index: proof.index,
       siblings: proof.siblings,
       parentCount: proof.parentCount,
       count: proof.count,
+      ...(proof.gapOwner?{gapOwner:proof.gapOwner}:{}),
     };
   }
   function metadata(operation, lease, proof, plan, deps) {
@@ -539,10 +566,13 @@ export function commandSession({
       file: plan.file,
       ordinal: ++operation.workspace.ordinal,
       scope: operation.scope,
+      property: operation.original
+        ? propertyOf(operation.original.liveCommand)
+        : operation.property,
       valueBefore: operation.initial,
       valueAfter: operation.value,
       patch,
-      binding: bind(lease, proof, plan, patch),
+      binding: bind(lease, proof, plan, operation),
       dependencies: deps,
     };
     return commandJournalSchema.parse(item);
@@ -721,7 +751,7 @@ export function commandSession({
         : {
             state: "rejected",
             command: operation.command,
-            ...(Number.isInteger(operation.value)
+            ...(appearance.validCommandValue(operation.property??"padding",operation.value)
               ? { value: operation.value }
               : {}),
             error: fault(
@@ -836,12 +866,22 @@ export function commandSession({
     mayStart(item, session);
     const lease = await changes.refreshedLease();
     const { proof, value } = proofValue(
-      await capture(session, input.instance),
+      await capture(session, input.instance, input.property),
       input.instance,
+      input.property,
     );
-    const checked = await assessment(session, input.instance, value, proof);
+    const checked = await assessment(
+      session,
+      input.instance,
+      input.property,
+      value,
+      proof,
+    );
     const deps = await dependencies(lease, checked.dependencies);
-    const options = visualSourcePlan(lease, sourceInput(proof, value));
+    const options = visualSourcePlan(
+      lease,
+      sourceInput(proof, input.property, value),
+    );
     mayStart(item, session);
     const capability = randomUUID(),
       expires = now() + 30000;
@@ -855,6 +895,7 @@ export function commandSession({
       project: item.project,
       session,
       proof,
+      property: input.property,
       value,
       options,
       dependencies: deps,
@@ -862,6 +903,7 @@ export function commandSession({
     });
     return commandResultSchema.parse({
       state: "available",
+      ...(input.property === "padding" ? {} : {property: input.property}),
       capability,
       instance: input.instance,
       value,
@@ -882,6 +924,7 @@ export function commandSession({
     )
       fail("STALE_TARGET");
     operation.instance = cap.proof.instance;
+    operation.property = cap.property;
     operation.initial = cap.value;
     operation.value = cap.value;
     operation.scope = input.scope;
@@ -898,9 +941,11 @@ export function commandSession({
       action: "begin",
       command: operation.command,
       instance: operation.instance,
+      property: operation.property,
     });
-    const { proof, value } = proofValue(reply?.proof, operation.instance);
+    const { proof, value } = proofValue(reply?.proof, operation.instance, operation.property);
     if (
+      (reply.property ?? "padding") !== operation.property ||
       reply.action !== "begin" ||
       reply.command !== operation.command ||
       reply.instance !== operation.instance ||
@@ -915,6 +960,7 @@ export function commandSession({
   }
   async function update(operation, input) {
     assertLive(operation);
+    if(!appearance.validCommandValue(operation.property,input.value))fail("INVALID_INPUT");
     if (
       input.sequence < operation.sequence ||
       (input.sequence === operation.sequence && input.value !== operation.value)
@@ -927,7 +973,7 @@ export function commandSession({
     await verifySources(lease, operation.dependencies);
     const plan = visualSourcePlan(
       lease,
-      sourceInput(operation.proof, input.value),
+      sourceInput(operation.proof, operation.property, input.value),
     ).get(operation.scope);
     if (
       !plan ||
@@ -968,7 +1014,7 @@ export function commandSession({
       command: operation.command,
       sequence: operation.sequence,
     });
-    const { proof, value } = proofValue(reply?.proof, operation.instance);
+    const { proof, value } = proofValue(reply?.proof, operation.instance, operation.property);
     if (
       reply.action !== "finish" ||
       reply.command !== operation.command ||
@@ -995,7 +1041,7 @@ export function commandSession({
     await verifySources(lease, operation.dependencies);
     const plan = visualSourcePlan(
       lease,
-      sourceInput(proof, operation.value),
+      sourceInput(proof, operation.property, operation.value),
     ).get(operation.scope);
     if (!plan || !same(plan, operation.plan)) fail("STALE_REVISION");
     operation.metadata = metadata(
@@ -1008,7 +1054,7 @@ export function commandSession({
     const writer = scopedWriter(operation, plan, operation.metadata);
     const read = (instance, query) =>
       inspect(operation.session, instance, query);
-    const request = sourceInput(proof, operation.value);
+    const request = sourceInput(proof, operation.property, operation.value);
     const ready = await visual(
       lease,
       operation.session,
@@ -1040,6 +1086,9 @@ export function commandSession({
     operation.original = original;
     const m = original.liveCommand,
       b = m.binding;
+    // History replays the recorded property exactly. A legacy padding record
+    // is never reinterpreted as another property.
+    operation.property = propertyOf(m);
     operation.scope = m.scope;
     operation.sequence = 1;
     operation.initial = undo ? m.valueAfter : m.valueBefore;
@@ -1058,13 +1107,7 @@ export function commandSession({
     }
     const before = sourceText(lease, original.path);
     if (hash(before) !== expected) fail("HISTORY_CONFLICT");
-    const patch = undo
-      ? {
-          start: m.patch.start,
-          expected: m.patch.replacement,
-          replacement: m.patch.expected,
-        }
-      : m.patch;
+    const patch = undo ? inverseReplacement(m.patch) : m.patch;
     const after = apply(before, patch);
     if (hash(after) !== targetRevision) fail("HISTORY_CONFLICT");
     const owner = lease.resolve(b.owner);
@@ -1082,6 +1125,7 @@ export function commandSession({
       parentCount: b.parentCount,
       count: b.count,
       value: operation.initial,
+      property: operation.property,
     };
     const previous = operation.workspace.operations.get(
       operation.workspace.latest,
@@ -1144,14 +1188,15 @@ export function commandSession({
               (await waitForOwnRender())) continue;
           throw error;
         }
-        restored = proofValue(response, response?.instance);
+        restored = proofValue(response, response?.instance, operation.property);
         operation.instance = restored.proof.instance;
         assertLive(operation);
       }
       try {
         ({ proof, value } = proofValue(
-          await capture(operation.session, operation.instance),
+          await capture(operation.session, operation.instance, operation.property),
           operation.instance,
+          operation.property,
         ));
       } catch (error) {
         if (transient(error) && (await waitForOwnRender())) continue;
@@ -1180,7 +1225,8 @@ export function commandSession({
         proof.index === history.index &&
         proof.siblings === history.siblings &&
         proof.parentCount === history.parentCount &&
-        proof.count === history.count
+        proof.count === history.count &&
+        same(proof.gapOwner??null,b.gapOwner??null)
       )
         break;
       // A source receipt can precede HMR. Wait only for the exact old render
@@ -1197,10 +1243,11 @@ export function commandSession({
     // Revalidate the existing source strategy. History restores the exact old
     // bytes, including removing a caller override introduced by the edit.
     // A regenerated inverse would incorrectly retain that override.
-    visualSourcePlan(lease, sourceInput(proof, operation.initial));
+    visualSourcePlan(lease, sourceInput(proof, operation.property, operation.initial));
     const checked = await assessment(
       operation.session,
       operation.instance,
+      operation.property,
       operation.value,
       proof,
     );
@@ -1231,6 +1278,7 @@ export function commandSession({
       const fresh = await assessment(
         operation.session,
         operation.instance,
+        operation.property,
         operation.value,
         proof,
       );
@@ -1336,6 +1384,7 @@ export function commandSession({
     // Bad retries are request errors, not permission to tear down a valid
     // draft. A known update is absolute and may be acknowledged out of order.
     if (input.action === "update") {
+      if(!appearance.validCommandValue(operation.property??"padding",input.value))throwFault("INVALID_INPUT",operation.command);
       if (operation.updates.has(input.sequence)) {
         if (operation.updates.get(input.sequence) !== input.value)
           throwFault("ID_REUSED", operation.command);

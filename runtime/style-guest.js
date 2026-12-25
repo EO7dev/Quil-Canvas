@@ -123,6 +123,8 @@ function visualStyles(node, property, modules) {
   const related = (k) =>
     k === "all" ||
     k === property ||
+    (appearance.isAppearance(property)&&appearance.related(property,k)) ||
+    (liveSpacingProperties.includes(property)&&(gapProperty(property)?gapProperty(k):k==="padding"||k.startsWith("padding-"))) ||
     aliases[property]?.some(
       (a) =>
         k.startsWith(a) &&
@@ -133,7 +135,7 @@ function visualStyles(node, property, modules) {
     if (document.adoptedStyleSheets.length) conflict = true;
     for (const css of document.styleSheets) {
       if (css.disabled) continue;
-      const record = modules.find(
+      const ownerRecord = modules.find(
         ([, m]) => m.moduleCss && m.style === css.ownerNode,
       );
       function visit(rules, nested = false) {
@@ -153,10 +155,12 @@ function visualStyles(node, property, modules) {
                 ),
               );
             if (!matches) continue;
+            const record = ownerRecord ?? previewDriver.ruleOwner?.(rule, modules);
             if (record && simple && !nested && !css.media.mediaText) {
-              if (record[1].text !== css.ownerNode.textContent || sheet)
+              if ((!record[1].nextCss && record[1].text !== css.ownerNode.textContent) || sheet)
                 conflict = true;
-              sheet = { file: record[0], revision: record[1].revision };
+              sheet = { file: record[0], revision: record[1].revision,
+                ...(record[1].nextCss ? {local:record[1].local} : {}) };
             }
             if (!record && [...rule.style].some(related)) conflict = true;
             if (rule.cssRules?.length) conflict = true;

@@ -14,7 +14,7 @@ import type {
   Catalog,
 } from "../../contracts/Quil-Engine-Contract";
 import { connectFrame, localRoute, type View } from "../engine/runtime/frame";
-import { useLivePadding, type LivePaddingController } from "./useLivePadding";
+import { useLivePadding, sizingName, type LivePaddingController } from "./useLivePadding";
 
 export function LivePreview({
   server,
@@ -394,9 +394,12 @@ export function LivePreview({
       clearTimeout(slow);
     };
   }, [server, version]);
-  async function rescan() {
+  async function rescan(automatic = false) {
     if (scanning.current) return;
-    if (!(await padding.beforeChange())) return;
+    // A catalog notification from our previous save is not a new user
+    // intent. Never cancel an active gesture just to perform background
+    // maintenance; the host refreshes and verifies revisions for commands.
+    if (automatic ? paddingCurrent.current?.locked : !(await padding.beforeChange())) return;
     scanning.current = true;
     try {
       setIndexError(await onRescan());
@@ -404,11 +407,6 @@ export function LivePreview({
       scanning.current = false;
     }
   }
-  useEffect(() => {
-    if (!stale || connection || indexError) return;
-    const timer = setTimeout(() => void rescan(), 250);
-    return () => clearTimeout(timer);
-  }, [stale, connection, indexError, catalog]);
   async function stop() {
     padding.invalidateHistoryTarget();
     if (!(await padding.beforeChange())) return;
@@ -462,6 +460,11 @@ export function LivePreview({
     onSaved: () => setLastEdit(undefined),
   });
   paddingCurrent.current = padding;
+  useEffect(() => {
+    if (!stale || connection || indexError || padding.locked) return;
+    const timer = setTimeout(() => void rescan(true), 250);
+    return () => clearTimeout(timer);
+  }, [stale, connection, indexError, catalog, padding.locked]);
   async function resizeViewport(next: number) {
     padding.invalidateHistoryTarget();
     if (!(await padding.beforeChange())) return;
@@ -501,8 +504,8 @@ export function LivePreview({
         )}
         {(padding.history.undo > 0 || padding.history.redo > 0) && (
           <span className="live-padding-history">
-            <button disabled={saving || padding.locked || padding.history.undo === 0} onClick={() => void padding.undo()}>Undo padding adjustment</button>
-            <button disabled={saving || padding.locked || padding.history.redo === 0} onClick={() => void padding.redo()}>Redo padding adjustment</button>
+            <button disabled={saving || padding.locked || padding.history.undo === 0} onClick={() => void padding.undo()}>Undo {sizingName(padding.history.undoProperty ?? "padding")} adjustment</button>
+            <button disabled={saving || padding.locked || padding.history.redo === 0} onClick={() => void padding.redo()}>Redo {sizingName(padding.history.redoProperty ?? "padding")} adjustment</button>
           </span>
         )}
         {server.instrumented && (

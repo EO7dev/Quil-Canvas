@@ -10,6 +10,7 @@ import type {
 import type { Evidence } from "../inspection/browser.ts";
 import type { Site } from "../runtime/instrument.ts";
 import { cascade } from "./cascade.ts";
+import { appearance } from "../commands/appearance.mjs";
 import { refuse } from "./result.ts";
 export const version = ({ file, revision }: Source): Version => ({
   file,
@@ -49,18 +50,18 @@ export function resolveBinding(
       site.literal.start,
       site.literal.end,
     );
-    // JSX strips indentation around a line of text. Only map a contiguous,
-    // exact substring. Never normalize entities or join multiple lines.
+    // Legacy exact substring mapping is unchanged. For one bounded
+    // single-line JSXText span, the original parser's decoded value may
+    // match entity-escaped copy; return the whole raw source span. Do not
+    // guess a decoded range, normalize multiple lines, or join expressions.
     const value = literal === data.text ? literal : literal.trim();
-    if (!value || value !== data.text)
-      refuse(
-        "AMBIGUOUS_SOURCE",
-        "Rendered text differs from the original literal.",
-      );
-    const start = site.literal.start + literal.indexOf(value);
+    const exact=!!value&&value===data.text;
+    const decoded=!/[\r\n\t]/.test(literal)&&appearance.validText(site.literalValue)&&site.literalValue===data.text;
+    if(!exact&&!decoded)refuse("AMBIGUOUS_SOURCE","Rendered text differs from the original literal.");
+    const start=exact?site.literal.start+literal.indexOf(value):site.literal.start;
     match = {
       source: site.source,
-      span: { start, end: start + value.length },
+      span: { start, end: exact?start+value.length:site.literal.end },
       affected: data.repeated,
     };
   } else match = cascade(data, property, sources);

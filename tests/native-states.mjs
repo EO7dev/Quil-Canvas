@@ -2,8 +2,9 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { chromium } from "playwright-core";
+import { appearanceDefinitions } from "../src/engine/commands/appearance.mjs";
 
-const guest = (
+const guest = "const appearance=("+appearanceDefinitions.toString()+")();\n"+(
   await Promise.all(
     ["identity", "geometry", "layout-guest", "playback", "inspection"].map(
       (name) =>

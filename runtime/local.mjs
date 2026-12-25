@@ -1,4 +1,5 @@
 import { visualSession } from "./visual.mjs";
+import { appearance } from "../src/engine/commands/appearance.mjs";
 import { commandSession } from "./commands.mjs";
 import { layoutTools } from "./layout-tools.mjs";
 import { mappingSession } from "./mapping.mjs";
@@ -311,10 +312,12 @@ export async function startLocal(
         try {
           const lease = await agent.changes.refreshedLease();
           if (app.snapshot(project)?.session !== args[1]) return send(400);
+          const input=JSON.parse(args[2]);
+          if(appearance.isTyped(input?.property))throw Object.assign(Error("Use the managed typed command."),{reason:"UNSUPPORTED"});
           const value = await visual(
             lease,
             args[1],
-            JSON.parse(args[2]),
+            input,
             agent.cases(),
             agent.changes,
             async(instance,layout)=>{
@@ -483,7 +486,7 @@ export async function startLocal(
     changes:agent.changes,visual,now,cases:()=>agent.cases(),
     valid:validCommand,
     selection:runtime=>query(runtime,"get_selection"),
-    capture:(runtime,instance)=>query(runtime,"command_capture",instance),
+    capture:(runtime,instance,property)=>query(runtime,"command_capture",instance,property?{property}:undefined),
     restoreHistory:(runtime,history)=>query(runtime,"command_history_target",undefined,undefined,undefined,undefined,history),
     inspect:(runtime,instance,layout)=>query(runtime,"visual_preflight",instance,layout),
     preview:(runtime,payload)=>query(runtime,"command_preview",payload.instance,undefined,payload),

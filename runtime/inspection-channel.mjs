@@ -1,6 +1,9 @@
 import { z } from "zod";
+import { appearance } from "../src/engine/commands/appearance.mjs";
+import { commandPropertySchema,commandValueSchema,pageRenderCheck,pageProperty } from "../src/engine/commands/protocol.mjs";
+import { SIZE_PROPERTIES,isGap } from "../src/engine/commands/spacing.mjs";
 import { layoutTools, layoutReport, matchesLayout } from "./layout-tools.mjs";
-import { visualPreflightSchema, matchesVisualPreflight } from "./visual.mjs";
+import { visualPreflightSchema, matchesVisualPreflight, matchesCommandProperty } from "./visual.mjs";
 import { reject } from "./coordination.mjs";
 
 const dimension = z.number().finite().min(0).max(1e9);
@@ -94,22 +97,25 @@ const trace = z.strictObject({
 });
 const commandId = z.uuid();
 const commandSequence = z.int().min(0).max(Number.MAX_SAFE_INTEGER);
-const commandValue = z.int().min(0).max(10000);
+const commandValue = commandValueSchema;
+const commandProperty = commandPropertySchema;
 const historyRef = z.strictObject({file:commandId,site:commandId,revision:z.string().regex(/^[a-f0-9]{64}$/)});
 export const commandHistoryTargetSchema = z.strictObject({
   command:commandId,target:historyRef,parent:historyRef.nullable(),
   tag:z.string().regex(/^[a-zA-Z][\w-]{0,63}$/),external:z.boolean(),
   index:commandSequence,siblings:commandSequence.positive(),
   parentCount:commandSequence,count:commandSequence.positive(),value:commandValue,
-}).refine(value=>value.index<value.siblings);
+  // Legacy padding history targets omit the property; M07b records name it.
+  property:commandProperty.optional(),
+}).refine(value=>value.index<value.siblings&&appearance.validCommandValue(value.property??"padding",value.value));
 export const commandPreviewRequestSchema = z.discriminatedUnion("action", [
-  z.strictObject({action:z.literal("begin"),command:commandId,instance:commandId}),
+  z.strictObject({action:z.literal("begin"),command:commandId,instance:commandId,property:commandProperty}),
   z.strictObject({action:z.literal("update"),command:commandId,sequence:commandSequence.positive(),value:commandValue}),
   z.strictObject({action:z.literal("finish"),command:commandId,sequence:commandSequence}),
   z.strictObject({action:z.literal("cancel"),command:commandId}),
 ]);
 const commandPreviewResult = z.discriminatedUnion("action", [
-  z.strictObject({action:z.literal("begin"),command:commandId,instance:commandId,value:commandValue,proof:visualPreflightSchema.shape.proof}),
+  z.strictObject({action:z.literal("begin"),command:commandId,instance:commandId,property:commandProperty,value:commandValue,proof:visualPreflightSchema.shape.proof}),
   z.strictObject({action:z.literal("update"),command:commandId,instance:commandId,sequence:commandSequence.positive(),value:commandValue}),
   z.strictObject({action:z.literal("finish"),command:commandId,instance:commandId,sequence:commandSequence,value:commandValue,proof:visualPreflightSchema.shape.proof}),
   z.strictObject({action:z.literal("cancel"),command:commandId}),
@@ -117,18 +123,22 @@ const commandPreviewResult = z.discriminatedUnion("action", [
 const commandRenderCheck = z.strictObject({
   site:commandId,file:commandId,revision:z.string().regex(/^[a-f0-9]{64}$/),
   external:z.boolean(),tag:z.string().regex(/^[a-zA-Z][\w-]{0,63}$/),
-  context:z.strictObject({kind:z.literal("base")}),property:z.literal("padding"),
+  context:z.strictObject({kind:z.literal("base")}),property:commandProperty,
   value:commandValue,strategy:z.literal("fixed").optional(),
   expectedMeasured:dimension.optional(),interactionPreview:z.boolean().optional(),
   viewport:z.strictObject({width:dimension,height:dimension}).optional(),
-});
+  gapOwner:z.strictObject({kind:z.enum(["flex","grid"]),children:z.int().min(2).max(64)}).optional(),
+  page:pageRenderCheck.optional(),
+}).refine(v=>isGap(v.property)===!!v.gapOwner&&appearance.validCommandValue(v.property,v.value)&&(!v.page||pageProperty(v.property)&&!v.external));
 function matchesCommandPreview(value, query) {
   const request = query.command;
   return value.command === request.command && value.action === request.action &&
     (!request.instance || value.instance === request.instance) &&
     (request.sequence === undefined || value.sequence === request.sequence) &&
     (request.value === undefined || value.value === request.value) &&
-    (!value.proof || value.proof.instance === value.instance);
+    (request.action !== "begin" || value.property === request.property&&appearance.validCommandValue(request.property,value.value)) &&
+    (!value.proof || (value.proof.instance === value.instance && appearance.validCommandValue(value.proof.property??"padding",value.value) &&
+      (request.action !== "begin" || matchesCommandProperty(value.proof, request.property ?? "padding"))));
 }
 function matchesCommandHistory(value, query) {
   const expected = query.history;
@@ -136,7 +146,7 @@ function matchesCommandHistory(value, query) {
     a.file === b.file && a.site === b.site && a.revision === b.revision;
   return sameRef(value.target,expected.target) && sameRef(value.parent,expected.parent) &&
     ["tag","external","index","siblings","parentCount","count"].every(key=>value[key]===expected[key]) &&
-    value.current === expected.value + "px";
+    value.current === appearance.commandCurrent(expected.property??"padding",expected.value) && matchesCommandProperty(value, expected.property ?? "padding");
 }
 const tools = {
   command_history_target:visualPreflightSchema.shape.proof,
@@ -227,13 +237,15 @@ export function inspectionChannel() {
   }
   function ask(session, tool, instance, scenario, mapping, layout, command, check, history) {
     if (!Object.hasOwn(tools, tool)) reject("UNSUPPORTED");
+    if(Object.hasOwn(layoutTools,tool)&&appearance.isText(layout?.property))reject("INVALID_INPUT");
     if (tool === "command_preview") {
       const parsed = commandPreviewRequestSchema.safeParse(command);
       if (!parsed.success) reject("INVALID_INPUT");
       command = parsed.data;
     }
-    if (tool === "command_capture" && !commandId.safeParse(instance).success)
-      reject("INVALID_INPUT");
+    if (tool === "command_capture" && (!commandId.safeParse(instance).success ||
+      (layout !== undefined && (!layout || Object.keys(layout).join() !== "property" ||
+        !commandProperty.safeParse(layout.property).success)))) reject("INVALID_INPUT");
     if (tool === "command_verify") {
       const parsed = commandRenderCheck.safeParse(check);
       if (!parsed.success) reject("INVALID_INPUT");
@@ -315,7 +327,8 @@ export function inspectionChannel() {
       const parsed = tools[job.query.tool].safeParse(reply.value);
       if (
         !parsed.success ||
-        (job.query.tool==="command_capture"&&parsed.data.instance!==job.query.instance) ||
+        (job.query.tool==="command_capture"&&(parsed.data.instance!==job.query.instance ||
+          !matchesCommandProperty(parsed.data, job.query.layout?.property ?? "padding"))) ||
         (job.query.tool==="command_preview"&&!matchesCommandPreview(parsed.data,job.query)) ||
         (job.query.tool==="command_history_target"&&!matchesCommandHistory(parsed.data,job.query)) ||
         (job.query.tool==="visual_preflight"&&!matchesVisualPreflight(parsed.data,job.query)) ||

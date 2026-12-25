@@ -1,6 +1,9 @@
 // Edit one authored CSS Module rule. Never serialize the rest of the sheet.
 import postcss from "postcss";
+import { appearance } from "../src/engine/commands/appearance.mjs";
+import { applySpans } from "./transform.mjs";
 import { sizingIntent,sourceSizingAllowed } from "./sizing.mjs";
+import { isSpacingProperty, spacingRelated, spacingEdits } from "../src/engine/commands/spacing.mjs";
 import { posix } from "node:path";
 import { rawSpan } from "../dist/sites.mjs";
 import { refuse } from "../src/engine/mapping/result.ts";
@@ -30,7 +33,8 @@ export function modulePatch(owner, path, sheet, property, context, value, live, 
     expr.computed ||
     expr.object.type !== "Identifier" ||
     expr.property.type !== "Identifier" ||
-    !/^[A-Za-z_][\w]*$/.test(expr.property.name)
+    !/^[A-Za-z_][\w]*$/.test(expr.property.name) ||
+    (live?.styles?.sheet?.local !== undefined && live.styles.sheet.local !== expr.property.name)
   )
     ambiguous();
   const binding = path.scope.getBinding(expr.object.name);
@@ -65,6 +69,7 @@ export function modulePatch(owner, path, sheet, property, context, value, live, 
       if (slot === "base") baseRule = true;
       if (slots.has(slot)) ambiguous();
       let decl;
+      const spacing=[];
       for (const item of rule.nodes) {
         if (item.type === "comment") continue;
         if (
@@ -74,6 +79,11 @@ export function modulePatch(owner, path, sheet, property, context, value, live, 
         )
           ambiguous();
         const key = item.prop.toLowerCase();
+        if(isSpacingProperty(property)) {
+          if(spacingRelated(key,property))spacing.push({key,raw:item.value,unsafe:!!item.important,decl:item});
+          continue;
+        }
+        if(appearance.isAppearance(property)&&appearance.related(property,key)&&key!==property)ambiguous();
         if (
           (property === "padding" && key.startsWith("padding-")) ||
           (property === "border-radius" && /^border-.*-radius$/.test(key)) ||
@@ -85,7 +95,7 @@ export function modulePatch(owner, path, sheet, property, context, value, live, 
         if (decl || item.important) ambiguous();
         decl = item;
       }
-      slots.set(slot, { rule, decl });
+      slots.set(slot, { rule, decl, spacing });
     }
   }
   visit(tree.nodes);
@@ -93,6 +103,26 @@ export function modulePatch(owner, path, sheet, property, context, value, live, 
   const slot =
     context.kind === "media" ? context.edge + ":" + context.px : context.kind;
   const target = slots.get(slot);
+  if(isSpacingProperty(property)) {
+    if(slot!=="base"||!live||[...slots].some(([k,v])=>k!=="base"&&v.spacing.length))ambiguous();
+    const edits=spacingEdits(property,target?.spacing,value);
+    if(!edits||edits.some(e=>e.selectedBefore.some(n=>n+"px"!==live.current)))ambiguous();
+    const spans=edits.map(({declaration,css,changed})=>{
+      const {start,end}=rawSpan(sheet,declaration.decl), expected=sheet.text.slice(start,end);
+      if(expected.trim()!==declaration.raw.trim())ambiguous();
+      return {start,end,expected,replacement:changed?css:expected};
+    });
+    const text=applySpans(sheet.text,spans);
+    postcss.parse(text,{from:undefined});
+    return text;
+  }
+  if(appearance.isAppearance(property)){
+    if(slot!=="base"||!live||!target?.decl||[...slots].some(([k,v])=>k!=="base"&&v.decl)||appearance.sourceValue(property,target.decl.value,false)!==live.current)ambiguous();
+    const {start,end}=rawSpan(sheet,target.decl),expected=sheet.text.slice(start,end);
+    if(expected.trim()!==target.decl.value.trim())ambiguous();
+    const text=applySpans(sheet.text,[{start,end,expected,replacement:value}]);
+    postcss.parse(text,{from:undefined});return text;
+  }
   if(live){
     const active=(key)=>{
       if(key==="base")return true;
@@ -138,7 +168,7 @@ export function modulePatch(owner, path, sheet, property, context, value, live, 
     const d = target.decl;
     if (!sourceSizingAllowed(d.value,intent,property)) ambiguous();
     const { start, end } = rawSpan(sheet, d);
-    text = sheet.text.slice(0, start) + px + sheet.text.slice(end);
+    text = applySpans(sheet.text,[{start,end,expected:sheet.text.slice(start,end),replacement:px}]);
   } else if (target) {
     const at =
       target.rule.source.end.offset -

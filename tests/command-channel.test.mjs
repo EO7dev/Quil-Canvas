@@ -25,7 +25,7 @@ test("private command preview channel binds action, command, sequence, value and
   const channel = inspectionChannel();
   t.after(channel.reset);
   const command = uuid(), instance = uuid();
-  const begin = {action:"begin",command,instance};
+  const begin = {action:"begin",command,instance,property:"padding"};
   const value = {...begin,value:16,proof:proof(instance)};
   assert.deepEqual(await reply(channel, begin, value), value);
   for (const changed of [
@@ -47,7 +47,7 @@ test("private command preview refuses paths, patches, unknown fields and invalid
   const channel = inspectionChannel();
   const update = {action:"update",command:uuid(),sequence:1,value:24};
   for (const invalid of [
-    {...update,path:"main.jsx"}, {...update,patch:{}}, {...update,property:"width"},
+    {...update,path:"main.jsx"}, {...update,patch:{}},
     {...update,sequence:0}, {...update,sequence:1.5}, {...update,value:NaN},
     {...update,value:Infinity}, {...update,value:-1}, {...update,value:10001},
     {...update,command:"not-an-id"}, {action:"begin",command:uuid()},
@@ -227,4 +227,40 @@ test("source invalidation rejects a queued command and an active render check wi
   channel.reset(true);
   await Promise.all([active,retired]);
   await assert.rejects(channel.exchange("s",JSON.stringify({request:first.request,value:"matched"})),/STALE_TARGET/);
+});
+
+test("M07b command capture, begin and history cannot substitute equal-valued properties", async t => {
+  const channel = inspectionChannel();
+  t.after(channel.reset);
+  const instance = uuid(), command = uuid();
+  const evidence = {...proof(instance),property:"width"};
+  async function check(tool, value, property, history, rejected = false) {
+    const pending = channel.ask("s",tool,tool === "command_capture" ? instance : undefined,
+      undefined,undefined,tool === "command_capture" ? {property} : undefined,
+      undefined,undefined,history);
+    const outcome = rejected ? assert.rejects(pending,/BRIDGE_UNAVAILABLE/) : pending;
+    const query = await channel.exchange("s","poll");
+    await channel.exchange("s",JSON.stringify({request:query.request,value}));
+    return outcome;
+  }
+  assert.deepEqual(await check("command_capture",evidence,"width"),evidence);
+  for (const wrong of [{...evidence,property:"height"},proof(instance)])
+    await check("command_capture",wrong,"width",undefined,true);
+  await check("command_capture",evidence,"padding",undefined,true);
+  // M06 proof without a property is accepted only for padding.
+  const legacy = proof(instance);
+  assert.deepEqual(await check("command_capture",legacy,"padding"),legacy);
+  const begin = {action:"begin",command,instance,property:"width"};
+  const value = {...begin,value:16,proof:evidence};
+  assert.deepEqual(await reply(channel,begin,value),value);
+  await reply(channel,begin,{...value,proof:{...evidence,property:"height"}},"BRIDGE_UNAVAILABLE");
+  await reply(channel,begin,{...value,proof:legacy},"BRIDGE_UNAVAILABLE");
+  const history = {command,target:evidence.target,parent:null,tag:evidence.tag,external:false,
+    index:0,siblings:1,parentCount:0,count:1,value:16,property:"width"};
+  assert.deepEqual(await check("command_history_target",evidence,undefined,history),evidence);
+  await check("command_history_target",{...evidence,property:"height"},undefined,history,true);
+  const {property:_,...oldHistory} = history;
+  await check("command_history_target",evidence,undefined,oldHistory,true);
+  assert.deepEqual(await check("command_history_target",{...evidence,property:"padding"},undefined,oldHistory),
+    {...evidence,property:"padding"});
 });

@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { applyReplacement } from "./transform.mjs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import {
@@ -337,16 +338,10 @@ export function coordinator(
         if (liveCommand) {
           const beforeText = readFileSync(original.file, "utf8");
           const p = liveCommand.patch;
-          if (
-            hash(beforeText) !== item.revision ||
-            beforeText.slice(p.start, p.start + p.expected.length) !==
-              p.expected ||
-            beforeText.slice(0, p.start) +
-              p.replacement +
-              beforeText.slice(p.start + p.expected.length) !==
-              content
-          )
-            reject("INVALID_PATCH");
+          if (hash(beforeText) !== item.revision) reject("STALE_REVISION");
+          try {
+            if (applyReplacement(beforeText,p) !== content) reject("INVALID_PATCH");
+          } catch { reject("INVALID_PATCH"); }
         }
         const stage = join(dirname(original.file), ".quil-" + change + ".tmp");
         const entry = {

@@ -18,6 +18,9 @@ import { join, dirname } from "node:path";
 import { hash, safe } from "../src/engine/project/disk.ts";
 import { mark } from "../dist/sites.mjs";
 import { previewModule } from "./preview-module.mjs";
+import { markNextCss } from "./next-css.mjs";
+import { nextBuildBarrier } from "./next-build.mjs";
+import { randomUUID } from "node:crypto";
 const root = process.cwd();
 let dir,
   timer,
@@ -77,12 +80,19 @@ process.once(
           : "",
         "instrumentation-client.js",
       );
-      let busy = false;
-      async function refresh() {
-        if (busy) return;
-        busy = true;
-        try {
-          let changed = false;
+      const barrier = nextBuildBarrier();
+      const key = "quil-next-build-" + randomUUID();
+      globalThis[Symbol.for(key)] = barrier.plugin;
+      writeFileSync(join(dir, "next.config.mjs"),
+        "export default {webpack(config){const plugin=globalThis[Symbol.for(" + JSON.stringify(key) +
+        ")];if(!plugin)throw Error('Quil compiler barrier unavailable');config.plugins.push(plugin);return config;}};");
+      let refreshing;
+      function refresh() {
+        if (!refreshing) refreshing = copy().finally(() => { refreshing = undefined; });
+        return refreshing;
+      }
+      async function copy() {
+          const changes = [];
           for (const [name, file] of files) {
             if (!safe(name)) throw Error();
             const path = join(root, name),
@@ -107,46 +117,51 @@ process.once(
               text,
               { ssr: false },
             );
-            const code = marked?.code ?? text;
+            const css = name.endsWith(".module.css") ? markNextCss(text) : null;
+            const code = css?.code ?? marked?.code ?? text;
             const sites = [
               ...code.matchAll(/data-quil-site="([a-f0-9-]{36})"/g),
             ].map((m) => m[1]);
-            if (sites.length)
+            if (css) registry.set(file, { css: true, moduleCss: true, nextCss: css.entries, revision: hash(text), output: hash(code) });
+            else if (sites.length)
               registry.set(file, {
                 sites,
                 revision: hash(text),
                 output: hash(code),
               });
             else registry.delete(file);
-            mkdirSync(dirname(output), { recursive: true });
-            writeFileSync(output, code);
-            versions.set(name, key);
-            changed = true;
+            changes.push({ name, output, code, key });
           }
-          if (changed) {
+          if (changes.length) {
+            // Stage all instrumentation before mutating the mirror. Writes
+            // and generation publication run in one event-loop turn.
+            for (const {name, output, code, key} of changes) {
+              mkdirSync(dirname(output), { recursive: true });
+              writeFileSync(output, code);
+              versions.set(name, key);
+            }
             mkdirSync(dirname(entry), { recursive: true });
-            writeFileSync(
-              entry,
-              previewModule(
-                { studio, project, session, records: [...registry] },
-                driver,
-              ),
-            );
+            writeFileSync(entry, previewModule(
+              { studio, project, session, records: [...registry] }, driver));
+            barrier.changed([...changes.map(c => c.output), entry]);
           }
-        } finally {
-          busy = false;
-        }
       }
       await refresh();
       const next = createRequire(join(dir, "package.json"))("next");
-      server = createServer((req, res) =>
-        app
-          .getRequestHandler()(req, res)
-          .catch(() => {
-            res.writeHead(500);
-            res.end();
-          }),
-      );
+      server = createServer(async (req, res) => {
+        try {
+          // Fresh navigations and RSC requests cannot bypass a pending
+          // authored revision simply because the periodic poll has not run.
+          if (!req.url?.startsWith("/_next/")) {
+            await refresh();
+            await barrier.ready();
+          }
+          await app.getRequestHandler()(req, res);
+        } catch (error) {
+          if (!res.headersSent) res.writeHead(503, {"Cache-Control":"no-store"});
+          res.end("Next preview unavailable: " + (["NEXT_BUILD_TIMEOUT","NEXT_BUILD_FAILED"].includes(error.message) ? error.message : "PREVIEW_FAILED"));
+        }
+      });
       await new Promise((resolve, reject) =>
         server.once("error", reject).listen(port, "127.0.0.1", resolve),
       );
@@ -158,6 +173,7 @@ process.once(
         hostname: "127.0.0.1",
         port: bound,
         quiet: true,
+        httpServer: server,
       });
       await app.prepare();
       timer = setInterval(() => refresh().catch(exit), 700);

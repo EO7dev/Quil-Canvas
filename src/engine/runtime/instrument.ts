@@ -20,6 +20,8 @@ export interface Site {
   opening: Span;
   component: string | null;
   literal?: Span;
+  // Decoded JSXText from the original parser (never compiler output or DOM).
+  literalValue?: string;
   classes?: Span;
   style?: StyleDefinition;
   trace: { build: Chain; ranges: Span[] };
@@ -127,6 +129,7 @@ function instrument(
       style,
       component,
       literal,
+      ...(child?.type==="JSXText"?{literalValue:child.value}:{}),
       opening: { start: opening.start!, end: opening.end! },
     });
     code.appendLeft(

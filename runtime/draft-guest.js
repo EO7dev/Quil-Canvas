@@ -1,5 +1,5 @@
-// One bounded, browser-only padding draft. Source authority remains with the
-// host; final proof is captured only after this owned stylesheet is removed.
+// One bounded browser-only draft. Source authority remains with the host;
+// finish captures proof only after the owned stylesheet or text is restored.
 function createCommandPreview(inspection, live) {
   let current = null,
     blocked = false,
@@ -13,7 +13,7 @@ function createCommandPreview(inspection, live) {
   const same = (a, b) =>
     a.length === b.length && a.every((item, i) => item === b[i]);
   const observer = new MutationObserver((records) => {
-    if (current && changed(records)) invalidate("STALE_TARGET");
+    if (current && externalChange(current,records)) invalidate("STALE_TARGET");
   });
   observer.observe(document, {
     subtree: true,
@@ -52,6 +52,13 @@ function createCommandPreview(inspection, live) {
         return record.oldValue !== record.target.data;
       return !!(record.addedNodes.length || record.removedNodes.length);
     });
+  }
+  function externalChange(record,records){
+    if(record?.text&&records.some(r=>r.type==="characterData"&&r.target===record.text.node)){
+      record.text.conflicted=true;
+      return true;
+    }
+    return changed(records);
   }
   function scheduleCheck() {
     if (!current || queued) return;
@@ -118,7 +125,7 @@ function createCommandPreview(inspection, live) {
   function capture(instance, record) {
     if (!live()) return fail("STALE_TARGET");
     try {
-      const snapshot = inspection.commandSnapshot(instance);
+      const snapshot = inspection.commandSnapshot(instance, record.property);
       if (snapshot.error) return snapshot;
       return { value: { ...snapshot.value, styles: styles(record) } };
     } catch (error) {
@@ -132,7 +139,8 @@ function createCommandPreview(inspection, live) {
   function drift(record, snapshot, appearance) {
     if (
       snapshot.node !== record.base.node ||
-      snapshot.context !== record.base.context
+      snapshot.context !== record.base.context ||
+      (record.text&&snapshot.visual?.textNode!==record.text.node)
     )
       return "STALE_TARGET";
     if (snapshot.source !== record.base.source) return "STALE_REVISION";
@@ -144,13 +152,14 @@ function createCommandPreview(inspection, live) {
     return null;
   }
   function validate(record) {
-    if (changed(observer.takeRecords())) return fail("STALE_TARGET");
+    if (externalChange(record,observer.takeRecords())) return fail("STALE_TARGET");
     const snapshot = capture(record.instance, record);
     if (snapshot.error) return snapshot;
     const error = drift(record, snapshot.value, record.expected.appearance);
     return error ? fail(error) : snapshot;
   }
   function remove(record) {
+    if(record.text)return restoreText(record);
     if (!record.sheet) return true;
     try {
       const before = Array.from(document.adoptedStyleSheets);
@@ -165,6 +174,40 @@ function createCommandPreview(inspection, live) {
     } catch {
       return false;
     }
+  }
+  function ownTextRecord(records,node,previous){
+    return records.length===1&&records[0].type==="characterData"&&records[0].target===node&&records[0].oldValue===previous;
+  }
+  function updateText(record,next){
+    const t=record.text;
+    if(!t||!t.node.isConnected||t.node.parentNode!==record.base.node||record.base.node.childNodes.length!==1||
+      t.node.data!==t.applied||!appearance.validText(next)||externalChange(record,observer.takeRecords()))throw Error("STALE_TARGET");
+    if(next===t.applied)return;
+    const old=t.applied;
+    try{t.node.data=next;}
+    finally{if(t.node.data===next)t.applied=next;}
+    const evidence=observer.takeRecords();
+    if(t.node.data!==next||t.node.parentNode!==record.base.node||!ownTextRecord(evidence,t.node,old)){
+      t.conflicted=true;throw Error("STALE_TARGET");
+    }
+  }
+  function restoreText(record){
+    try{
+      const t=record.text,before=observer.takeRecords(),actual=t.node.data;
+      if(before.some(r=>r.type==="characterData"&&r.target===t.node))t.conflicted=true;
+      if(actual===t.original){t.applied=t.original;return true;}
+      // Compare-and-restore: an app-authored replacement wins. Never
+      // overwrite a new value, moved text or a substituted node.
+      if(t.conflicted||actual!==t.applied||t.node.isConnected&&t.node.parentNode!==record.base.node)return false;
+      t.node.data=t.original;
+      const records=observer.takeRecords();
+      // Detached trees are not observed; only the original node may be
+      // restored there. A connected write needs our exact mutation record.
+      const witnessed=t.node.isConnected?ownTextRecord(records,t.node,actual):records.length===0;
+      if(before.length||!witnessed||t.node.data!==t.original)return false;
+      t.applied=t.original;
+      return true;
+    }catch{return false;}
   }
   function close(record, error = "STALE_TARGET") {
     if (current === record) current = null;
@@ -200,14 +243,20 @@ function createCommandPreview(inspection, live) {
     )
       return false;
     const keys = {
-      begin: "action,command,instance",
+      begin: payload.property === undefined ? "action,command,instance" : "action,command,instance,property",
       update: "action,command,sequence,value",
       finish: "action,command,sequence",
       cancel: "action,command",
     };
     if (Object.keys(payload).sort().join() !== keys[payload.action])
       return false;
-    if (payload.action === "begin") return uuid(payload.instance);
+    if (payload.action === "begin")
+      return (
+        uuid(payload.instance) &&
+        liveCommandProperties.includes(
+          payload.property ?? "padding",
+        )
+      );
     if (payload.action === "cancel") return true;
     if (
       !Number.isSafeInteger(payload.sequence) ||
@@ -216,9 +265,7 @@ function createCommandPreview(inspection, live) {
       return false;
     return (
       payload.action !== "update" ||
-      (Number.isSafeInteger(payload.value) &&
-        payload.value >= 0 &&
-        payload.value <= 10000)
+      (appearance.anyTyped(payload.value)||appearance.validCommandValue("padding",payload.value))
     );
   }
   function reserve(command) {
@@ -237,7 +284,8 @@ function createCommandPreview(inspection, live) {
       return fail(known.has(payload.command) ? "STALE_TARGET" : "BUSY");
     retired.set(payload.command, { clean: true, error: "STALE_TARGET" });
     observer.takeRecords();
-    const result = capture(payload.instance);
+    const property = payload.property ?? "padding";
+    const result = capture(payload.instance, { property });
     if (result.error) return result;
     const base = result.value,
       node = base.node;
@@ -248,20 +296,21 @@ function createCommandPreview(inspection, live) {
       node.closest(
         "input,textarea,select,[contenteditable],[data-quil-private]",
       ) ||
-      !Number.isInteger(base.value) ||
-      base.value < 0 ||
-      base.value > 10000
+      !appearance.validCommandValue(property,base.value)
     )
       return fail("UNSUPPORTED");
     const selector = layoutSelector(node);
     if (!selector) return fail("UNSUPPORTED");
-    const proof = inspection.commandProof(payload.instance);
+    const proof = inspection.commandProof(payload.instance, property);
     if (proof.error) return proof;
     if (proof.value.activation || proof.value.interactionPreview)
       return fail("UNSUPPORTED");
+    const text=appearance.isText(property)?base.visual:null;
+    if(appearance.isText(property)&&(!text||text.textNode.parentNode!==node||text.value!==base.value))return fail("UNVERIFIED");
     current = {
       command: payload.command,
       instance: payload.instance,
+      property,
       base,
       expected: base,
       selector,
@@ -269,6 +318,7 @@ function createCommandPreview(inspection, live) {
       value: base.value,
       sheet: null,
       ownedText: "",
+      text:text?{node:text.textNode,original:text.value,applied:text.value,conflicted:false}:null,
     };
     retired.delete(payload.command);
     for (const element of base.family) size.observe(element);
@@ -277,12 +327,14 @@ function createCommandPreview(inspection, live) {
         action: "begin",
         command: payload.command,
         instance: payload.instance,
+        ...(payload.property === undefined ? {} : {property}),
         value: base.value,
         proof: proof.value,
       },
     };
   }
   function update(record, payload) {
+    if(!appearance.validCommandValue(record.property,payload.value))return fail("INVALID_INPUT");
     const valid = validate(record);
     if (valid.error) {
       const clean = close(record, valid.error);
@@ -295,16 +347,24 @@ function createCommandPreview(inspection, live) {
       return fail("STALE_TARGET");
     if (payload.sequence !== record.sequence) {
       try {
+        if(record.text)updateText(record,payload.value);
+        else {
         const sheet = record.sheet ?? new CSSStyleSheet();
         record.sheet = sheet;
         sheet.replaceSync(
-          record.selector + "{padding:" + payload.value + "px !important;}",
+          record.selector +
+            "{" +
+            record.property +
+            ":" +
+            appearance.commandCss(record.property,payload.value) +
+            " !important;}",
         );
         record.ownedText = sheet.cssRules[0].cssText;
         if (!document.adoptedStyleSheets.includes(sheet))
           document.adoptedStyleSheets = [...record.base.styles.adopted, sheet];
+        }
         const applied = capture(record.instance, record);
-        if (applied.error) throw Error(applied.error);
+        if (applied.error) throw Error(record.text&&applied.error==="UNSUPPORTED"?"UNSAFE_LAYOUT":applied.error);
         if (
           applied.value.node !== record.base.node ||
           applied.value.context !== record.base.context ||
@@ -313,6 +373,20 @@ function createCommandPreview(inspection, live) {
         )
           throw Error("STALE_TARGET");
         if (applied.value.value !== payload.value) throw Error("UNSAFE_LAYOUT");
+        if(record.text){
+          const before=record.base.visual,after=applied.value.visual;
+          if(!after||after.textNode!==record.text.node||!appearanceFamilySafe(record.property,record.base.visualFamily,applied.value.visualFamily)||
+            after.rect[4]-after.rect[6]>Math.max(0,before.rect[4]-before.rect[6])+1||after.rect[5]-after.rect[7]>Math.max(0,before.rect[5]-before.rect[7])+1)throw Error("UNSAFE_LAYOUT");
+        }
+        if(appearance.isAppearance(record.property)){
+          const a=record.base.visual,b=applied.value.visual,impact=appearanceImpact(record.property,a,b);
+          if(!impact||!appearanceFamilySafe(record.property,record.base.visualFamily,applied.value.visualFamily)||alignmentAppearance(record.property)&&payload.value!==record.base.value&&!impact.moved||
+            b.rect[4]-b.rect[6]>Math.max(0,a.rect[4]-a.rect[6])+1||b.rect[5]-b.rect[7]>Math.max(0,a.rect[5]-a.rect[7])+1)throw Error("UNSAFE_LAYOUT");
+        }
+        if(gapProperty(record.property)){
+          const impact=gapGeometry(record.base.gap,applied.value.gap);
+          if(!impact||impact.resized||(payload.value!==record.base.value&&!impact.moved))throw Error("UNSAFE_LAYOUT");
+        }
         record.sequence = payload.sequence;
         record.value = payload.value;
         record.expected = applied.value;
@@ -346,13 +420,13 @@ function createCommandPreview(inspection, live) {
     const clean = close(record, valid.error ?? "STALE_TARGET");
     if (!clean) return fail("RESET_FAILED");
     if (valid.error) return valid;
-    const restored = capture(record.instance);
+    const restored = capture(record.instance, record);
     if (restored.error) return restored;
     const error = drift(record, restored.value, record.base.appearance);
     if (error) return fail(error);
     // The host must use this exact post-restore proof for fresh M05 checks.
     // It must not replace it with evidence from a later, different state.
-    const proof = inspection.commandProof(record.instance);
+    const proof = inspection.commandProof(record.instance, record.property);
     if (proof.error) return proof;
     return {
       value: {

@@ -1,3 +1,4 @@
+import { appearance } from "../engine/commands/appearance.mjs";
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import type {
   MappingTrace,
@@ -5,6 +6,7 @@ import type {
   StyleContext,
   VisualResult,
   SizeProperty,
+  CommandProperty,
   SizingStrategy,
   InteractionState,
   InteractionPreview,
@@ -15,7 +17,7 @@ import type {
   LiveObservation as Observation,
 } from "../../contracts/Quil-Engine-Contract";
 import type { Selection } from "../engine/inspection/live";
-import type { LivePaddingController } from "./useLivePadding";
+import { sizingName,sizingLabel,type LivePaddingController } from "./useLivePadding";
 
 const fields = {
   "Size & position": [
@@ -106,7 +108,7 @@ function ChangeSize({
   interaction: PreviewInteraction;
   padding: LivePaddingController;
 }) {
-  const [property, choose] = useState<SizeProperty>("width");
+  const [property, choose] = useState<CommandProperty>("width");
   const [strategy,setStrategy]=useState<SizingStrategy|"existing">("existing");
   const [kind, setKind] = useState<StyleContext["kind"]>("base");
   const [edge, setEdge] = useState<"min" | "max">("max");
@@ -134,19 +136,21 @@ function ChangeSize({
     }finally{setBusy(false);}
   }
   const dimension=property==="width"||property==="height";
+  const typed=appearance.isTyped(property);
+  const spacing=!["width","height","padding","border-radius"].includes(property);
   const numeric=strategy==="existing"||strategy==="fixed"||strategy==="relative";
   const valid=(kind!=="media"||/^[1-9]\d{0,3}$/.test(limit)) &&
     (!numeric||(/^\d{1,5}$/.test(draft)&&Number(draft)<=(strategy==="relative"?100:10000)));
   const proposed=numeric?draft+(strategy==="relative"?"%":"px"):
     strategy==="fill"?"Fill (100%)":strategy==="hug"?"Hug content":"Auto";
   async function run(scope?: EditScope) {
-    if (busy || saving || !valid || mismatch) return;
+    if (spacing || busy || saving || !valid || mismatch) return;
     setBusy(true);
     setError("");
     try {
       const result = await visual({
         instance: value.target.instance,
-        property,
+        property:property as SizeProperty,
         context:
           kind === "media" ? { kind, edge, px: Number(limit) } : { kind },
         value: numeric?Number(draft):undefined,
@@ -167,11 +171,12 @@ function ChangeSize({
       <div>
         <select
           aria-label="Size property"
-          disabled={busy || saving}
+          disabled={busy || saving || padding.locked}
           value={property}
           onChange={(e) => {
-            choose(e.target.value as SizeProperty);
+            choose(e.target.value as CommandProperty);
             setStrategy("existing");
+            if(!["width","height","padding","border-radius"].includes(e.target.value)) setKind("base");
             setDraft("");
             clear();
           }}
@@ -180,6 +185,11 @@ function ChangeSize({
           <option value="height">Height</option>
           <option value="padding">Padding</option>
           <option value="border-radius">Radius</option>
+          <optgroup label="Spacing">
+            {(["padding-inline","padding-block","padding-top","padding-right","padding-bottom","padding-left","gap","row-gap","column-gap"] as const).map(p=><option key={p} value={p}>{sizingLabel(p)}</option>)}
+          </optgroup>
+          <optgroup label="Appearance & alignment">{appearance.properties.map(p=><option key={p} value={p}>{sizingLabel(p as CommandProperty)}</option>)}</optgroup>
+          <optgroup label="Content"><option value="text">Literal text</option></optgroup>
         </select>
         {dimension&&<select aria-label="Sizing mode" value={strategy} disabled={busy||saving}
           onChange={e=>{setStrategy(e.target.value as SizingStrategy|"existing");setDraft("");clear();}}>
@@ -190,7 +200,7 @@ function ChangeSize({
           <option value="hug">Hug content</option>
           <option value="auto">Auto</option>
         </select>}
-        {numeric&&<><input
+        {!spacing&&numeric&&<><input
           aria-label={strategy==="relative"?"New size in percent":"New size in pixels"}
           inputMode="numeric"
           disabled={busy || saving}
@@ -207,7 +217,7 @@ function ChangeSize({
         <label htmlFor="style-context">Rule</label>
         <select
           id="style-context"
-          disabled={busy || saving}
+          disabled={busy || saving || spacing}
           value={kind}
           onChange={(e) => {
             setKind(e.target.value as StyleContext["kind"]);
@@ -270,7 +280,27 @@ function ChangeSize({
           Adjust padding live
         </button>
       )}
-      {!plan ? (
+      {/* M07b live sizing: width, height and radius reuse the exact M06
+          command lifecycle. They get numeric, keyboard and scrubber entry;
+          the canvas spacing handle stays padding-only geometry. */}
+      {property!=="padding" &&
+        kind === "base" &&
+        padding.supported &&
+        !padding.locked && (
+          <button
+            disabled={busy || saving || !!pinned}
+            onClick={() => {
+              clear();
+              void padding.prepare(
+                value.target.instance,
+                property,
+              );
+            }}
+          >
+            Adjust {sizingName(property)} live
+          </button>
+        )}
+      {spacing?<small>{property==="text"?"Edit one existing literal text node. Expressions, generated, translated and ambiguous copy are unavailable.":typed?"Edit an existing literal appearance declaration. Inherited, ambiguous and dynamic styles are unavailable.":"Only existing, unambiguous pixel spacing can be changed. Select the flex or grid container to edit its gaps."}</small>:!plan ? (
         <button disabled={!valid || busy || saving || mismatch} onClick={() => void run()}>
           Choose where to apply
         </button>
@@ -339,6 +369,7 @@ function PaddingScrubber({ padding, axis = "x", scale = 1, style, canvas = false
   style?: CSSProperties;
   canvas?: boolean;
 }) {
+  const scrubberLabel = sizingLabel(padding.property);
   const controller = useRef(padding);
   controller.current = padding;
   const drag = useRef<{ pointer: number; start: number; value: number; last: number; scale: number } | null>(null);
@@ -355,7 +386,9 @@ function PaddingScrubber({ padding, axis = "x", scale = 1, style, canvas = false
     <button
       type="button"
       role="slider"
-      aria-label={canvas ? "Padding handle" : "Padding scrubber"}
+      aria-label={canvas
+        ? scrubberLabel + " handle"
+        : scrubberLabel + " scrubber"}
       aria-valuemin={0}
       aria-valuemax={10000}
       aria-valuenow={padding.value}
@@ -366,7 +399,7 @@ function PaddingScrubber({ padding, axis = "x", scale = 1, style, canvas = false
       style={canvas && !padding.editing && releasedBounds.current
         ? { ...style, ...releasedBounds.current, position: "fixed" }
         : style}
-      title="Drag to adjust padding. Enter applies; Escape cancels."
+      title={"Drag to adjust " + sizingName(padding.property) + ". Enter applies; Escape cancels."}
       onPointerDown={(event) => {
         if (!padding.editing || event.button !== 0 || !event.isPrimary || drag.current) return;
         releasedBounds.current = null;
@@ -427,7 +460,7 @@ function PaddingScrubber({ padding, axis = "x", scale = 1, style, canvas = false
         }
       }}
     >
-      {canvas ? <span /> : "Drag padding"}
+      {canvas ? <span /> : "Drag " + scrubberLabel.toLowerCase()}
     </button>
   );
 }
@@ -437,9 +470,11 @@ export function LivePadding({ padding }: { padding: LivePaddingController }) {
   const result = padding.result;
   const persisting = padding.recoverable || ["commit", "undo", "redo"].includes(padding.pending ?? "");
   const sourcePreview = result && "sourcePreview" in result ? result.sourcePreview : undefined;
+  const name = sizingName(padding.property);
+  const capital = sizingLabel(padding.property);
   return (
-    <section className="live-padding" aria-label="Live padding adjustment" data-state={result?.state ?? padding.pending ?? "unavailable"}>
-      <h4>Live padding</h4>
+    <section className="live-padding" aria-label={"Live " + name + " adjustment"} data-state={result?.state ?? padding.pending ?? "unavailable"}>
+      <h4>Live {name}</h4>
       {padding.status && <p role="status">{padding.status}</p>}
       {padding.available && (
         <div className="live-padding-actions">
@@ -452,19 +487,21 @@ export function LivePadding({ padding }: { padding: LivePaddingController }) {
         <>
           <small>Applies to {labels[result.scope].toLowerCase()}.</small>
           <label className="live-padding-value">
-            Padding
+            {capital}
             <input
-              type="number"
-              min={0}
-              max={10000}
-              step={1}
-              aria-label="Live padding in pixels"
+              list={padding.appearance&&appearance.options(padding.property).length?"quil-live-appearance-values":undefined}
+              type={padding.typed?"text":"number"}
+              maxLength={padding.text?appearance.TEXT_LIMIT:undefined}
+              min={padding.typed?undefined:0}
+              max={padding.typed?undefined:10000}
+              step={padding.typed?undefined:1}
+              aria-label={"Live " + name + (padding.typed?" value":" in pixels")}
               aria-invalid={!padding.valid}
               value={padding.draft}
               disabled={!padding.editing}
               onChange={(event) => padding.change(event.target.value)}
               onKeyDown={(event) => {
-                if (event.key === "ArrowUp" || event.key === "ArrowDown") {
+                if (!padding.typed&&(event.key === "ArrowUp" || event.key === "ArrowDown")) {
                   event.preventDefault();
                   padding.nudge((event.key === "ArrowUp" ? 1 : -1) * (event.shiftKey ? 10 : 1));
                 } else if (event.key === "Enter") {
@@ -477,19 +514,22 @@ export function LivePadding({ padding }: { padding: LivePaddingController }) {
                 }
               }}
             />
-            px
+            {padding.appearance&&appearance.options(padding.property).length>0&&<datalist id="quil-live-appearance-values">{appearance.options(padding.property).map(option=><option key={option} value={option}/>)}</datalist>}
+            {!padding.typed&&"px"}
           </label>
-          {!padding.valid && <small>Enter a whole number from 0 to 10,000.</small>}
-          <PaddingScrubber padding={padding} />
-          <button disabled={!padding.editing || !padding.valid} onClick={() => void padding.commit()}>Apply padding</button>
+          {padding.appearance&&["color","background-color","border-color"].includes(padding.property)&&<input type="color" aria-label={"Pick "+name} disabled={!padding.editing} value={/^#[0-9a-f]{6}$/.test(padding.draft)?padding.draft:"#000000"} onChange={e=>padding.change(e.target.value)}/>}
+          {padding.typed&&<small>{appearance.hint(padding.property)}</small>}
+          {!padding.valid && <small>{padding.text?"Enter nonblank single-line copy without control characters.":padding.appearance?"Choose a supported value for this property.":"Enter a whole number from 0 to 10,000."}</small>}
+          {!padding.typed&&<PaddingScrubber padding={padding} />}
+          <button disabled={!padding.editing || !padding.valid} onClick={() => void padding.commit()}>Apply {name}</button>
           <small>The preview checks this element. Other routes and states have not been verified.</small>
         </>
       )}
       {sourcePreview && <details className="live-padding-source"><summary>View source change</summary><pre>{sourcePreview}</pre></details>}
-      {padding.locked && padding.cancellable && <button disabled={padding.pending === "cancel"} onClick={() => void padding.cancel()}>{padding.restoring ? "Retry restoring padding" : "Cancel padding adjustment"}</button>}
-      {persisting && <button onClick={() => void padding.recover()}>Check padding status</button>}
-      {result?.state === "saved-unverified" && !padding.recoveryRequired && <button disabled={!!padding.pending} onClick={() => void padding.verifyAgain()}>Verify padding again</button>}
-      {(result?.state === "rejected" || (result?.state === "unchanged" && padding.error)) && padding.draft && <p>Requested padding: {padding.draft}px. Your desired value is retained.</p>}
+      {padding.locked && padding.cancellable && <button disabled={padding.pending === "cancel"} onClick={() => void padding.cancel()}>{padding.restoring ? "Retry restoring " + name : "Cancel " + name + " adjustment"}</button>}
+      {persisting && <button onClick={() => void padding.recover()}>Check {name} status</button>}
+      {result?.state === "saved-unverified" && !padding.recoveryRequired && <button disabled={!!padding.pending} onClick={() => void padding.verifyAgain()}>Verify {name} again</button>}
+      {(result?.state === "rejected" || (result?.state === "unchanged" && padding.error)) && padding.draft && <p>Requested {name}: {padding.draft}{padding.typed?"":"px"}. Your desired value is retained.</p>}
       {padding.error && <p role="alert">{padding.error}</p>}
     </section>
   );
@@ -645,6 +685,7 @@ export function Inspector({
             X {round(value.bounds.x)} &nbsp; Y {round(value.bounds.y)}
           </p>
           {value.text && <p>{value.text}</p>}
+          {value.text&&value.target.site&&padding.supported&&!padding.locked&&<button disabled={saving||!!value.interactionPreview} onClick={()=>void padding.prepare(value.target.instance,"text")}>Edit literal copy</button>}
 
           {value.parentDisplay && (
             <p>
@@ -718,7 +759,7 @@ export function Outlines({
   const clip = value.outline;
   const handle = useRef<{ command: string; scale: number; style: CSSProperties } | null>(null);
   const command = padding.result && "command" in padding.result ? padding.result.command : undefined;
-  const handleReady = padding.editing && v && clip && padding.owner === v.target.instance &&
+  const handleReady = padding.property === "padding" && padding.editing && v && clip && padding.owner === v.target.instance &&
     ["exact", "derived"].includes(v.confidence) && !v.corners &&
     v.bounds.width === clip.width && v.bounds.height === clip.height;
   if (handleReady && command) {

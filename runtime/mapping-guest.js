@@ -78,12 +78,13 @@ async function mappingEvidence(
     });
     const data = capture?.({ instance });
     if (!data || !current()) return { error: "STALE_TARGET" };
+    const literalCopy=property==="text"&&data.literal&&view.text!==null&&node.childNodes.length===1&&node.firstChild?.nodeType===3&&
+      appearance.validText(node.firstChild.data)&&data.text===node.firstChild.data&&view.text===data.text.slice(0,160);
     const textHash =
       property === "text" &&
       view.text !== null &&
-      data.text === view.text &&
-      data.literal
-        ? await digest(view.text)
+      data.literal && (data.text === view.text || literalCopy)
+        ? await digest(data.text)
         : null;
     delete data.route;
     delete data.calls;

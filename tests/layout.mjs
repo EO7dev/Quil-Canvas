@@ -2,11 +2,12 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { runInNewContext } from "node:vm";
+import { appearanceDefinitions } from "../src/engine/commands/appearance.mjs";
 import { fixture, studio } from "./live-support.mjs";
 import { inspectionChannel } from "../runtime/inspection-channel.mjs";
 
 const code=await readFile(new URL("../runtime/layout-guest.js",import.meta.url),"utf8");
-const pure=runInNewContext(code+"\n;({layoutPx,layoutConstraint,layoutIntent,gridAlignment})");
+const pure=runInNewContext("const appearance=("+appearanceDefinitions.toString()+")();\n"+code+"\n;({layoutPx,layoutConstraint,layoutIntent,gridAlignment})");
 test("pixel constraints distinguish box models and refuse unknown or conflicting bounds",()=>{
   const base={current:"302px",min:"0px",max:"360px",chrome:20,boxSizing:"border-box",aspectRatio:"auto",autoMinKnown:true};
   assert.equal(pure.layoutConstraint("width",base).min,20);

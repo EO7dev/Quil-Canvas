@@ -1,9 +1,13 @@
 // A plan targets one authored JSX slot. Scope narrowing requires a concrete
 // render path. Never persist a DOM position, generated CSS class or route guess.
 import { modulePatch } from "./module-edit.mjs";
+import { applySpans } from "./transform.mjs";
 import { compiledOwner, compiledSchema } from "./compiled.mjs";
 import { layoutReport, matchesLayout } from "./layout-tools.mjs";
 import { sizingIntent, sourceSizingAllowed } from "./sizing.mjs";
+import { appearance } from "../src/engine/commands/appearance.mjs";
+import { commandValueSchema,commandPropertySchema } from "../src/engine/commands/protocol.mjs";
+import { SIZE_PROPERTIES, isSpacingProperty, isGap, cssKey, spacingEdits } from "../src/engine/commands/spacing.mjs";
 import { parse } from "@babel/parser";
 import traverse from "@babel/traverse";
 import { z } from "zod";
@@ -16,10 +20,14 @@ const id = z.uuid(),
   digest = z.string().regex(/^[a-f0-9]{64}$/);
 const ref = z.strictObject({ file: id, site: id, revision: digest });
 const evidence = z.strictObject({
+  // Legacy discrete proofs omitted this field; live non-padding commands require it.
+  property: commandPropertySchema.optional(),
+  spacingMode: z.literal("horizontal-ltr").optional(),
+  gapOwner: z.strictObject({kind:z.enum(["flex","grid"]),children:z.int().min(2).max(64)}).optional(),
   compiled: compiledSchema,
   external: z.boolean(),
   styles: z.strictObject({
-    sheet: z.strictObject({ file: id, revision: digest }).nullable(),
+    sheet: z.strictObject({ file: id, revision: digest, local:z.string().regex(/^[A-Za-z_][\w-]*$/).max(160).optional() }).nullable(),
     inline: z.boolean(),
     conflict: z.boolean(),
   }),
@@ -41,17 +49,18 @@ const evidence = z.strictObject({
   parent: ref.nullable(),
   index: z.int().nonnegative(),
   siblings: z.int().positive(),
+  pageValues: z.array(z.int().min(0).max(10000)).min(2).max(64).optional(),
   parentCount: z.int().nonnegative(),
   count: z.int().positive(),
   tag: z.string().max(64),
-  current: z.string().max(64),
+  current: z.string().max(appearance.TEXT_LIMIT),
   specified: z.string().max(64).nullable(),
   viewport: z.int().positive(),
   viewportHeight:z.int().positive(),
   activeStates:z.array(z.enum(["hover","focus","focus-visible","active","disabled"])).max(5),
   interactionPreview:z.strictObject({kind:z.enum(["hover","focus","focus-visible","active","disabled"]),
     token:id,file:id,revision:digest,authored:z.boolean()}).nullable().optional(),
-});
+}).refine(v=>isGap(v.property)===!!v.gapOwner && isSpacingProperty(v.property)===!!v.spacingMode&&(appearance.isTyped(v.property)?appearance.validCommandValue(v.property,v.current):v.current.length<=64));
 export const visualPreflightSchema=z.strictObject({
   proof:evidence,
   report:layoutReport,
@@ -59,9 +68,13 @@ export const visualPreflightSchema=z.strictObject({
   dependencies:z.array(z.strictObject({file:id,revision:digest})).min(1).max(512)
     .refine(d=>new Set(d.map(x=>x.file)).size===d.length),
 });
+export function matchesCommandProperty(proof, property) {
+  return !!proof && (proof.property === undefined ? property === "padding" : proof.property === property);
+}
 export function matchesVisualPreflight(result,query){
   const proof=result.proof,report=result.report;
-  return proof.instance===query.instance &&
+  return (proof.property === undefined || proof.property === query.layout?.property) &&
+    proof.instance===query.instance &&
     matchesLayout(report,{...query,tool:"assess_layout_change"}) &&
     report.routeInstance===proof.routeInstance && report.state===proof.state &&
     report.layout===proof.layout &&
@@ -79,6 +92,25 @@ export function layoutWriteRefusal(report,proof,property,value,strategy) {
      report.proposal?.property!==property||report.proposal?.value!==(value??null)||
      report.proposal?.strategy!==intent.mode) return "STALE_TARGET";
   if(a?.issues.includes("inactive"))return "UNVERIFIED";
+  if(appearance.isText(property)){
+    if(!matchesCommandProperty(proof,property)||!appearance.validText(proof.current)||report.constraints.length!==1||c?.property!==property||
+      report.confidence==="unstable"||report.confidence==="approximate"||report.identity==="uncertain"||a?.measurement!=="simulated"||a.measured===null||
+      a.issues.includes("unverified")||a.issues.includes("incomplete")||!appearance.validText(a.textValue)||a.appliedCss!==null)return "UNVERIFIED";
+    return a.textValue!==value||a.issues.some(i=>["clamped","overflow-x","overflow-y"].includes(i))?"UNSAFE_LAYOUT":null;
+  }
+  if(appearance.isAppearance(property)){
+    if(!matchesCommandProperty(proof,property)||!appearance.validAppearance(property,proof.current)||report.constraints.length!==1||c?.property!==property||
+      report.confidence==="unstable"||report.confidence==="approximate"||report.identity==="uncertain"||a?.measurement!=="simulated"||a.measured===null||
+      a.issues.includes("unverified")||a.issues.includes("incomplete")||!appearance.validAppearance(property,a.appearance)||typeof a.appearanceMoved!=="boolean")return "UNVERIFIED";
+    const aligns=["text-align","justify-self","align-self","align-items","justify-content"].includes(property);
+    const paint=["color","background-color","border-color","border-style","opacity"].includes(property);
+    if(property==="justify-self"&&report.parentLayout!=="grid"||property==="align-self"&&!(report.parentLayout==="grid"||report.parentLayout==="flex"&&report.flex?.wrap==="nowrap"))return "UNSUPPORTED";
+    return a.appearance!==value||a.appliedCss!==value||a.issues.some(i=>["clamped","overflow-x","overflow-y"].includes(i))||
+      (aligns&&proof.current!==value&&!a.appearanceMoved)||((aligns||paint)&&(a.moved!==0||Math.abs(a.measured-report.box.width)>0.5||a.issues.includes("reflow")))?"UNSAFE_LAYOUT":null;
+  }
+  if(isGap(property)&&(!proof.gapOwner||!report.gapOwner||proof.gapOwner.kind!==report.gapOwner.kind||
+    proof.gapOwner.children!==report.gapOwner.children||a?.gapResized===undefined||a?.gapMoved===undefined))return "UNVERIFIED";
+  if(isGap(property)&&(a.gapResized!==0||(proof.current!==value+"px"&&!a.gapMoved)))return "UNSAFE_LAYOUT";
   if(c?.basis==="unsupported"||report.confidence==="unstable"||report.confidence==="approximate"||
      report.identity==="uncertain"||a?.measurement!=="simulated"||a.measured===null||
      a.issues.includes("unverified"))return "UNVERIFIED";
@@ -96,6 +128,8 @@ const fields = {
   height: "height",
   padding: "padding",
   "border-radius": "borderRadius",
+  "padding-top":"paddingTop","padding-right":"paddingRight","padding-bottom":"paddingBottom","padding-left":"paddingLeft",
+  "padding-inline":"paddingInline","padding-block":"paddingBlock",gap:"gap","row-gap":"rowGap","column-gap":"columnGap",
 };
 const request = z.strictObject({
   proof: evidence,
@@ -118,8 +152,8 @@ const request = z.strictObject({
       }),
     ])
     .default({ kind: "base" }),
-  property: z.enum(Object.keys(fields)),
-  value: z.int().min(0).max(10000).optional(),
+  property: commandPropertySchema,
+  value: commandValueSchema.optional(),
   strategy: z.enum(["fixed","relative","fill","hug","auto"]).optional(),
   commit: z
     .strictObject({ ticket: id, scope: z.enum(["instance", "page", "global"]) })
@@ -163,6 +197,45 @@ function overlaps(obj, key) {
       (["height", "width"].includes(key) && /^(inlineSize|blockSize)$/.test(k))
     );
   });
+}
+// New spacing controls never create an inline override. Every changed
+// physical slot is owned by one existing literal declaration.
+function existingSpacing(node, property, value, source, current) {
+  if(!safe(node))return null;
+  const obj=attr(node,"style")?.value?.expression;
+  if(obj?.type!=="ObjectExpression"||obj.properties.length>128||obj.properties.some(p=>p.type!=="ObjectProperty"||p.computed||p.shorthand))return null;
+  const keys=obj.properties.map(p=>p.key.name??p.key.value);
+  if(keys.some(k=>typeof k!=="string"||["__proto__","constructor","prototype"].includes(k))||new Set(keys.map(cssKey)).size!==keys.length)return null;
+  const declarations=obj.properties.map(p=>{
+    const key=cssKey(p.key.name??p.key.value),v=p.value;
+    const raw=v.type==="NumericLiteral"&&Number.isSafeInteger(v.value)&&v.value>=0?v.value+"px":
+      v.type==="StringLiteral"?v.value:null;
+    return {key,raw,unsafe:raw===null,node:v};
+  });
+  const edits=spacingEdits(property,declarations,value);
+  if(!edits||edits.some(e=>e.selectedBefore.some(n=>n+"px"!==current)))return null;
+  return edits.map(({declaration,css,changed})=>{
+    const v=declaration.node, original=source.text.slice(v.start,v.end);
+    const literal=!changed?original:v.type==="NumericLiteral"&&/^\d+px$/.test(css)?String(Number.parseInt(css,10)):JSON.stringify(css);
+    return {start:v.start,end:v.end,render:()=>literal};
+  });
+}
+// Existing direct literal only. A computed/inherited value is never
+// permission to introduce an override or rewrite a shorthand.
+function existingAppearance(node,property,value,current) {
+  if(!safe(node))return null;
+  const obj=attr(node,"style")?.value?.expression;
+  if(obj?.type!=="ObjectExpression"||obj.properties.length>128||obj.properties.some(p=>p.type!=="ObjectProperty"||p.computed||p.shorthand))return null;
+  const keys=obj.properties.map(p=>p.key.name??p.key.value);
+  if(keys.some(k=>typeof k!=="string"||["__proto__","constructor","prototype"].includes(k))||new Set(keys.map(cssKey)).size!==keys.length)return null;
+  const relevant=obj.properties.filter(p=>appearance.related(property,cssKey(p.key.name??p.key.value)));
+  if(relevant.length!==1||cssKey(relevant[0].key.name??relevant[0].key.value)!==property)return null;
+  const literal=relevant[0].value,numeric=literal.type==="NumericLiteral";
+  if(!numeric&&literal.type!=="StringLiteral")return null;
+  if(appearance.sourceValue(property,literal.value,numeric)!==current)return null;
+  const replacement=appearance.jsxValue(property,value,numeric);
+  if(replacement===null)return null;
+  return {start:literal.start,end:literal.end,render:()=>replacement};
 }
 function style(node, key, intent) {
   if (!safe(node)) return;
@@ -490,12 +563,45 @@ function externalCall(path, sheet) {
     unsupported();
   return child;
 }
+// A literal text command may never convert an expression into its current
+// value. Preserve native JSXText syntax, including the original entity bytes
+// on cancellation/no-op and exact inverses. No prop, class or nested markup
+// is modified. Reject generated/conditional/repeated target syntax.
+function literalTextChild(path,source) {
+  if(!path||!path.isJSXOpeningElement()||!safe(path.node)||!appearance.textTag(path.node.name.name))return null;
+  const element=path.parentPath;
+  if(!element.isJSXElement()||element.node.children.length!==1)return null;
+  const child=element.node.children[0];
+  if(child.type!=="JSXText"||!appearance.validText(child.value))return null;
+  const raw=source.text.slice(child.start,child.end);
+  if(!raw||/[\r\n\t]/.test(raw))return null;
+  const fn=path.getFunctionParent();
+  if(fn){
+    const parent=fn.parentPath;
+    const direct=fn.isFunctionDeclaration()&&(parent.isProgram()||parent.isExportDefaultDeclaration()||parent.isExportNamedDeclaration());
+    const variable=(fn.isArrowFunctionExpression()||fn.isFunctionExpression())&&parent.isVariableDeclarator()&&
+      parent.parentPath.isVariableDeclaration()&&(parent.parentPath.parentPath.isProgram()||parent.parentPath.parentPath.isExportNamedDeclaration());
+    if(fn.node.async||fn.node.generator||!direct&&!variable)return null;
+  }
+  for(let p=element;p&&p!==fn;p=p.parentPath){
+    if(p.isJSXExpressionContainer()||p.isConditionalExpression()||p.isLogicalExpression()||p.isLoop()||p.isIfStatement()||p.isSwitchStatement()||p.isTryStatement())return null;
+    if(p.isJSXElement()){
+      const opening=p.node.openingElement;
+      if(!safe(opening)||opening.name.type!=="JSXIdentifier"||!/^[a-z]/.test(opening.name.name)||
+        opening.attributes.some(a=>appearance.textProtectedAttribute(a.name?.name)||p===element&&["aria-label","aria-labelledby"].includes(a.name?.name)))return null;
+    }
+  }
+  return {child,raw};
+}
 function choices(lease, project, proof, property, value, context, intent, unchanged = false) {
   const fixed=intent.mode==="fixed";
   // A number-only public prop cannot be widened to CSS strings without a
   // proven component contract. Explicit non-pixel edits use supported CSS.
   if(!fixed&&proof.external&&!proof.styles.sheet)unsupported();
   const key = fields[property];
+  const visual=appearance.isAppearance(property),textEdit=appearance.isText(property);
+  if(textEdit&&(context.kind!=="base"||proof.activation||proof.interactionPreview||proof.external||proof.count!==1||!matchesCommandProperty(proof,property)||!appearance.validText(proof.current)))unsupported();
+  if(visual&&(proof.external||context.kind!=="base"||proof.activation||proof.interactionPreview||!matchesCommandProperty(proof,property)||!appearance.validAppearance(property,proof.current)))unsupported();
   const [owner, parent = owner] = project.sources;
   const anchor = locate(owner, proof.target.site);
   if (
@@ -522,12 +628,14 @@ function choices(lease, project, proof, property, value, context, intent, unchan
     !/^[A-Z]/.test(path.node.name.name ?? "")
   )
     stale();
+  if(visual&&path.node.name.name!==proof.tag)unsupported();
   const options = new Map();
-  function add(scope, source, patches) {
+  function add(scope, source, patches, pageIndices) {
     if (!patches.length || patches.some((p) => !p)) return;
-    let text = source.text;
-    for (const p of patches.sort((a, b) => b.start - a.start))
-      text = text.slice(0, p.start) + p.render(value) + text.slice(p.end);
+    const spans = patches.map(p => ({
+      start:p.start,end:p.end,expected:source.text.slice(p.start,p.end),replacement:p.render(value),
+    }));
+    const text = applySpans(source.text,spans);
     if (text === source.text && !unchanged) return;
     if (!source.file.endsWith(".css")) ast({ ...source, text });
     // All supported rewrites preserve JSX opening order. Recompute the
@@ -536,20 +644,31 @@ function choices(lease, project, proof, property, value, context, intent, unchan
     if (source === owner) {
       const next = { ...source, text, revision: hash(text) };
       const start = anchor.node.start;
-      const offset = patches
+      const offset = spans
         .filter((p) => p.end <= start)
-        .reduce((n, p) => n + p.render(value).length - (p.end - p.start), 0);
+        .reduce((n, p) => n + p.replacement.length - (p.end - p.start), 0);
       site = marker(next, start + offset);
-      locate(next, site);
+      const located=locate(next, site);
+      if(textEdit&&literalTextChild(located,next)?.child.value!==value)refuse("INVALID_PATCH","The proposed text did not parse as the exact literal copy.");
     }
-    options.set(scope, { source, text, site });
+    options.set(scope, { source, text, site, pageIndices });
+  }
+  if(textEdit){
+    if(path.node.name.name!==proof.tag||proof.siblings!==1)return options;
+    const literal=literalTextChild(path,owner);
+    if(!literal||literal.child.value!==proof.current)return options;
+    const replacement=value===proof.current?literal.raw:appearance.escapeText(value);
+    if(replacement===null)return options;
+    add(root(path,owner)?"instance":"global",owner,[{start:literal.child.start,end:literal.child.end,render:()=>replacement}]);
+    return options;
   }
   const { sheet, inline, conflict } = proof.styles;
+  if(isSpacingProperty(property)&&(proof.spacingMode!=="horizontal-ltr"||(isGap(property)&&!proof.gapOwner)))return options;
   if(proof.interactionPreview && (context.kind!==proof.interactionPreview.kind ||
     sheet?.file!==proof.interactionPreview.file || sheet.revision!==proof.interactionPreview.revision))
     refuse("UNVERIFIED","Clear the interaction preview or edit its matching CSS rule.","Preview the intended rule again.","layout");
   if (sheet) {
-    if (inline || conflict || !safe(path.node)) unsupported();
+    if (inline || conflict || !safe(path.node) || ((visual||isSpacingProperty(property))&&context.kind!=="base")) unsupported();
     const source = project.sources.find(
       (s) =>
         s.file.endsWith(".module.css") &&
@@ -564,6 +683,22 @@ function choices(lease, project, proof, property, value, context, intent, unchan
       "UNSUPPORTED",
       "Choose a direct CSS Module class to edit this state or breakpoint.",
     );
+  if(visual){
+    if(conflict||!inline||!safe(path.node)||!/^[a-z]/.test(path.node.name.name??"")||
+      (attr(path.node,"className")&&attr(path.node,"className").value?.type!=="StringLiteral"))return options;
+    const patch=existingAppearance(path.node,property,value,proof.current);
+    if(patch)add(proof.count===1&&root(path,owner)?"instance":"global",owner,[patch]);
+    return options;
+  }
+  if (isSpacingProperty(property)) {
+    if (context.kind!=="base"||proof.external||conflict||!inline||!fixed||
+        !/^[a-z]/.test(path.node.name.name??"")||!safe(path.node)||
+        (attr(path.node,"className")&&attr(path.node,"className").value?.type!=="StringLiteral"))return options;
+    const patches=existingSpacing(path.node,property,value,owner,proof.current);
+    if(!patches)return options;
+    add(proof.count===1&&root(path,owner)?"instance":"global",owner,patches);
+    return options;
+  }
   if (!proof.external && key === "width" && proof.compiled) {
     const signal = proof.compiled;
     const patch = compiledOwner(
@@ -653,7 +788,8 @@ function choices(lease, project, proof, property, value, context, intent, unchan
       const targets = nodes.map((n) => style(n, key,intent));
       if (targets.every(Boolean)) {
         const missing = targets.filter((p) => p.start === p.end);
-        if (missing.length > 1) add("page", parent, missing);
+        if (missing.length > 1) add("page", parent, missing,
+            targets.flatMap((p,i) => p.start === p.end ? [i] : []));
       }
     }
     return options;
@@ -701,6 +837,7 @@ function choices(lease, project, proof, property, value, context, intent, unchan
         "page",
         parent,
         targets.map((n) => prop(n, key)),
+        nodes.flatMap((n,i) => targets.includes(n) ? [i] : []),
       );
   }
   return options;
@@ -714,6 +851,7 @@ export function visualSourcePlan(lease, input) {
   if (!parsed.success || parsed.data.commit)
     refuse("INVALID_INPUT", "Choose a supported visual change.");
   const { proof, property, value, strategy, context } = parsed.data;
+  if (proof.property !== undefined && proof.property !== property) stale();
   const intent = sizingIntent(property, value, strategy);
   if (!intent) refuse("INVALID_INPUT", "Choose a supported size.");
   const names = new Map(lease.authored.map((name) => [lease.resolve(name).file, name]));
@@ -742,6 +880,7 @@ export function visualSourcePlan(lease, input) {
       siteAfter: patch.site ?? proof.target.site,
       tag: proof.tag,
       external: proof.external,
+      ...(patch.pageIndices ? {pageIndices:patch.pageIndices} : {}),
     })]));
   } finally {
     project.close();
@@ -788,6 +927,7 @@ export function visualSession(now) {
     if (!parsed.success)
       refuse("INVALID_INPUT", "Choose a whole number between 0 and 10,000.");
     const { proof, property, value, strategy, commit, context } = parsed.data;
+    if (proof.property !== undefined && proof.property !== property) stale();
     const intent=sizingIntent(property,value,strategy);
     if(!intent)refuse("INVALID_INPUT","Choose a supported sizing mode and value.","Use pixels, 0–100%, fill, hug or auto.","layout");
     const fingerprint = hash(
@@ -926,6 +1066,7 @@ export function visualSession(now) {
               property,
               value,
               strategy,
+              ...(proof.gapOwner?{gapOwner:proof.gapOwner}:{}),
               ...(proof.interactionPreview?{interactionPreview:true}:{}),
               ...(intent.mode!=="fixed"?{expectedMeasured:accepted.assessment.measured,
                 viewport:accepted.viewport}:{}),
