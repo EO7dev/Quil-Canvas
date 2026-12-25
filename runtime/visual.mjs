@@ -27,7 +27,7 @@ const evidence = z.strictObject({
   compiled: compiledSchema,
   external: z.boolean(),
   styles: z.strictObject({
-    sheet: z.strictObject({ file: id, revision: digest }).nullable(),
+    sheet: z.strictObject({ file: id, revision: digest, local:z.string().regex(/^[A-Za-z_][\w-]*$/).max(160).optional() }).nullable(),
     inline: z.boolean(),
     conflict: z.boolean(),
   }),
@@ -49,6 +49,7 @@ const evidence = z.strictObject({
   parent: ref.nullable(),
   index: z.int().nonnegative(),
   siblings: z.int().positive(),
+  pageValues: z.array(z.int().min(0).max(10000)).min(2).max(64).optional(),
   parentCount: z.int().nonnegative(),
   count: z.int().positive(),
   tag: z.string().max(64),
@@ -629,7 +630,7 @@ function choices(lease, project, proof, property, value, context, intent, unchan
     stale();
   if(visual&&path.node.name.name!==proof.tag)unsupported();
   const options = new Map();
-  function add(scope, source, patches) {
+  function add(scope, source, patches, pageIndices) {
     if (!patches.length || patches.some((p) => !p)) return;
     const spans = patches.map(p => ({
       start:p.start,end:p.end,expected:source.text.slice(p.start,p.end),replacement:p.render(value),
@@ -650,7 +651,7 @@ function choices(lease, project, proof, property, value, context, intent, unchan
       const located=locate(next, site);
       if(textEdit&&literalTextChild(located,next)?.child.value!==value)refuse("INVALID_PATCH","The proposed text did not parse as the exact literal copy.");
     }
-    options.set(scope, { source, text, site });
+    options.set(scope, { source, text, site, pageIndices });
   }
   if(textEdit){
     if(path.node.name.name!==proof.tag||proof.siblings!==1)return options;
@@ -787,7 +788,8 @@ function choices(lease, project, proof, property, value, context, intent, unchan
       const targets = nodes.map((n) => style(n, key,intent));
       if (targets.every(Boolean)) {
         const missing = targets.filter((p) => p.start === p.end);
-        if (missing.length > 1) add("page", parent, missing);
+        if (missing.length > 1) add("page", parent, missing,
+            targets.flatMap((p,i) => p.start === p.end ? [i] : []));
       }
     }
     return options;
@@ -835,6 +837,7 @@ function choices(lease, project, proof, property, value, context, intent, unchan
         "page",
         parent,
         targets.map((n) => prop(n, key)),
+        nodes.flatMap((n,i) => targets.includes(n) ? [i] : []),
       );
   }
   return options;
@@ -877,6 +880,7 @@ export function visualSourcePlan(lease, input) {
       siteAfter: patch.site ?? proof.target.site,
       tag: proof.tag,
       external: proof.external,
+      ...(patch.pageIndices ? {pageIndices:patch.pageIndices} : {}),
     })]));
   } finally {
     project.close();

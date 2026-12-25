@@ -33,7 +33,8 @@ export function modulePatch(owner, path, sheet, property, context, value, live, 
     expr.computed ||
     expr.object.type !== "Identifier" ||
     expr.property.type !== "Identifier" ||
-    !/^[A-Za-z_][\w]*$/.test(expr.property.name)
+    !/^[A-Za-z_][\w]*$/.test(expr.property.name) ||
+    (live?.styles?.sheet?.local !== undefined && live.styles.sheet.local !== expr.property.name)
   )
     ambiguous();
   const binding = path.scope.getBinding(expr.object.name);

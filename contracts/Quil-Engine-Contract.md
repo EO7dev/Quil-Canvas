@@ -1,6 +1,6 @@
 # Quil Canvas · Ten-module engine contract
 
-**Version 0.12.4 · M07e literal copy (wire 0.12) · 25 December 2026**
+**Version 0.12.5 · M07f/g Next provenance and page render receipts (wire 0.12) · 25 December 2026**
 
 **Product promise.** Open a trusted local React application, select a rendered element, edit its appearance and see the live result and proposed source change during the gesture. Release to save once. Reopen the project outside Quil and see the same result.
 
@@ -381,3 +381,9 @@ Require a choice when managers conflict. An unknown manager, unsupported framewo
 Publish a complete catalog generation atomically. Invalidate old mapping evidence on relevant changes or uncertain watcher state. An authoritative read uses current bytes even if notifications were dropped. Failed rescans cannot publish partial results. Revoke on close after pending writes settle. Reject revoked or foreign access with OUTSIDE_ROOT, unreadable or stale inputs with STALE_REVISION, invalid manifests with PROJECT_INVALID and unrecognized operations with INVALID_INPUT. Surface locations relative to the grant and include recovery actions.
 
 Route templates are independent of visited instances. Manual and observed locations survive a rescan. A detected state or animation is a hint only. Playback, recording and runtime state activation belong to M02. Live evidence belongs to M03. Later editing commands must bind the applicable EditingContext and revalidate changes in page, scenario, state, viewport or animation. Static reachability may veto an edit but cannot prove complete consumer coverage. Legacy demo and profiled controls remain limited to their previously verified conditions.
+
+### 0.12.5 additive M07f/g Next provenance and page verification
+
+- Next 16 Webpack disposable previews may provide a CSS Module source reference only when a mounted, uniquely marked compiled rule matches the canonical original declarations and the local export agrees with the authored import. Tokens are preview-only, per-instrumentation generation, and never persist to user source. The existing Vite raw CSS proof and AST writer remain authoritative for their respective paths.
+- For bounded fixed page commands, an optional host-owned page render check names the changed parent site, measured sibling values and viewport. The journal records before/after values; affected caller slots must originate from the source plan. The guest checks exact mounted membership and changed parent revision before verifying values. A source receipt without sufficient current evidence remains saved-unverified. Existing version-one journals omit this evidence and remain readable.
+- Mirror refresh and active compiler completion precede fresh route delivery; timeout or compilation failure is not successful rendering. Next custom configurations, conditional CSS Module edits and Turbopack are not established by this profile. See docs/M07-Plan.md for scope and acceptance.

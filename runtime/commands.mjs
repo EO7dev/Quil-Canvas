@@ -266,6 +266,11 @@ export function commandSession({
       property: propertyOf(metadata),
       ...(metadata.binding.gapOwner?{gapOwner:metadata.binding.gapOwner}:{}),
       value: metadata.valueAfter,
+      ...(metadata.binding.page ? {page:{
+        parentSite:metadata.binding.parent.siteAfter,
+        values:metadata.binding.page.after,
+        viewport:metadata.binding.page.viewport,
+      }} : {}),
     };
   }
   function replay(workspace, event) {
@@ -299,6 +304,11 @@ export function commandSession({
         metadata.scope !== m.scope ||
         propertyOf(metadata) !== propertyOf(m) ||
         !same(metadata.binding.gapOwner??null,m.binding.gapOwner??null) ||
+        !same(metadata.binding.page??null,m.binding.page ? {
+          before:undo?m.binding.page.after:m.binding.page.before,
+          after:undo?m.binding.page.before:m.binding.page.after,
+          viewport:m.binding.page.viewport,
+        }:null) ||
         metadata.valueBefore !== (undo ? m.valueAfter : m.valueBefore) ||
         metadata.valueAfter !== (undo ? m.valueBefore : m.valueAfter)
       )
@@ -491,7 +501,7 @@ export function commandSession({
     if (refusal) fail(refusal);
     return data;
   }
-  function bind(lease, proof, plan, patch) {
+  function bind(lease, proof, plan, operation) {
     let parent = null;
     if (proof.parent) {
       const path = lease.authored.find(
@@ -507,13 +517,32 @@ export function commandSession({
         siteAfter: remapVisualSite(source, proof.parent.site, after),
       };
     }
+    let page;
+    if (operation.scope === "page" && !proof.external && !proof.activation && parent &&
+        proof.parentCount === 1 && proof.siblings === proof.count) {
+      const original = operation.original?.liveCommand.binding.page;
+      if (original) {
+        const undo = operation.intent === "undo";
+        const before = undo ? original.after : original.before;
+        if (!same(proof.pageValues,before) || !same(original.viewport,{width:proof.viewport,height:proof.viewportHeight}))
+          fail("HISTORY_CONFLICT");
+        page = {before,after:undo?original.before:original.after,viewport:original.viewport};
+      } else if (!operation.original && plan.pageIndices && proof.pageValues?.length === proof.siblings &&
+          plan.pageIndices.includes(proof.index) &&
+          plan.pageIndices.every(i => proof.pageValues[i] === operation.initial)) {
+        const before = proof.pageValues;
+        page = {before,after:before.map((n,i)=>plan.pageIndices.includes(i)?operation.value:n),
+          viewport:{width:proof.viewport,height:proof.viewportHeight}};
+      }
+    }
     return {
       owner: plan.owner,
       siteBefore: plan.siteBefore,
       siteAfter: plan.siteAfter,
       tag: plan.tag,
       external: plan.external,
-      verifiable: proof.count === 1 && !proof.activation,
+      verifiable: !!page || proof.count === 1 && !proof.activation,
+      ...(page ? {page} : {}),
       parent,
       index: proof.index,
       siblings: proof.siblings,
@@ -543,7 +572,7 @@ export function commandSession({
       valueBefore: operation.initial,
       valueAfter: operation.value,
       patch,
-      binding: bind(lease, proof, plan, patch),
+      binding: bind(lease, proof, plan, operation),
       dependencies: deps,
     };
     return commandJournalSchema.parse(item);

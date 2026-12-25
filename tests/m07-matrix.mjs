@@ -344,13 +344,13 @@ if(profile==="page")for(const item of cases.filter(x=>["width","height","padding
  assert.deepEqual(await app.read(),files);assert.equal(await app.journal(),0);
  a=await start();await a.field.fill(String(next));await rendered([initial,next,other]);
  await a.panel.getByRole("button",{name:"Apply "+item.name,exact:true}).click();
- const saved=await settled(app,a.id);assert.ok(["verified","saved-unverified"].includes(saved.state),JSON.stringify(saved));assert.ok(saved.receipt?.transaction);
+ const saved=await settled(app,a.id);assert.equal(saved.state,"verified",JSON.stringify(saved));assert.deepEqual(saved.check.page.values,[next,next,other]);assert.ok(saved.receipt?.transaction);
  console.log("page scope receipt state",item.property,saved.state);
  assert.deepEqual(await app.read(),expected);assert.equal(await app.journal(),1);
  await fresh("/",[next,next,other]);await fresh("/other",[initial]);
  for(const [action,source,values] of [["undo",files,[initial,initial,other]],["redo",expected,[next,next,other]]]){
   await selected();const r=await response(app,action,()=>app.button((action==="undo"?"Undo ":"Redo ")+item.name+" adjustment").click());
-  const result=await settled(app,r.command);assert.ok(["verified","saved-unverified"].includes(result.state),JSON.stringify(result));assert.equal(result.property??"padding",item.property);
+  const result=await settled(app,r.command);assert.equal(result.state,"verified",JSON.stringify(result));assert.deepEqual(result.check.page.values,values);assert.equal(result.property??"padding",item.property);
   console.log("page scope "+action+" receipt state",item.property,result.state);
   assert.deepEqual(await app.read(),source);await fresh("/",values);await fresh("/other",[initial]);
  }

@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { appearance } from "../src/engine/commands/appearance.mjs";
-import { commandPropertySchema,commandValueSchema } from "../src/engine/commands/protocol.mjs";
+import { commandPropertySchema,commandValueSchema,pageRenderCheck,pageProperty } from "../src/engine/commands/protocol.mjs";
 import { SIZE_PROPERTIES,isGap } from "../src/engine/commands/spacing.mjs";
 import { layoutTools, layoutReport, matchesLayout } from "./layout-tools.mjs";
 import { visualPreflightSchema, matchesVisualPreflight, matchesCommandProperty } from "./visual.mjs";
@@ -128,7 +128,8 @@ const commandRenderCheck = z.strictObject({
   expectedMeasured:dimension.optional(),interactionPreview:z.boolean().optional(),
   viewport:z.strictObject({width:dimension,height:dimension}).optional(),
   gapOwner:z.strictObject({kind:z.enum(["flex","grid"]),children:z.int().min(2).max(64)}).optional(),
-}).refine(v=>isGap(v.property)===!!v.gapOwner&&appearance.validCommandValue(v.property,v.value));
+  page:pageRenderCheck.optional(),
+}).refine(v=>isGap(v.property)===!!v.gapOwner&&appearance.validCommandValue(v.property,v.value)&&(!v.page||pageProperty(v.property)&&!v.external));
 function matchesCommandPreview(value, query) {
   const request = query.command;
   return value.command === request.command && value.action === request.action &&

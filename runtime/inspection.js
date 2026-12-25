@@ -668,7 +668,7 @@ function createInspection(send, live, excluded = "#root,#app", canProbe = () => 
         const changed = modules.get(check.file);
         if (
           changed?.revision !== check.revision ||
-          (changed.css &&
+          (changed.css && !changed.nextCss &&
             (!changed.style?.isConnected ||
               changed.text !== changed.style.textContent)) ||
           ![...modules.values()].some((mod) => mod.sites?.includes(check.site))
@@ -677,6 +677,21 @@ function createInspection(send, live, excluded = "#root,#app", canProbe = () => 
         const hits = document.querySelectorAll(
           '[data-quil-site="' + CSS.escape(check.site) + '"]',
         );
+        if (check.page) {
+          const page = check.page;
+          if (check.external || !["width","height","padding","border-radius"].includes(check.property) ||
+              !changed.sites?.includes(page.parentSite) || page.values.length !== hits.length ||
+              page.viewport.width !== innerWidth || page.viewport.height !== innerHeight ||
+              interaction.node || hits.length < 2) return {value:"waiting"};
+          const parents = document.querySelectorAll('[data-quil-site="' + CSS.escape(page.parentSite) + '"]');
+          if (parents.length !== 1 || [...hits].some(n => n.parentElement !== parents[0] ||
+              n.localName !== check.tag || !n.getClientRects().length ||
+              identity.confidence(n) === "uncertain" || !layoutStable(n))) return {value:"waiting"};
+          const values = [...parents[0].children].filter(n => site(n) === check.site)
+            .map(n => layoutPx(layoutMeasured(getComputedStyle(n),check.property)));
+          return {value: values.every((v,i) => v !== null && Math.abs(v-page.values[i]) <= 0.5)
+              ? "matched" : "different"};
+        }
         if (hits.length !== 1) return { value: "waiting" };
         const node = check.external
           ? hits[0].childElementCount === 1 && hits[0].firstElementChild
@@ -689,6 +704,11 @@ function createInspection(send, live, excluded = "#root,#app", canProbe = () => 
           node.getAnimations().length
         )
           return { value: "waiting" };
+        if (changed.nextCss) {
+          const proof = visualStyles(node, check.property, [...modules]);
+          if (proof.conflict || proof.inline || proof.sheet?.file !== check.file ||
+              proof.sheet.revision !== check.revision) return { value: "waiting" };
+        }
         const c = check.context;
         const intent=layoutIntent("assess_layout_change",{property:check.property,value:check.value,strategy:check.strategy});
         if(!intent)return {error:"INVALID_INPUT"};
@@ -745,7 +765,7 @@ function createInspection(send, live, excluded = "#root,#app", canProbe = () => 
         const modules=Array.from(previewDriver.modules()??[]);
         if(!modules.length||modules.length>512) return {error:"UNVERIFIED"};
         const dependencies=modules.map(([file,entry])=>{
-          if(entry.css&&(!entry.style?.isConnected||entry.text!==entry.style.textContent))
+          if(entry.css&&!entry.nextCss&&(!entry.style?.isConnected||entry.text!==entry.style.textContent))
             return null;
           return {file,revision:entry.revision};
         });
@@ -866,9 +886,19 @@ function createInspection(send, live, excluded = "#root,#app", canProbe = () => 
       : [...node.parentElement.children].filter(
           (n) => site(n) === target.site,
         );
+    const pageMeasured = ["width","height","padding","border-radius"].includes(property) &&
+      !external && parent && count(parent.site) === 1 && siblings.length > 1 &&
+      siblings.length <= 64 && count(target.site) === siblings.length ?
+      siblings.map(n => {
+        if (n.localName !== node.localName || !n.getClientRects().length || !layoutStable(n) ||
+          identity.confidence(n) === "uncertain") return null;
+        const value = layoutPx(layoutMeasured(getComputedStyle(n), property));
+        return Number.isSafeInteger(value) && value >= 0 && value <= 10000 ? value : null;
+      }) : null;
     return {
       value: {
         property,
+        ...(pageMeasured && pageMeasured.every(n => n !== null) ? {pageValues:pageMeasured} : {}),
         ...(liveSpacingProperties.includes(property)?{spacingMode:"horizontal-ltr"}:{}),
         ...(gap?{gapOwner:{kind:gap.kind,children:gap.children.length}}:{}),
         compiled: property === "width" ? compiledWidth(node) : null,
@@ -1002,7 +1032,7 @@ function createInspection(send, live, excluded = "#root,#app", canProbe = () => 
     for (const [file, entry] of modules) {
       if (typeof file !== "string" || !/^[a-f0-9]{64}$/.test(entry?.revision ?? ""))
         return { error: "UNVERIFIED" };
-      if (entry.css && (!entry.style?.isConnected || entry.text !== entry.style.textContent))
+      if (entry.css && !entry.nextCss && (!entry.style?.isConnected || entry.text !== entry.style.textContent))
         return { error: "STALE_REVISION" };
       dependencies.push([file, entry.revision]);
     }

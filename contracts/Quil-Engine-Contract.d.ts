@@ -568,6 +568,7 @@ export interface RenderCheck {
   gapOwner?:GapOwner;
   interactionPreview?:boolean;
   viewport?:{width:number;height:number};
+  page?:{parentSite:string;values:number[];viewport:{width:number;height:number}};
 }
 export type VisualResult = {status:"ready";ticket:string;scopes:EditScope[];assessment?:LayoutAssessment;layoutPreview:LayoutProbeReport}|{status:"saved";undo:string;check?:RenderCheck}|{status:"undone"};
 export type StyleContext = {kind:"base"|"hover"|"focus"|"focus-visible"|"active"|"disabled"} | {kind:"media";edge:"min"|"max";px:number};

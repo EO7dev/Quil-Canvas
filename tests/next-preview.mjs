@@ -98,3 +98,43 @@ for (const router of ["pages", "app"])
     assert.equal(await readFile(join(root,file),"utf8"),code);
     assert.deepEqual(errors, []);
   });
+
+// Provenance is not inferred from generated class strings, computed values
+// or an unverified manifest. A copied marker must not authorize a write.
+for (const router of ["pages","app"])
+  test("Next " + router + " refuses copied CSS Module proof without writes", {timeout:120000}, async t => {
+    const f = await fixture(t,{missing:true});
+    await symlink(process.env.QUIL_NEXT_MODULES ?? join(process.cwd(),"node_modules"),join(f.root,"node_modules"),"dir");
+    await f.write("package.json",JSON.stringify({...JSON.parse(f.pkg),scripts:{dev:"next dev"},dependencies:{next:"*",react:"*","react-dom":"*"}}));
+    await mkdir(join(f.root,router));
+    if(router==="app") await f.write("app/layout.jsx","export default function Layout({children}){return <html><body>{children}</body></html>}");
+    const css=".card{width:120px;height:76px;padding:8px;box-sizing:border-box;}\n";
+    const file=router==="app"?"app/page.jsx":"pages/index.jsx";
+    const jsx='import styles from "../card.module.css";export default function Home(){return <main style={{width:320}}><article className={styles.card}>Ready</article></main>}';
+    await f.write("card.module.css",css);await f.write(file,jsx);
+    const app=await studio(t,f.root);
+    app.page.setDefaultTimeout(35000);
+    await app.button("Review dev").waitFor();await app.runtime.agent("connect");await app.launch();
+    await app.live.getByRole("button",{name:"Edit",exact:true}).click();
+    await app.frame.locator("article").click();
+    await app.live.getByRole("navigation",{name:"Element hierarchy"}).locator("strong").filter({hasText:/^article$/}).waitFor();
+    const observed=await app.frame.locator("article").evaluate(node=>{
+      const rule=[...document.styleSheets].flatMap(s=>[...s.cssRules]).find(r=>r instanceof CSSStyleRule&&node.matches(r.selectorText)&&r.style.getPropertyValue("--quil-next-rule-proof"));
+      if(!rule)return null;
+      const before=getComputedStyle(node).width;
+      rule.parentStyleSheet.insertRule(rule.cssText,rule.parentStyleSheet.cssRules.length);
+      return [before,getComputedStyle(node).width];
+    });
+    assert.deepEqual(observed,["120px","120px"]);
+    await app.live.getByLabel("Size property").selectOption("width");
+    const reply=app.page.waitForResponse(r=>{
+      if(r.request().method()!=="POST"||!r.url().endsWith("/rpc"))return false;
+      const tuple=r.request().postDataJSON();return Array.isArray(tuple)&&tuple[0]==="command"&&JSON.parse(tuple[2]).action==="capabilities";
+    });
+    await app.button("Adjust width live").click();
+    const result=await (await reply).json();
+    assert.equal(result.ok,false,JSON.stringify(result));
+    assert.ok(["AMBIGUOUS_SOURCE","UNSUPPORTED"].includes(result.error.code),JSON.stringify(result));
+    assert.equal(await readFile(join(f.root,"card.module.css"),"utf8"),css);
+    assert.equal(await readFile(join(f.root,file),"utf8"),jsx);
+  });

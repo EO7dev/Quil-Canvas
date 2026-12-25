@@ -40,6 +40,12 @@ export const commandReceiptSchema = z
     (r) =>
       r.before.file === r.after.file && r.before.revision !== r.after.revision,
   );
+const pageValues = z.array(pixels).min(2).max(64);
+const pageViewport = z.strictObject({width:integer.positive(),height:integer.positive()});
+export const pageRenderCheck = z.strictObject({
+  parentSite:id,values:pageValues,viewport:pageViewport,
+});
+export const pageProperty = (p) => ["width","height","padding","border-radius"].includes(p);
 const check = z.strictObject({
   file: id,
   revision: digest,
@@ -50,7 +56,8 @@ const check = z.strictObject({
   property: commandPropertySchema,
   value: commandValueSchema,
   gapOwner:gapOwner.optional(),
-}).refine(v=>isGap(v.property)===!!v.gapOwner&&valueBound(v));
+  page:pageRenderCheck.optional(),
+}).refine(v=>isGap(v.property)===!!v.gapOwner&&valueBound(v)&&(!v.page||pageProperty(v.property)&&!v.external));
 
 // Source, patches, paths, proofs and permits never arrive in a command request.
 export const commandRequestSchema = z.discriminatedUnion("action", [
@@ -243,6 +250,7 @@ export const commandJournalSchema = z.strictObject({
     parentCount: integer,
     count: integer.min(1),
     gapOwner:gapOwner.optional(),
+    page:z.strictObject({before:pageValues,after:pageValues,viewport:pageViewport}).optional(),
   }),
   dependencies: z
     .array(
@@ -254,4 +262,10 @@ export const commandJournalSchema = z.strictObject({
     .min(1)
     .max(512)
     .refine((items) => new Set(items.map((d) => d.path)).size === items.length),
-}).refine(v=>isGap(v.property)===!!v.binding.gapOwner&&appearance.validCommandValue(v.property,v.valueBefore)&&appearance.validCommandValue(v.property,v.valueAfter));
+}).refine(v=>isGap(v.property)===!!v.binding.gapOwner&&appearance.validCommandValue(v.property,v.valueBefore)&&appearance.validCommandValue(v.property,v.valueAfter) &&
+  (!v.binding.page || (v.scope==="page" && pageProperty(v.property) && !v.binding.external &&
+    v.binding.parent && v.binding.parentCount===1 && v.binding.verifiable &&
+    v.binding.page.before.length===v.binding.siblings && v.binding.page.after.length===v.binding.siblings &&
+    v.binding.count===v.binding.siblings && v.binding.page.before[v.binding.index]===v.valueBefore &&
+    v.binding.page.after[v.binding.index]===v.valueAfter &&
+    v.binding.page.before.every((n,i)=>n===v.binding.page.after[i] || n===v.valueBefore&&v.binding.page.after[i]===v.valueAfter))));
