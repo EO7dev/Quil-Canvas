@@ -15,6 +15,7 @@ import {
   visualSourcePlan,
   visualPreflightSchema,
   matchesVisualPreflight,
+  matchesCommandProperty,
   layoutWriteRefusal,
   remapVisualSite,
 } from "./visual.mjs";
@@ -45,9 +46,12 @@ const canonical = (value) =>
   );
 const same = (a, b) => canonical(a) === canonical(b);
 const identity = ({ state, layout, ...proof }) => proof;
+const historyProperty = (entries) => entries.at(-1)?.liveCommand?.property ?? "padding";
 const counts = (workspace) => ({
   undo: workspace.undo.length,
   redo: workspace.redo.length,
+  ...(historyProperty(workspace.undo) === "padding" ? {} : { undoProperty: historyProperty(workspace.undo) }),
+  ...(historyProperty(workspace.redo) === "padding" ? {} : { redoProperty: historyProperty(workspace.redo) }),
 });
 const savedState = (state) =>
   state === "verified" || state === "saved-unverified";
@@ -115,7 +119,8 @@ function throwFault(code, command) {
 }
 function proofValue(input, instance, property = "padding") {
   const parsed = visualPreflightSchema.shape.proof.safeParse(input);
-  if (!parsed.success || parsed.data.instance !== instance) fail("UNVERIFIED");
+  if (!parsed.success || parsed.data.instance !== instance ||
+      !matchesCommandProperty(parsed.data, property)) fail("UNVERIFIED");
   const proof = parsed.data;
   if (
     proof.activation ||
@@ -197,6 +202,7 @@ export function commandSession({
   function result(operation) {
     return commandResultSchema.parse({
       ...operation.result,
+      ...(operation.property && operation.property !== "padding" ? {property: operation.property} : {}),
       history: counts(operation.workspace),
     });
   }
@@ -378,6 +384,7 @@ export function commandSession({
           transaction: event.change,
           path: event.path,
           intent: m.intent,
+          property: propertyOf(m),
           recovered: true,
           updates: new Map([[m.sequence, m.valueAfter]]),
         };
@@ -457,6 +464,7 @@ export function commandSession({
     );
     if (
       !parsed.success ||
+      !matchesCommandProperty(parsed.data.proof, property) ||
       !matchesVisualPreflight(parsed.data, {
         instance,
         layout: queryFor(property, value),
@@ -856,6 +864,7 @@ export function commandSession({
     });
     return commandResultSchema.parse({
       state: "available",
+      ...(input.property === "padding" ? {} : {property: input.property}),
       capability,
       instance: input.instance,
       value,
@@ -897,6 +906,7 @@ export function commandSession({
     });
     const { proof, value } = proofValue(reply?.proof, operation.instance, operation.property);
     if (
+      (reply.property ?? "padding") !== operation.property ||
       reply.action !== "begin" ||
       reply.command !== operation.command ||
       reply.instance !== operation.instance ||
