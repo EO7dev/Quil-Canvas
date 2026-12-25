@@ -1198,3 +1198,205 @@ test("M07c gap enlargement that shrinks children refuses and restores the comple
   assert.equal((await journal(app)).length,0);
   assert.deepEqual(app.errors,[]);
 });
+
+ 
+// M07d: the same command journal, actual Chromium preview and source
+// verification for a finite typed appearance vocabulary. No mocked computed
+// style or regenerated undo is accepted as a passing fixture.
+const appearanceJSX='import React from "react";import {createRoot} from "react-dom/client";import "./app.css";createRoot(document.getElementById("root")).render(<main style={{display:"grid",gridTemplateColumns:"240px 160px",gridTemplateRows:"140px",width:400}}><article style={{boxSizing:"border-box",width:150,height:80,justifySelf:"start",alignSelf:"start",textAlign:"left",fontFamily:"sans-serif",fontSize:16,fontWeight:400,fontStyle:"normal",lineHeight:"24px",letterSpacing:"0px",color:"#112233",backgroundColor:"#8899aa",borderColor:"#334455",borderWidth:2,borderStyle:"solid",opacity:0.8}}>One</article><article style={{width:120,height:60,color:"#445566",fontSize:14}}>Two</article></main>)';
+const appearanceCSS="body{margin:8px}";
+const appearanceCases=[
+  ["text-align","text alignment","left","center",'textAlign:"left"','textAlign:"center"'],
+  ["justify-self","horizontal alignment","start","center",'justifySelf:"start"','justifySelf:"center"'],
+  ["align-self","vertical alignment","start","center",'alignSelf:"start"','alignSelf:"center"'],
+  ["font-family","font family","sans-serif","serif",'fontFamily:"sans-serif"','fontFamily:"serif"'],
+  ["font-size","font size","16px","20px","fontSize:16","fontSize:20"],
+  ["font-weight","font weight","400","600","fontWeight:400","fontWeight:600"],
+  ["font-style","font style","normal","italic",'fontStyle:"normal"','fontStyle:"italic"'],
+  ["line-height","line height","24px","30px",'lineHeight:"24px"','lineHeight:"30px"'],
+  ["letter-spacing","letter spacing","0px","2px",'letterSpacing:"0px"','letterSpacing:"2px"'],
+  ["color","text color","#112233","#225577",'color:"#112233"','color:"#225577"'],
+  ["background-color","background color","#8899aa","#ccddee",'backgroundColor:"#8899aa"','backgroundColor:"#ccddee"'],
+  ["border-color","border color","#334455","#667788",'borderColor:"#334455"','borderColor:"#667788"'],
+  ["border-width","border width","2px","4px","borderWidth:2","borderWidth:4"],
+  ["border-style","border style","solid","dashed",'borderStyle:"solid"','borderStyle:"dashed"'],
+  ["opacity","opacity","0.8","0.6","opacity:0.8","opacity:0.6"],
+].map(([property,name,initial,next,before,after])=>({property,name,initial,next,before,after}));
+function computedAppearance(value){
+  return value.startsWith("#")?"rgb("+[1,3,5].map(i=>parseInt(value.slice(i,i+2),16)).join(", ")+")":value;
+}
+async function openAppearance(app,item,{container=false,scope="This instance"}={}){
+  if(container)await selectGapOwner(app);else {
+    await selectCurrent(app,0);
+    await app.live.getByRole("navigation",{name:"Element hierarchy"}).locator("strong").filter({hasText:/^article$/}).waitFor();
+  }
+  await app.live.getByLabel("Size property").selectOption(item.property);
+  const available=await responseFor(app,"capabilities",()=>app.button("Adjust "+item.name+" live").click());
+  assert.equal(available.state,"available",JSON.stringify(available));assert.equal(available.property,item.property);
+  assert.equal(available.value,item.initial);
+  const panel=app.live.getByRole("region",{name:"Live "+item.name+" adjustment"});
+  const started=await responseFor(app,"begin",()=>panel.getByRole("button",{name:scope,exact:true}).click());
+  assert.equal(started.state,"editing",JSON.stringify(started));assert.equal(started.property,item.property);
+  const field=panel.getByLabel("Live "+item.name+" value");await field.waitFor();
+  return {panel,started,field};
+}
+async function appearanceRendered(app,item,value,selector="article"){
+  await currentFrame(app).waitForFunction(({property,raw,selector})=>{
+    const node=document.querySelector(selector),sibling=document.querySelectorAll("article")[1];
+    return !!node&&getComputedStyle(node).getPropertyValue(property)===raw&&
+      !!sibling&&getComputedStyle(sibling).color==="rgb(68, 85, 102)"&&getComputedStyle(sibling).fontSize==="14px";
+  },{property:item.property,raw:computedAppearance(value),selector});
+}
+async function appearancePosition(app,item,selector="article"){
+  return currentFrame(app).evaluate(({property,selector})=>{
+    const el=document.querySelector(selector),r=el.getBoundingClientRect();
+    if(property==="text-align"){const range=document.createRange();range.selectNodeContents(el);const box=range.getBoundingClientRect();return [box.x,box.y];}
+    if(["align-items","justify-content"].includes(property)){const box=el.firstElementChild.getBoundingClientRect();return [box.x,box.y];}
+    return [r.x,r.y];
+  },{property:item.property,selector});
+}
+for(const item of appearanceCases)test("M07d "+item.name+" uses a typed preview, durable source and exact inverse",{timeout:120000},async t=>{
+  const app=await setup(t,appearanceJSX,{"app.css":appearanceCSS},0);
+  const a=await openAppearance(app,item);
+  const positionBefore=await appearancePosition(app,item);
+  await a.field.fill(item.next);await appearanceRendered(app,item,item.next);
+  if(["text-align","justify-self","align-self"].includes(item.property))
+    assert.notDeepEqual(await appearancePosition(app,item),positionBefore);
+  assert.equal(await app.read(),appearanceJSX);assert.equal((await journal(app)).length,0);
+  await a.field.press("Escape");assert.equal((await settled(app,a.started.command)).state,"unchanged");
+  await appearanceRendered(app,item,item.initial);assert.equal(await app.read(),appearanceJSX);
+  const b=await openAppearance(app,item);
+  await b.field.fill(item.next);await appearanceRendered(app,item,item.next);
+  await b.panel.getByRole("button",{name:"Apply "+item.name,exact:true}).click();
+  const saved=await settled(app,b.started.command);
+  assert.equal(saved.state,"verified",JSON.stringify(saved));assert.equal(saved.property,item.property);assert.equal(saved.check.value,item.next);
+  const expected=appearanceJSX.replace(item.before,item.after);
+  assert.notEqual(expected,appearanceJSX);assert.equal(await app.read(),expected);assert.equal((await journal(app)).length,1);
+  const page=await app.page.context().browser().newPage();
+  try{
+    await page.goto(app.origin+"/");await page.locator("article").first().waitFor();
+    assert.equal(await page.locator("article").first().evaluate((e,p)=>getComputedStyle(e).getPropertyValue(p),item.property),computedAppearance(item.next));
+    assert.equal(await page.locator("article").nth(1).evaluate(e=>getComputedStyle(e).color),"rgb(68, 85, 102)");
+  }finally{await page.close();}
+  await selectCurrent(app,0);
+  const undo=await responseFor(app,"undo",()=>app.button("Undo "+item.name+" adjustment").click());
+  assert.equal((await settled(app,undo.command)).state,"verified");assert.equal(await app.read(),appearanceJSX);
+  await appearanceRendered(app,item,item.initial);
+  await selectCurrent(app,0);
+  const redo=await responseFor(app,"redo",()=>app.button("Redo "+item.name+" adjustment").click());
+  assert.equal((await settled(app,redo.command)).state,"verified");assert.equal(await app.read(),expected);
+  assert.equal((await journal(app)).length,3);assert.deepEqual(app.errors,[]);
+});
+const alignJSX='import React from "react";import {createRoot} from "react-dom/client";import "./app.css";createRoot(document.getElementById("root")).render(<main style={{display:"flex",width:400,height:120,alignItems:"start",justifyContent:"start"}}><article style={{width:80,height:60,flexShrink:0}}>One</article><article style={{width:80,height:60,flexShrink:0,color:"#445566",fontSize:14}}>Two</article></main>)';
+for(const item of [{property:"align-items",name:"align items",initial:"start",next:"center",before:'alignItems:"start"',after:'alignItems:"center"'},{property:"justify-content",name:"justify content",initial:"start",next:"center",before:'justifyContent:"start"',after:'justifyContent:"center"'}])test("M07d flex "+item.name+" moves existing children without resizing",{timeout:120000},async t=>{
+  const app=await setup(t,alignJSX,{"app.css":appearanceCSS},0),a=await openAppearance(app,item,{container:true});
+  const initial=await appearancePosition(app,item,"main");
+  await a.field.fill(item.next);await appearanceRendered(app,item,item.next,"main");
+  assert.notDeepEqual(await appearancePosition(app,item,"main"),initial);
+  assert.deepEqual(await currentFrame(app).evaluate(()=>[...document.querySelectorAll("article")].map(e=>[e.offsetWidth,e.offsetHeight])),[[80,60],[80,60]]);
+  assert.equal(await app.read(),alignJSX);
+  await a.panel.getByRole("button",{name:"Apply "+item.name,exact:true}).click();
+  const saved=await settled(app,a.started.command);assert.equal(saved.state,"verified",JSON.stringify(saved));
+  assert.equal(await app.read(),alignJSX.replace(item.before,item.after));assert.equal((await journal(app)).length,1);
+  await selectGapOwner(app);
+  const undo=await responseFor(app,"undo",()=>app.button("Undo "+item.name+" adjustment").click());
+  assert.equal((await settled(app,undo.command)).state,"verified");assert.equal(await app.read(),alignJSX);
+  await selectGapOwner(app);
+  const redo=await responseFor(app,"redo",()=>app.button("Redo "+item.name+" adjustment").click());
+  assert.equal((await settled(app,redo.command)).state,"verified");assert.equal(await app.read(),alignJSX.replace(item.before,item.after));
+  assert.deepEqual(app.errors,[]);
+});
+const moduleAppearanceJSX='import React from "react";import {createRoot} from "react-dom/client";import s from "./card.module.css";import "./app.css";createRoot(document.getElementById("root")).render(<main><article className={s.card}>One</article><article style={{fontSize:14,color:"#445566"}}>Two</article></main>)';
+const moduleAppearanceCSS='.card {width:150px;height:80px;font-size:16px;color:#112233;border:2px solid #334455;background-color:#8899aa;}';
+test("M07d direct CSS Module color edits require explicit shared scope and preserve other declarations",{timeout:120000},async t=>{
+  const app=await setup(t,moduleAppearanceJSX,{"app.css":appearanceCSS,"card.module.css":moduleAppearanceCSS},0);
+  const item=appearanceCases.find(x=>x.property==="color"),a=await openAppearance(app,item,{scope:"Across the product"});
+  await a.field.fill(item.next);await appearanceRendered(app,item,item.next);assert.equal(await app.read("card.module.css"),moduleAppearanceCSS);
+  await a.panel.getByRole("button",{name:"Apply "+item.name,exact:true}).click();
+  const saved=await settled(app,a.started.command);assert.equal(saved.state,"verified",JSON.stringify(saved));
+  assert.equal(await app.read("card.module.css"),moduleAppearanceCSS.replace(item.initial,item.next));
+  assert.equal(await app.read(),moduleAppearanceJSX);await selectCurrent(app,0);
+  const undo=await responseFor(app,"undo",()=>app.button("Undo text color adjustment").click());
+  assert.equal((await settled(app,undo.command)).state,"verified");assert.equal(await app.read("card.module.css"),moduleAppearanceCSS);
+  await selectCurrent(app,0);
+  const redo=await responseFor(app,"redo",()=>app.button("Redo text color adjustment").click());
+  assert.equal((await settled(app,redo.command)).state,"verified");assert.equal(await app.read("card.module.css"),moduleAppearanceCSS.replace(item.initial,item.next));
+  assert.deepEqual(app.errors,[]);
+});
+test("M07d inherited/dynamic and overlapping appearance declarations are refusals",{timeout:120000},async t=>{
+  const source=appearanceJSX.replace('import "./app.css";','import "./app.css";const tone="#112233";').replace('color:"#112233"','color:tone').replace('borderColor:"#334455"','borderColor:"#334455",borderTopColor:"#334455"').replace('fontFamily:"sans-serif",','').replace('display:"grid"','display:"flex"');
+  const app=await setup(t,source,{"app.css":appearanceCSS},0);
+  for(const item of appearanceCases.filter(x=>["color","font-family","border-color","justify-self"].includes(x.property))){
+    await selectCurrent(app,0);await app.live.getByLabel("Size property").selectOption(item.property);
+    const pending=app.page.waitForResponse(r=>commandRequest(r.request())?.payload.action==="capabilities");
+    await app.button("Adjust "+item.name+" live").click();const response=await (await pending).json();
+    assert.equal(response.ok,false,JSON.stringify(response));
+    assert.ok(["UNSUPPORTED","AMBIGUOUS_SOURCE","UNVERIFIED"].includes(response.error.code),JSON.stringify(response));
+    assert.equal(await app.read(),source);assert.deepEqual(await history(app),{undo:0,redo:0});assert.equal((await journal(app)).length,0);
+  }
+});
+test("M07d injected CSS and cross-property values cannot reach the preview or writer",{timeout:90000},async t=>{
+  const item=appearanceCases.find(x=>x.property==="color"),app=await setup(t,appearanceJSX,{"app.css":appearanceCSS},0),a=await openAppearance(app,item);
+  const malformed=await app.rpc({action:"update",command:a.started.command,sequence:1,value:"#112233;display:none"});
+  assert.equal(malformed.ok,false);assert.equal(malformed.error.code,"INVALID_INPUT");
+  await appearanceRendered(app,item,item.initial);
+  const wrong=await app.rpc({action:"update",command:a.started.command,sequence:1,value:"center"});
+  assert.equal(wrong.ok,false);assert.equal(wrong.error.code,"INVALID_INPUT");
+  const cancelled=await app.rpc({action:"cancel",command:a.started.command});assert.equal(cancelled.ok,true);assert.equal(cancelled.value.state,"unchanged");
+  await appearanceRendered(app,item,item.initial);assert.equal(await app.read(),appearanceJSX);assert.equal((await journal(app)).length,0);
+});
+test("M07d equal typed values do not authorize a substituted finish property",{timeout:90000},async t=>{
+  const item=appearanceCases.find(x=>x.property==="color"),app=await setup(t,appearanceJSX,{"app.css":appearanceCSS},0),a=await openAppearance(app,item);
+  await a.field.fill(item.next);await appearanceRendered(app,item,item.next);
+  let substituted=false;
+  await app.page.route("**/rpc",async route=>{
+    const reply=inspectionReply(route.request());
+    if(reply?.value?.action==="finish"&&reply.value.command===a.started.command){
+      const tuple=route.request().postDataJSON();reply.value.proof.property="background-color";tuple[2]=JSON.stringify(reply);substituted=true;
+      await route.continue({postData:JSON.stringify(tuple)});
+    }else await route.continue();
+  });
+  await a.panel.getByRole("button",{name:"Apply text color",exact:true}).click();
+  const result=await settled(app,a.started.command);
+  assert.equal(substituted,true);assert.equal(result.state,"rejected");assert.equal(result.error.code,"UNVERIFIED");
+  await appearanceRendered(app,item,item.initial);assert.equal(await app.read(),appearanceJSX);assert.equal((await journal(app)).length,0);
+});
+
+test("M07d stale source changes are preserved and typed draft writes nothing",{timeout:90000},async t=>{
+  const item=appearanceCases.find(x=>x.property==="font-size"),app=await setup(t,appearanceJSX,{"app.css":appearanceCSS},0),a=await openAppearance(app,item);
+  await a.field.fill(item.next);await appearanceRendered(app,item,item.next);
+  const outside=appearanceJSX.replace("Two</article>","Changed by agent</article>");
+  await app.f.write("main.jsx",outside);
+  await a.panel.getByRole("alert").waitFor();
+  const outcome=await settled(app,a.started.command);
+  assert.ok(["rejected","unchanged"].includes(outcome.state),JSON.stringify(outcome));
+  assert.equal(await a.panel.getByText(/Saved font size/).count(),0);
+  assert.equal(await app.read(),outside);assert.equal((await journal(app)).length,0);
+});
+test("M07d mixed string and numeric history replays the actual recorded property",{timeout:120000},async t=>{
+  const app=await setup(t,appearanceJSX,{"app.css":appearanceCSS},0),item=appearanceCases.find(x=>x.property==="color");
+  const a=await openAppearance(app,item);
+  await a.field.fill(item.next);await appearanceRendered(app,item,item.next);
+  await a.panel.getByRole("button",{name:"Apply text color",exact:true}).click();
+  assert.equal((await settled(app,a.started.command)).state,"verified");
+  const intermediate=appearanceJSX.replace(item.before,item.after);
+  assert.equal(await app.read(),intermediate);
+  await selectCurrent(app,0);await app.live.getByLabel("Size property").selectOption("width");
+  const cap=await responseFor(app,"capabilities",()=>app.button("Adjust width live").click());
+  assert.equal(cap.state,"available",JSON.stringify(cap));
+  const panel=app.live.getByRole("region",{name:"Live width adjustment"});
+  const b=await responseFor(app,"begin",()=>panel.getByRole("button",{name:"This instance",exact:true}).click());
+  assert.equal(b.state,"editing",JSON.stringify(b));await panel.getByLabel("Live width in pixels").fill("160");
+  await currentFrame(app).waitForFunction(()=>getComputedStyle(document.querySelector("article")).width==="160px");
+  await panel.getByRole("button",{name:"Apply width",exact:true}).click();
+  assert.equal((await settled(app,b.command)).state,"verified");
+  const final=intermediate.replace("width:150","width:160");
+  assert.equal(await app.read(),final);
+  for(const [action,name,expected,property] of [["undo","width",intermediate,"width"],["undo","text color",appearanceJSX,"color"],["redo","text color",intermediate,"color"],["redo","width",final,"width"]]){
+    await selectCurrent(app,0);
+    const response=await responseFor(app,action,()=>app.button((action==="undo"?"Undo ":"Redo ")+name+" adjustment").click());
+    const result=await settled(app,response.command);assert.equal(result.state,"verified",JSON.stringify(result));assert.equal(result.property,property);
+    assert.equal(await app.read(),expected);
+  }
+  assert.equal((await journal(app)).length,6);assert.deepEqual(app.errors,[]);
+});

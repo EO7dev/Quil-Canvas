@@ -1,8 +1,9 @@
 import { readFileSync } from "node:fs";
+import { appearanceDefinitions } from "../src/engine/commands/appearance.mjs";
 // Drivers supply browser code from the trusted Quil package only.
 const core =
   readFileSync(new URL("../dist/live-probe.js", import.meta.url), "utf8") +
-  "\n" +
+  "\nconst appearance = ("+appearanceDefinitions.toString()+")();\n" +
   [
     "style-guest",
     "mapping-guest",

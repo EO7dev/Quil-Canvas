@@ -211,7 +211,7 @@ function createCommandPreview(inspection, live) {
     if (payload.action === "begin")
       return (
         uuid(payload.instance) &&
-        liveSizeProperties.includes(
+        liveCommandProperties.includes(
           payload.property ?? "padding",
         )
       );
@@ -223,9 +223,7 @@ function createCommandPreview(inspection, live) {
       return false;
     return (
       payload.action !== "update" ||
-      (Number.isSafeInteger(payload.value) &&
-        payload.value >= 0 &&
-        payload.value <= 10000)
+      (appearance.anyAppearance(payload.value)||appearance.validCommandValue("padding",payload.value))
     );
   }
   function reserve(command) {
@@ -256,9 +254,7 @@ function createCommandPreview(inspection, live) {
       node.closest(
         "input,textarea,select,[contenteditable],[data-quil-private]",
       ) ||
-      !Number.isInteger(base.value) ||
-      base.value < 0 ||
-      base.value > 10000
+      !appearance.validCommandValue(property,base.value)
     )
       return fail("UNSUPPORTED");
     const selector = layoutSelector(node);
@@ -293,6 +289,7 @@ function createCommandPreview(inspection, live) {
     };
   }
   function update(record, payload) {
+    if(!appearance.validCommandValue(record.property,payload.value))return fail("INVALID_INPUT");
     const valid = validate(record);
     if (valid.error) {
       const clean = close(record, valid.error);
@@ -312,8 +309,8 @@ function createCommandPreview(inspection, live) {
             "{" +
             record.property +
             ":" +
-            payload.value +
-            "px !important;}",
+            appearance.commandCss(record.property,payload.value) +
+            " !important;}",
         );
         record.ownedText = sheet.cssRules[0].cssText;
         if (!document.adoptedStyleSheets.includes(sheet))
@@ -328,6 +325,11 @@ function createCommandPreview(inspection, live) {
         )
           throw Error("STALE_TARGET");
         if (applied.value.value !== payload.value) throw Error("UNSAFE_LAYOUT");
+        if(appearance.isAppearance(record.property)){
+          const a=record.base.visual,b=applied.value.visual,impact=appearanceImpact(record.property,a,b);
+          if(!impact||!appearanceFamilySafe(record.property,record.base.visualFamily,applied.value.visualFamily)||alignmentAppearance(record.property)&&payload.value!==record.base.value&&!impact.moved||
+            b.rect[4]-b.rect[6]>Math.max(0,a.rect[4]-a.rect[6])+1||b.rect[5]-b.rect[7]>Math.max(0,a.rect[5]-a.rect[7])+1)throw Error("UNSAFE_LAYOUT");
+        }
         if(gapProperty(record.property)){
           const impact=gapGeometry(record.base.gap,applied.value.gap);
           if(!impact||impact.resized||(payload.value!==record.base.value&&!impact.moved))throw Error("UNSAFE_LAYOUT");

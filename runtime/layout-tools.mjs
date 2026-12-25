@@ -1,8 +1,10 @@
 import { z } from "zod";
+import { appearance } from "../src/engine/commands/appearance.mjs";
 import { SIZE_PROPERTIES,isGap } from "../src/engine/commands/spacing.mjs";
 const instance=z.uuid();
-const property=z.enum(SIZE_PROPERTIES);
-const value=z.number().int().min(0).max(10000);
+const property=z.enum([...SIZE_PROPERTIES,...appearance.properties]);
+const pixel=z.number().int().min(0).max(10000);
+const value=z.union([pixel,z.string().max(64).refine(appearance.anyAppearance)]);
 const context={instance};
 const constraint={instance,property};
 const strategy=z.enum(["fixed","relative","fill","hug","auto"]);
@@ -21,7 +23,7 @@ const dimension=z.number().finite().min(0).max(1e9);
 const size=z.strictObject({width:dimension,height:dimension});
 const issue=z.enum(["overflow-x","overflow-y","siblings-moved","reflow","inactive","clamped","incomplete","unverified"]);
 const issues=z.array(issue).max(8);
-const numeric=value.nullable();
+const numeric=pixel.nullable();
 const evidence=z.strictObject({property,min:numeric,max:numeric,measured:dimension.nullable(),basis:z.enum(["bounded","dynamic","unsupported"]),issues}).refine(v=>
   v.basis==="bounded"?v.min!==null&&v.max!==null&&v.min<=v.max:v.min===null&&v.max===null);
 const alignment=z.strictObject({
@@ -29,6 +31,8 @@ const alignment=z.strictObject({
   options:z.array(z.strictObject({value:z.enum(["start","center","end"]),offset:dimension})).length(3)
 }).nullable();
 export function layoutArgsValid(tool,args){
+  if(appearance.isAppearance(args.property))return !["assess_layout_change","get_layout_impact","verify_layout"].includes(tool)||(args.strategy===undefined||args.strategy==="fixed")&&appearance.validAppearance(args.property,args.value);
+  if(tool==="verify_layout")return appearance.validCommandValue(args.property,args.value);
   if(!["assess_layout_change","get_layout_impact"].includes(tool))return true;
   const s=args.strategy??"fixed";
   if(s!=="fixed"&&!["width","height"].includes(args.property))return false;
@@ -44,12 +48,12 @@ export const layoutReport=z.strictObject({
   parentLayout:z.enum(["block","flex","grid","inline","unknown"]),
   boxSizing:z.enum(["content-box","border-box","unknown"]),box:size,parent:size,
   constraints:z.array(evidence).min(1).max(4),
-  proposal:z.strictObject({property,value:numeric,strategy}).nullable(),
+  proposal:z.strictObject({property,value:value.nullable(),strategy}).nullable(),
   positioning:z.enum(["flow","absolute","fixed","relative","sticky"]),
   flex:z.strictObject({direction:z.enum(["row","row-reverse","column","column-reverse"]),wrap:z.enum(["nowrap","wrap","wrap-reverse"]),grow:dimension,shrink:dimension}).nullable(),
   alignment,
   gapOwner:z.strictObject({kind:z.enum(["flex","grid"]),children:z.int().min(2).max(64)}).optional(),
-  assessment:z.strictObject({issues,moved:z.int().min(0).max(64),measured:dimension.nullable(),measurement:z.enum(["none","observed","simulated"]),appliedCss:z.string().max(64).nullable(),gapMoved:z.int().min(0).max(64).optional(),gapResized:z.int().min(0).max(64).optional()}).nullable(),
+  assessment:z.strictObject({issues,moved:z.int().min(0).max(64),measured:dimension.nullable(),measurement:z.enum(["none","observed","simulated"]),appliedCss:z.string().max(64).nullable(),gapMoved:z.int().min(0).max(64).optional(),gapResized:z.int().min(0).max(64).optional(),appearance:z.string().max(64).refine(appearance.anyAppearance).optional(),appearanceMoved:z.boolean().optional()}).nullable(),
   interactionPreview:z.enum(["hover","focus","focus-visible","active","disabled"]).optional(),
   sourceEditable:z.literal(false),coverage:z.literal("mounted-only"),
 });
@@ -63,6 +67,10 @@ export function matchesLayout(report,query){
   if(expected.property?names.length!==1||names[0]!==expected.property:names.length!==4||new Set(names).size!==4)return false;
   if(isGap(expected.property)!==!!report.gapOwner)return false;
   const a=report.assessment;
+  if(has&&appearance.isAppearance(expected.property)){
+    if(!appearance.validAppearance(expected.property,expected.value))return false;
+    if(a?.measurement!=="none"&&(!appearance.validAppearance(expected.property,a.appearance)||typeof a.appearanceMoved!=="boolean"))return false;
+  }else if(a&&(a.appearance!==undefined||a.appearanceMoved!==undefined))return false;
   if(a?.measurement==="simulated"&&isGap(expected.property)&&
     (a.gapMoved===undefined||a.gapResized===undefined||a.gapMoved>report.gapOwner.children||a.gapResized>report.gapOwner.children))return false;
   if(!isGap(expected.property)&&a&&(a.gapMoved!==undefined||a.gapResized!==undefined))return false;

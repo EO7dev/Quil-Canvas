@@ -1,4 +1,5 @@
 import { visualSession } from "./visual.mjs";
+import { appearance } from "../src/engine/commands/appearance.mjs";
 import { commandSession } from "./commands.mjs";
 import { layoutTools } from "./layout-tools.mjs";
 import { mappingSession } from "./mapping.mjs";
@@ -311,10 +312,12 @@ export async function startLocal(
         try {
           const lease = await agent.changes.refreshedLease();
           if (app.snapshot(project)?.session !== args[1]) return send(400);
+          const input=JSON.parse(args[2]);
+          if(appearance.isAppearance(input?.property))throw Object.assign(Error("Use the managed appearance command."),{reason:"UNSUPPORTED"});
           const value = await visual(
             lease,
             args[1],
-            JSON.parse(args[2]),
+            input,
             agent.cases(),
             agent.changes,
             async(instance,layout)=>{

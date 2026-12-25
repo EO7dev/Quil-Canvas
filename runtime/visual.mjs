@@ -5,6 +5,8 @@ import { applySpans } from "./transform.mjs";
 import { compiledOwner, compiledSchema } from "./compiled.mjs";
 import { layoutReport, matchesLayout } from "./layout-tools.mjs";
 import { sizingIntent, sourceSizingAllowed } from "./sizing.mjs";
+import { appearance } from "../src/engine/commands/appearance.mjs";
+import { commandValueSchema,commandPropertySchema } from "../src/engine/commands/protocol.mjs";
 import { SIZE_PROPERTIES, isSpacingProperty, isGap, cssKey, spacingEdits } from "../src/engine/commands/spacing.mjs";
 import { parse } from "@babel/parser";
 import traverse from "@babel/traverse";
@@ -19,7 +21,7 @@ const id = z.uuid(),
 const ref = z.strictObject({ file: id, site: id, revision: digest });
 const evidence = z.strictObject({
   // Legacy discrete proofs omitted this field; live non-padding commands require it.
-  property: z.enum(SIZE_PROPERTIES).optional(),
+  property: commandPropertySchema.optional(),
   spacingMode: z.literal("horizontal-ltr").optional(),
   gapOwner: z.strictObject({kind:z.enum(["flex","grid"]),children:z.int().min(2).max(64)}).optional(),
   compiled: compiledSchema,
@@ -89,6 +91,13 @@ export function layoutWriteRefusal(report,proof,property,value,strategy) {
      report.proposal?.property!==property||report.proposal?.value!==(value??null)||
      report.proposal?.strategy!==intent.mode) return "STALE_TARGET";
   if(a?.issues.includes("inactive"))return "UNVERIFIED";
+  if(appearance.isAppearance(property)){
+    if(!matchesCommandProperty(proof,property)||!appearance.validAppearance(property,proof.current)||report.constraints.length!==1||c?.property!==property||
+      report.confidence==="unstable"||report.confidence==="approximate"||report.identity==="uncertain"||a?.measurement!=="simulated"||a.measured===null||
+      a.issues.includes("unverified")||a.issues.includes("incomplete")||!appearance.validAppearance(property,a.appearance)||typeof a.appearanceMoved!=="boolean")return "UNVERIFIED";
+    return a.appearance!==value||a.appliedCss!==value||a.issues.some(i=>["clamped","overflow-x","overflow-y"].includes(i))||
+      (["text-align","justify-self","align-self","align-items","justify-content"].includes(property)&&proof.current!==value&&!a.appearanceMoved)?"UNSAFE_LAYOUT":null;
+  }
   if(isGap(property)&&(!proof.gapOwner||!report.gapOwner||proof.gapOwner.kind!==report.gapOwner.kind||
     proof.gapOwner.children!==report.gapOwner.children||a?.gapResized===undefined||a?.gapMoved===undefined))return "UNVERIFIED";
   if(isGap(property)&&(a.gapResized!==0||(proof.current!==value+"px"&&!a.gapMoved)))return "UNSAFE_LAYOUT";
@@ -133,8 +142,8 @@ const request = z.strictObject({
       }),
     ])
     .default({ kind: "base" }),
-  property: z.enum(Object.keys(fields)),
-  value: z.int().min(0).max(10000).optional(),
+  property: commandPropertySchema,
+  value: commandValueSchema.optional(),
   strategy: z.enum(["fixed","relative","fill","hug","auto"]).optional(),
   commit: z
     .strictObject({ ticket: id, scope: z.enum(["instance", "page", "global"]) })
@@ -200,6 +209,23 @@ function existingSpacing(node, property, value, source, current) {
     const literal=!changed?original:v.type==="NumericLiteral"&&/^\d+px$/.test(css)?String(Number.parseInt(css,10)):JSON.stringify(css);
     return {start:v.start,end:v.end,render:()=>literal};
   });
+}
+// Existing direct literal only. A computed/inherited value is never
+// permission to introduce an override or rewrite a shorthand.
+function existingAppearance(node,property,value,current) {
+  if(!safe(node))return null;
+  const obj=attr(node,"style")?.value?.expression;
+  if(obj?.type!=="ObjectExpression"||obj.properties.length>128||obj.properties.some(p=>p.type!=="ObjectProperty"||p.computed||p.shorthand))return null;
+  const keys=obj.properties.map(p=>p.key.name??p.key.value);
+  if(keys.some(k=>typeof k!=="string"||["__proto__","constructor","prototype"].includes(k))||new Set(keys.map(cssKey)).size!==keys.length)return null;
+  const relevant=obj.properties.filter(p=>appearance.related(property,cssKey(p.key.name??p.key.value)));
+  if(relevant.length!==1||cssKey(relevant[0].key.name??relevant[0].key.value)!==property)return null;
+  const literal=relevant[0].value,numeric=literal.type==="NumericLiteral";
+  if(!numeric&&literal.type!=="StringLiteral")return null;
+  if(appearance.sourceValue(property,literal.value,numeric)!==current)return null;
+  const replacement=appearance.jsxValue(property,value,numeric);
+  if(replacement===null)return null;
+  return {start:literal.start,end:literal.end,render:()=>replacement};
 }
 function style(node, key, intent) {
   if (!safe(node)) return;
@@ -533,6 +559,8 @@ function choices(lease, project, proof, property, value, context, intent, unchan
   // proven component contract. Explicit non-pixel edits use supported CSS.
   if(!fixed&&proof.external&&!proof.styles.sheet)unsupported();
   const key = fields[property];
+  const visual=appearance.isAppearance(property);
+  if(visual&&(proof.external||context.kind!=="base"||proof.activation||proof.interactionPreview||!matchesCommandProperty(proof,property)||!appearance.validAppearance(property,proof.current)))unsupported();
   const [owner, parent = owner] = project.sources;
   const anchor = locate(owner, proof.target.site);
   if (
@@ -559,6 +587,7 @@ function choices(lease, project, proof, property, value, context, intent, unchan
     !/^[A-Z]/.test(path.node.name.name ?? "")
   )
     stale();
+  if(visual&&path.node.name.name!==proof.tag)unsupported();
   const options = new Map();
   function add(scope, source, patches) {
     if (!patches.length || patches.some((p) => !p)) return;
@@ -588,7 +617,7 @@ function choices(lease, project, proof, property, value, context, intent, unchan
     sheet?.file!==proof.interactionPreview.file || sheet.revision!==proof.interactionPreview.revision))
     refuse("UNVERIFIED","Clear the interaction preview or edit its matching CSS rule.","Preview the intended rule again.","layout");
   if (sheet) {
-    if (inline || conflict || !safe(path.node) || (isSpacingProperty(property)&&context.kind!=="base")) unsupported();
+    if (inline || conflict || !safe(path.node) || ((visual||isSpacingProperty(property))&&context.kind!=="base")) unsupported();
     const source = project.sources.find(
       (s) =>
         s.file.endsWith(".module.css") &&
@@ -603,6 +632,13 @@ function choices(lease, project, proof, property, value, context, intent, unchan
       "UNSUPPORTED",
       "Choose a direct CSS Module class to edit this state or breakpoint.",
     );
+  if(visual){
+    if(conflict||!inline||!safe(path.node)||!/^[a-z]/.test(path.node.name.name??"")||
+      (attr(path.node,"className")&&attr(path.node,"className").value?.type!=="StringLiteral"))return options;
+    const patch=existingAppearance(path.node,property,value,proof.current);
+    if(patch)add(proof.count===1&&root(path,owner)?"instance":"global",owner,[patch]);
+    return options;
+  }
   if (isSpacingProperty(property)) {
     if (context.kind!=="base"||proof.external||conflict||!inline||!fixed||
         !/^[a-z]/.test(path.node.name.name??"")||!safe(path.node)||

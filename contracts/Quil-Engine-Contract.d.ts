@@ -223,6 +223,10 @@ export interface InspectionPort {
 export type LegacySizeProperty = "width" | "height" | "padding" | "border-radius";
 export type SpacingProperty = "padding-top" | "padding-right" | "padding-bottom" | "padding-left" | "padding-inline" | "padding-block" | "gap" | "row-gap" | "column-gap";
 export type SizeProperty = LegacySizeProperty | SpacingProperty;
+export type AppearanceProperty = "text-align"|"justify-self"|"align-self"|"align-items"|"justify-content"|"font-family"|"font-size"|"font-weight"|"font-style"|"line-height"|"letter-spacing"|"color"|"background-color"|"border-color"|"border-width"|"border-style"|"opacity";
+export type CommandProperty = SizeProperty | AppearanceProperty;
+// Appearance strings are validated against the property-specific finite grammar at every boundary.
+export type CommandValue = number | string;
 export interface GapOwner {kind:"flex"|"grid";children:number}
 export type Alignment = "start" | "center" | "end";
 export type Change =
@@ -260,7 +264,7 @@ export type LayoutTool = "get_layout_context" | "get_layout_constraints" | "get_
 export type LayoutIssue = "overflow-x" | "overflow-y" | "siblings-moved" | "reflow" | "inactive" | "clamped" | "incomplete" | "unverified";
 export type LayoutProposal = { property: SizeProperty; value:number };
 export type SizingStrategy = "fixed" | "relative" | "fill" | "hug" | "auto";
-export type LayoutQuery = { property?: SizeProperty; value?: number; strategy?: SizingStrategy; context?:StyleContext };
+export type LayoutQuery = { property?: CommandProperty; value?: CommandValue; strategy?: SizingStrategy; context?:StyleContext };
 export interface LayoutProbeReport {
   instance:string; tool:LayoutTool; routeInstance:string;
   viewport:{width:number;height:number};layout:number;state:number;
@@ -268,14 +272,14 @@ export interface LayoutProbeReport {
   parentLayout:"block"|"flex"|"grid"|"inline"|"unknown";
   boxSizing:"content-box"|"border-box"|"unknown";
   box:{width:number;height:number};parent:{width:number;height:number};
-  constraints:{property:SizeProperty;min:number|null;max:number|null;measured:number|null;basis:"bounded"|"dynamic"|"unsupported";issues:LayoutIssue[]}[];
-  proposal:{property:SizeProperty;value:number|null;strategy:SizingStrategy}|null;
+  constraints:{property:CommandProperty;min:number|null;max:number|null;measured:number|null;basis:"bounded"|"dynamic"|"unsupported";issues:LayoutIssue[]}[];
+  proposal:{property:CommandProperty;value:CommandValue|null;strategy:SizingStrategy}|null;
   interactionPreview?: InteractionState;
   positioning:"flow"|"absolute"|"fixed"|"relative"|"sticky";
   flex:{direction:"row"|"row-reverse"|"column"|"column-reverse";wrap:"nowrap"|"wrap"|"wrap-reverse";grow:number;shrink:number}|null;
   alignment:{cellWidth:number;itemWidth:number;options:{value:Alignment;offset:number}[]}|null;
   gapOwner?:GapOwner;
-  assessment:{issues:LayoutIssue[];moved:number;measured:number|null;measurement:"none"|"observed"|"simulated";appliedCss:string|null;gapMoved?:number;gapResized?:number}|null;
+  assessment:{issues:LayoutIssue[];moved:number;measured:number|null;measurement:"none"|"observed"|"simulated";appliedCss:string|null;gapMoved?:number;gapResized?:number;appearance?:string;appearanceMoved?:boolean}|null;
   sourceEditable:false; coverage:"mounted-only";
 }
 export interface LayoutAssessment {
@@ -557,8 +561,8 @@ export interface RenderCheck {
   external:boolean;
   tag:string;
   context:StyleContext;
-  property:SizeProperty;
-  value?:number;
+  property:CommandProperty;
+  value?:CommandValue;
   strategy?:SizingStrategy;
   expectedMeasured?:number;
   gapOwner?:GapOwner;
@@ -570,21 +574,21 @@ export type StyleContext = {kind:"base"|"hover"|"focus"|"focus-visible"|"active"
 export type VisualRequest = {context?:StyleContext;instance:string;property:SizeProperty;value?:number;strategy?:SizingStrategy;commit?:{ticket:string;scope:EditScope}};
 // M06 imported-app adapter. Values are intent; only the host resolves source.
 export type LiveCommandRequest =
-  | {action:"capabilities";instance:string;property:SizeProperty;context?:{kind:"base"}}
+  | {action:"capabilities";instance:string;property:CommandProperty;context?:{kind:"base"}}
   | {action:"begin";command:string;capability:string;scope:EditScope}
-  | {action:"update";command:string;sequence:number;value:number}
+  | {action:"update";command:string;sequence:number;value:CommandValue}
   | {action:"commit";command:string;sequence:number}
   | {action:"cancel"|"status"|"verifyAgain"|"undo"|"redo";command:string}
   | {action:"history"};
-export interface LiveCommandHistory {undo:number;redo:number;undoProperty?:SizeProperty;redoProperty?:SizeProperty}
+export interface LiveCommandHistory {undo:number;redo:number;undoProperty?:CommandProperty;redoProperty?:CommandProperty}
 // M07b non-padding results identify their property; legacy M06 results omit it.
-export type LiveCommandResult = {history:LiveCommandHistory;property?:SizeProperty} & (
+export type LiveCommandResult = {history:LiveCommandHistory;property?:CommandProperty} & (
   | {state:"preparing";command:string;intent:Intent}
-  | {state:"available";capability:string;instance:string;value:number;scopes:EditScope[];expires:number}
-  | {state:"editing"|"saving"|"verifying";command:string;instance:string;sequence:number;value:number;scope:EditScope;sourcePreview?:string}
+  | {state:"available";capability:string;instance:string;value:CommandValue;scopes:EditScope[];expires:number}
+  | {state:"editing"|"saving"|"verifying";command:string;instance:string;sequence:number;value:CommandValue;scope:EditScope;sourcePreview?:string}
   | {state:"unchanged";command:string;reason:"cancel"|"no-op"}
   | {state:"saved-unverified"|"verified";command:string;receipt:Receipt;check?:RenderCheck;verification:"waiting"|"matched"|"different"|"inactive"|"unverified";error?:Fault}
-  | {state:"rejected";command:string;error:Fault;value?:number}
+  | {state:"rejected";command:string;error:Fault;value?:CommandValue}
   | {state:"uncertain";command:string;transaction:string;error:Fault}
   | {state:"history";active?:string;latest?:string}
 );
@@ -599,19 +603,19 @@ export interface CommandHistoryTarget {
   siblings:number;
   parentCount:number;
   count:number;
-  value:number;
+  value:CommandValue;
   // Legacy padding history omits this; M07b records name the exact property.
-  property?:SizeProperty;
+  property?:CommandProperty;
 }
 export type CommandPreviewRequest =
-  | {action:"begin";command:string;instance:string;property?:SizeProperty}
-  | {action:"update";command:string;sequence:number;value:number}
+  | {action:"begin";command:string;instance:string;property?:CommandProperty}
+  | {action:"update";command:string;sequence:number;value:CommandValue}
   | {action:"finish";command:string;sequence:number}
   | {action:"cancel";command:string};
 export type CommandPreviewResult =
-  | {action:"begin";command:string;instance:string;property?:SizeProperty;value:number;proof:unknown}
-  | {action:"update";command:string;instance:string;sequence:number;value:number}
-  | {action:"finish";command:string;instance:string;sequence:number;value:number;proof:unknown}
+  | {action:"begin";command:string;instance:string;property?:CommandProperty;value:CommandValue;proof:unknown}
+  | {action:"update";command:string;instance:string;sequence:number;value:CommandValue}
+  | {action:"finish";command:string;instance:string;sequence:number;value:CommandValue;proof:unknown}
   | {action:"cancel";command:string};
 export type StudioRequest =
   | ["command", SessionId, string]

@@ -1,4 +1,6 @@
 import { z } from "zod";
+import { appearance } from "../src/engine/commands/appearance.mjs";
+import { commandPropertySchema,commandValueSchema } from "../src/engine/commands/protocol.mjs";
 import { SIZE_PROPERTIES,isGap } from "../src/engine/commands/spacing.mjs";
 import { layoutTools, layoutReport, matchesLayout } from "./layout-tools.mjs";
 import { visualPreflightSchema, matchesVisualPreflight, matchesCommandProperty } from "./visual.mjs";
@@ -95,8 +97,8 @@ const trace = z.strictObject({
 });
 const commandId = z.uuid();
 const commandSequence = z.int().min(0).max(Number.MAX_SAFE_INTEGER);
-const commandValue = z.int().min(0).max(10000);
-const commandProperty = z.enum(SIZE_PROPERTIES);
+const commandValue = commandValueSchema;
+const commandProperty = commandPropertySchema;
 const historyRef = z.strictObject({file:commandId,site:commandId,revision:z.string().regex(/^[a-f0-9]{64}$/)});
 export const commandHistoryTargetSchema = z.strictObject({
   command:commandId,target:historyRef,parent:historyRef.nullable(),
@@ -105,7 +107,7 @@ export const commandHistoryTargetSchema = z.strictObject({
   parentCount:commandSequence,count:commandSequence.positive(),value:commandValue,
   // Legacy padding history targets omit the property; M07b records name it.
   property:commandProperty.optional(),
-}).refine(value=>value.index<value.siblings);
+}).refine(value=>value.index<value.siblings&&appearance.validCommandValue(value.property??"padding",value.value));
 export const commandPreviewRequestSchema = z.discriminatedUnion("action", [
   z.strictObject({action:z.literal("begin"),command:commandId,instance:commandId,property:commandProperty}),
   z.strictObject({action:z.literal("update"),command:commandId,sequence:commandSequence.positive(),value:commandValue}),
@@ -126,15 +128,15 @@ const commandRenderCheck = z.strictObject({
   expectedMeasured:dimension.optional(),interactionPreview:z.boolean().optional(),
   viewport:z.strictObject({width:dimension,height:dimension}).optional(),
   gapOwner:z.strictObject({kind:z.enum(["flex","grid"]),children:z.int().min(2).max(64)}).optional(),
-}).refine(v=>isGap(v.property)===!!v.gapOwner);
+}).refine(v=>isGap(v.property)===!!v.gapOwner&&appearance.validCommandValue(v.property,v.value));
 function matchesCommandPreview(value, query) {
   const request = query.command;
   return value.command === request.command && value.action === request.action &&
     (!request.instance || value.instance === request.instance) &&
     (request.sequence === undefined || value.sequence === request.sequence) &&
     (request.value === undefined || value.value === request.value) &&
-    (request.action !== "begin" || value.property === request.property) &&
-    (!value.proof || (value.proof.instance === value.instance &&
+    (request.action !== "begin" || value.property === request.property&&appearance.validCommandValue(request.property,value.value)) &&
+    (!value.proof || (value.proof.instance === value.instance && appearance.validCommandValue(value.proof.property??"padding",value.value) &&
       (request.action !== "begin" || matchesCommandProperty(value.proof, request.property ?? "padding"))));
 }
 function matchesCommandHistory(value, query) {
@@ -143,7 +145,7 @@ function matchesCommandHistory(value, query) {
     a.file === b.file && a.site === b.site && a.revision === b.revision;
   return sameRef(value.target,expected.target) && sameRef(value.parent,expected.parent) &&
     ["tag","external","index","siblings","parentCount","count"].every(key=>value[key]===expected[key]) &&
-    value.current === expected.value + "px" && matchesCommandProperty(value, expected.property ?? "padding");
+    value.current === appearance.commandCss(expected.property??"padding",expected.value) && matchesCommandProperty(value, expected.property ?? "padding");
 }
 const tools = {
   command_history_target:visualPreflightSchema.shape.proof,

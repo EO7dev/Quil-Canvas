@@ -1,6 +1,7 @@
 // Host-owned live gestures. The browser owns only a temporary stylesheet;
 // the existing coordinator remains the sole source writer and recovery log.
 import { randomUUID } from "node:crypto";
+import { appearance } from "../src/engine/commands/appearance.mjs";
 import { isSpacingProperty,isGap } from "../src/engine/commands/spacing.mjs";
 import { difference, applyReplacement, inverseReplacement } from "./transform.mjs";
 import { hash } from "../src/engine/project/disk.ts";
@@ -69,11 +70,11 @@ function fault(error, command) {
       SELECT_PROJECT: "PROJECT_INVALID",
     }[reason] ?? reason;
   const messages = {
-    INVALID_INPUT: "Choose a supported live sizing command and whole pixel value.",
+    INVALID_INPUT: "Choose a supported property and value.",
     STALE_TARGET: "The selected element or live command context changed.",
     STALE_REVISION:
       "Source changed after this command began. No replacement was authorized.",
-    UNSUPPORTED: "This selection does not support a live sizing command for this property.",
+    UNSUPPORTED: "This selection does not support a live command for this property.",
     UNVERIFIED: "The preview could not establish current layout evidence.",
     UNSAFE_LAYOUT: "This change would exceed the verified layout limits.",
     BUSY: "Another command or source mutation is still in progress.",
@@ -124,6 +125,10 @@ function proofValue(input, instance, property = "padding") {
       !matchesCommandProperty(parsed.data, property)) fail("UNVERIFIED");
   const proof = parsed.data;
   if(isSpacingProperty(property)&&(proof.spacingMode!=="horizontal-ltr"||(isGap(property)&&!proof.gapOwner)))fail("UNVERIFIED");
+  if(appearance.isAppearance(property)){
+    if(proof.activation||proof.interactionPreview||!appearance.validAppearance(property,proof.current))fail("UNSUPPORTED");
+    return {proof,value:proof.current};
+  }
   if (
     proof.activation ||
     proof.interactionPreview ||
@@ -717,7 +722,7 @@ export function commandSession({
         : {
             state: "rejected",
             command: operation.command,
-            ...(Number.isInteger(operation.value)
+            ...(appearance.validCommandValue(operation.property??"padding",operation.value)
               ? { value: operation.value }
               : {}),
             error: fault(
@@ -926,6 +931,7 @@ export function commandSession({
   }
   async function update(operation, input) {
     assertLive(operation);
+    if(!appearance.validCommandValue(operation.property,input.value))fail("INVALID_INPUT");
     if (
       input.sequence < operation.sequence ||
       (input.sequence === operation.sequence && input.value !== operation.value)
@@ -1349,6 +1355,7 @@ export function commandSession({
     // Bad retries are request errors, not permission to tear down a valid
     // draft. A known update is absolute and may be acknowledged out of order.
     if (input.action === "update") {
+      if(!appearance.validCommandValue(operation.property??"padding",input.value))throwFault("INVALID_INPUT",operation.command);
       if (operation.updates.has(input.sequence)) {
         if (operation.updates.get(input.sequence) !== input.value)
           throwFault("ID_REUSED", operation.command);

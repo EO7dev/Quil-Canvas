@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { appearance } from "./appearance.mjs";
 import { SIZE_PROPERTIES,isGap } from "./spacing.mjs";
 
 const id = z.uuid();
@@ -9,7 +10,9 @@ const scope = z.enum(["instance", "page", "global"]);
 const context = z.strictObject({ kind: z.literal("base") });
 // M07b live sizing properties. One authoritative property-intent model: a
 // capability binds exactly one property and can never authorize another.
-export const commandPropertySchema = z.enum(SIZE_PROPERTIES);
+export const commandPropertySchema = z.enum([...SIZE_PROPERTIES,...appearance.properties]);
+export const commandValueSchema=z.union([pixels,z.string().max(64).refine(appearance.anyAppearance)]);
+const valueBound=(v)=>appearance.validCommandValue(v.property??"padding",v.value);
 const gapOwner=z.strictObject({kind:z.enum(["flex","grid"]),children:z.int().min(2).max(64)});
 const history = z.strictObject({ undo: integer, redo: integer,
   undoProperty: commandPropertySchema.optional(), redoProperty: commandPropertySchema.optional(),
@@ -45,9 +48,9 @@ const check = z.strictObject({
   tag: z.string().min(1).max(64),
   context,
   property: commandPropertySchema,
-  value: pixels,
+  value: commandValueSchema,
   gapOwner:gapOwner.optional(),
-}).refine(v=>isGap(v.property)===!!v.gapOwner);
+}).refine(v=>isGap(v.property)===!!v.gapOwner&&valueBound(v));
 
 // Source, patches, paths, proofs and permits never arrive in a command request.
 export const commandRequestSchema = z.discriminatedUnion("action", [
@@ -67,7 +70,7 @@ export const commandRequestSchema = z.discriminatedUnion("action", [
     action: z.literal("update"),
     command: id,
     sequence: integer.min(1),
-    value: pixels,
+    value: commandValueSchema,
   }),
   z.strictObject({
     action: z.literal("commit"),
@@ -85,7 +88,7 @@ const editing = {
   command: id,
   instance: id,
   sequence: integer,
-  value: pixels,
+  value: commandValueSchema,
   scope,
   sourcePreview: z.string().max(16384),
   history,
@@ -118,7 +121,7 @@ export const commandResultSchema = z
       property: commandPropertySchema.optional(),
       capability: id,
       instance: id,
-      value: pixels,
+      value: commandValueSchema,
       scopes: z
         .array(scope)
         .min(1)
@@ -149,7 +152,7 @@ export const commandResultSchema = z
       property: commandPropertySchema.optional(),
       command: id,
       error: fault,
-      value: pixels.optional(),
+      value: commandValueSchema.optional(),
       history,
     }),
     z.strictObject({
@@ -168,6 +171,7 @@ export const commandResultSchema = z
     }),
   ])
   .superRefine((value, context) => {
+    if ("value" in value && value.value!==undefined && !valueBound(value)) context.addIssue({code:"custom",message:"Unbound command value."});
     if (value.state === "verified" || value.state === "saved-unverified") {
       if (
         value.receipt.command !== value.command ||
@@ -211,8 +215,8 @@ export const commandJournalSchema = z.strictObject({
   // default keeps them readable without reinterpreting them as another
   // property. New records carry the exact edited property.
   property: commandPropertySchema.default("padding"),
-  valueBefore: pixels,
-  valueAfter: pixels,
+  valueBefore: commandValueSchema,
+  valueAfter: commandValueSchema,
   patch: z
     .strictObject({
       start: integer,
@@ -250,4 +254,4 @@ export const commandJournalSchema = z.strictObject({
     .min(1)
     .max(512)
     .refine((items) => new Set(items.map((d) => d.path)).size === items.length),
-}).refine(v=>isGap(v.property)===!!v.binding.gapOwner);
+}).refine(v=>isGap(v.property)===!!v.binding.gapOwner&&appearance.validCommandValue(v.property,v.valueBefore)&&appearance.validCommandValue(v.property,v.valueAfter));

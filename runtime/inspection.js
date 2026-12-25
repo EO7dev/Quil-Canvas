@@ -693,10 +693,13 @@ function createInspection(send, live, excluded = "#root,#app", canProbe = () => 
           const owner=gapProperty(check.property)?layoutGapChildren(node):null;
           const eligible=(!liveSpacingProperties.includes(check.property)||spacingMode(node))&&
             (!gapProperty(check.property)||(owner&&check.gapOwner&&check.gapOwner.kind===owner.kind&&check.gapOwner.children===owner.children.length));
-          const measured=eligible?layoutPx(layoutMeasured(getComputedStyle(node),check.property)):null;
-          matches=intent.proposal.strategy==="fixed"?measured!==null&&Math.abs(measured-check.value)<=0.5:
-            eligible&&layoutSpecified(node,check.property)===intent.css&&measured!==null&&
-            Number.isFinite(check.expectedMeasured)&&Math.abs(measured-check.expectedMeasured)<=0.5;
+          if(appearance.isAppearance(check.property))matches=eligible&&appearanceSnapshot(node,check.property)?.value===check.value;
+          else {
+            const measured=eligible?layoutPx(layoutMeasured(getComputedStyle(node),check.property)):null;
+            matches=intent.proposal.strategy==="fixed"?measured!==null&&Math.abs(measured-check.value)<=0.5:
+              eligible&&layoutSpecified(node,check.property)===intent.css&&measured!==null&&
+              Number.isFinite(check.expectedMeasured)&&Math.abs(measured-check.expectedMeasured)<=0.5;
+          }
         }finally{
           if(temporary&&!temporary.clear()){layoutResetFailed=true;restored=false;}
         }
@@ -734,7 +737,8 @@ function createInspection(send, live, excluded = "#root,#app", canProbe = () => 
         const first=request({...m,action:"visual",property:m.layout.property});
         if(first.error) return first;
         const snapshot=layoutFingerprint(el,identify);
-        if(!snapshot) return {error:"UNVERIFIED"};
+        const typed=appearance.isAppearance(m.layout.property),visualStamp=typed?appearanceStamp(el,m.layout.property):null;
+        if(!snapshot||(typed&&!visualStamp)) return {error:"UNVERIFIED"};
         const modules=Array.from(previewDriver.modules()??[]);
         if(!modules.length||modules.length>512) return {error:"UNVERIFIED"};
         const dependencies=modules.map(([file,entry])=>{
@@ -746,11 +750,11 @@ function createInspection(send, live, excluded = "#root,#app", canProbe = () => 
         dependencies.sort((a,b)=>a.file.localeCompare(b.file));
         const result=request({...m,action:"layout-probe",tool:"assess_layout_change"});
         if(result.error)return result;
-        if(layoutFingerprint(el,identify)!==snapshot || !checkInteraction()){
+        if(layoutFingerprint(el,identify)!==snapshot || (typed&&appearanceStamp(el,m.layout.property)!==visualStamp) || !checkInteraction()){
           layoutResetFailed=true;
           return {error:"RESET_FAILED"};
         }
-        return {value:{proof:first.value,report:result.value,snapshot,dependencies}};
+        return {value:{proof:first.value,report:result.value,snapshot:typed?JSON.stringify([snapshot,visualStamp]):snapshot,dependencies}};
       }
       case "visual": {
         if(layoutResetFailed)return {error:"RESET_FAILED"};
@@ -815,10 +819,12 @@ function createInspection(send, live, excluded = "#root,#app", canProbe = () => 
     }
   }
   function visualProof(node, instance, property) {
-    if(!liveSizeProperties.includes(property))return {error:"INVALID_INPUT"};
+    if(!liveCommandProperties.includes(property))return {error:"INVALID_INPUT"};
     if(liveSpacingProperties.includes(property)&&!spacingMode(node))return {error:"UNSUPPORTED"};
     const gap=gapProperty(property)?layoutGapChildren(node):null;
     if(gapProperty(property)&&!gap)return {error:"UNSUPPORTED"};
+    const visual=appearance.isAppearance(property)?appearanceSnapshot(node,property):null;
+    if(appearance.isAppearance(property)&&!visual)return {error:"UNSUPPORTED"};
     const view = observe(node),
       status = playback.status();
     if (
@@ -873,7 +879,7 @@ function createInspection(send, live, excluded = "#root,#app", canProbe = () => 
         count: count(target.site),
         siblings: siblings.length,
         index: siblings.indexOf(node),
-        current: liveSpacingProperties.includes(property)?layoutMeasured(getComputedStyle(node),property):getComputedStyle(node).getPropertyValue(property),
+        current: visual?visual.value:liveSpacingProperties.includes(property)?layoutMeasured(getComputedStyle(node),property):getComputedStyle(node).getPropertyValue(property),
         specified:layoutSpecified(node,property),
         viewport: innerWidth,
         viewportHeight: innerHeight,
@@ -907,8 +913,8 @@ function createInspection(send, live, excluded = "#root,#app", canProbe = () => 
         !/^[a-zA-Z][\w-]{0,63}$/.test(item.tag) ||
         !integer(item.index, 0) || !integer(item.siblings, 1) || item.index >= item.siblings ||
         !integer(item.count, 1) || !integer(item.parentCount, 0) ||
-        !integer(item.value, 0) || item.value > 10000 || !integer(intent, 0) ||
-        !liveSizeProperties.includes(property))
+        !appearance.validCommandValue(property,item.value) || !integer(intent, 0) ||
+        !liveCommandProperties.includes(property))
       return { error: "INVALID_INPUT" };
     // A direct guest deselection can precede its selection packet reaching
     // the parent. Never restore over intent the parent has not observed.
@@ -957,7 +963,7 @@ function createInspection(send, live, excluded = "#root,#app", canProbe = () => 
         value.index !== item.index || value.siblings !== item.siblings ||
         value.count !== item.count || value.parentCount !== item.parentCount ||
         value.external !== item.external || value.tag !== item.tag ||
-        value.current !== item.value + "px" || value.activation || value.interactionPreview)
+        value.current !== appearance.commandCss(property,item.value) || value.activation || value.interactionPreview)
       return { error: "STALE_TARGET" };
     const shields = Array.from(document.querySelectorAll("iframe"));
     if (shields.length > 64) return { error: "UNSUPPORTED" };
@@ -972,7 +978,7 @@ function createInspection(send, live, excluded = "#root,#app", canProbe = () => 
   // semantic stamp excludes the observation counters changed by our own
   // preview, while retaining selection, source, native state and scenario.
   function commandSnapshot(instance, property = "padding") {
-    if (!liveSizeProperties.includes(property))
+    if (!liveCommandProperties.includes(property))
       return { error: "INVALID_INPUT" };
     if (layoutResetFailed) return { error: "RESET_FAILED" };
     if (!active || !live() || mode !== "edit" || selection !== instance ||
@@ -1005,9 +1011,13 @@ function createInspection(send, live, excluded = "#root,#app", canProbe = () => 
     if(liveSpacingProperties.includes(property)&&!spacingMode(node))return {error:"UNSUPPORTED"};
     const gap=gapProperty(property)?layoutGapChildren(node):null;
     if(gapProperty(property)&&!gap)return {error:"UNSUPPORTED"};
-    const value = layoutPx(layoutMeasured(getComputedStyle(node), property));
+    const visual=appearance.isAppearance(property)?appearanceSnapshot(node,property):null;
+    if(appearance.isAppearance(property)&&!visual)return {error:"UNSUPPORTED"};
+    const value = visual?visual.value:mountedCommandValue(node,property);
     return { value: {
       gap,
+      visual,
+      visualFamily:visual?family.map(layoutRect):null,
       node,
       family,
       value,
@@ -1016,14 +1026,14 @@ function createInspection(send, live, excluded = "#root,#app", canProbe = () => 
         selectionEpoch, routeInstance, location.href, innerWidth, innerHeight,
         view.states, view.context.scenario, playback.mappingState(),
       ]),
-      appearance: JSON.stringify([fingerprint, view.computed, view.confidence, view.identity]),
+      appearance: JSON.stringify([fingerprint, view.computed, view.confidence, view.identity,visual?[visual.value,visual.geometry,visual.rect]:null]),
     } };
   }
   return {
     request,
     commandSnapshot,
     commandProof(instance, property = "padding") {
-      if (!liveSizeProperties.includes(property))
+      if (!liveCommandProperties.includes(property))
         return { error: "INVALID_INPUT" };
       return request({ action: "visual", instance, property, routeInstance });
     },

@@ -1,5 +1,6 @@
 // Edit one authored CSS Module rule. Never serialize the rest of the sheet.
 import postcss from "postcss";
+import { appearance } from "../src/engine/commands/appearance.mjs";
 import { applySpans } from "./transform.mjs";
 import { sizingIntent,sourceSizingAllowed } from "./sizing.mjs";
 import { isSpacingProperty, spacingRelated, spacingEdits } from "../src/engine/commands/spacing.mjs";
@@ -81,6 +82,7 @@ export function modulePatch(owner, path, sheet, property, context, value, live, 
           if(spacingRelated(key,property))spacing.push({key,raw:item.value,unsafe:!!item.important,decl:item});
           continue;
         }
+        if(appearance.isAppearance(property)&&appearance.related(property,key)&&key!==property)ambiguous();
         if (
           (property === "padding" && key.startsWith("padding-")) ||
           (property === "border-radius" && /^border-.*-radius$/.test(key)) ||
@@ -112,6 +114,13 @@ export function modulePatch(owner, path, sheet, property, context, value, live, 
     const text=applySpans(sheet.text,spans);
     postcss.parse(text,{from:undefined});
     return text;
+  }
+  if(appearance.isAppearance(property)){
+    if(slot!=="base"||!live||!target?.decl||[...slots].some(([k,v])=>k!=="base"&&v.decl)||appearance.sourceValue(property,target.decl.value,false)!==live.current)ambiguous();
+    const {start,end}=rawSpan(sheet,target.decl),expected=sheet.text.slice(start,end);
+    if(expected.trim()!==target.decl.value.trim())ambiguous();
+    const text=applySpans(sheet.text,[{start,end,expected,replacement:value}]);
+    postcss.parse(text,{from:undefined});return text;
   }
   if(live){
     const active=(key)=>{

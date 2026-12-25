@@ -1,3 +1,4 @@
+import { appearance } from "../engine/commands/appearance.mjs";
 import { useEffect, useRef, useState } from "react";
 import { selectionIntentChanged, type SelectionIntent } from "../engine/inspection/live";
 import type {
@@ -6,11 +7,12 @@ import type {
   LiveCommandResult,
   SessionId,
   StudioRuntime,
-  SizeProperty,
+  CommandProperty,
+  CommandValue,
 } from "../../contracts/Quil-Engine-Contract";
 
 type Available = Extract<LiveCommandResult, { state: "available" }>;
-type History = { undo: number; redo: number; undoProperty?: SizeProperty; redoProperty?: SizeProperty };
+type History = { undo: number; redo: number; undoProperty?: CommandProperty; redoProperty?: CommandProperty };
 type Pending = "capabilities" | "begin" | "commit" | "cancel" | "undo" | "redo" | "status" | "verifyAgain";
 const saved = (r?: LiveCommandResult) =>
   r?.state === "verified" || r?.state === "saved-unverified";
@@ -20,9 +22,12 @@ const historyRecovery = (r?: LiveCommandResult) =>
   r?.state === "saved-unverified" && r.error?.code === "RECOVERY_REQUIRED";
 const terminal = (r?: LiveCommandResult) =>
   saved(r) || r?.state === "unchanged" || (r?.state === "rejected" && !restorationPending(r));
-const valid = (text: string) => /^\d{1,5}$/.test(text) && Number(text) <= 10000;
-const properties:SizeProperty[] = ["width","height","padding","border-radius","padding-top","padding-right","padding-bottom","padding-left","padding-inline","padding-block","gap","row-gap","column-gap"];
-const labels: Record<SizeProperty, string> = {
+
+const properties:CommandProperty[] = ["width","height","padding","border-radius","padding-top","padding-right","padding-bottom","padding-left","padding-inline","padding-block","gap","row-gap","column-gap",...appearance.properties as CommandProperty[]];
+const labels: Record<CommandProperty, string> = {
+  "text-align":"Text alignment","justify-self":"Horizontal alignment","align-self":"Vertical alignment","align-items":"Align items","justify-content":"Justify content",
+  "font-family":"Font family","font-size":"Font size","font-weight":"Font weight","font-style":"Font style","line-height":"Line height","letter-spacing":"Letter spacing",
+  color:"Text color","background-color":"Background color","border-color":"Border color","border-width":"Border width","border-style":"Border style",opacity:"Opacity",
   width: "Width",
   height: "Height",
   padding: "Padding",
@@ -30,7 +35,10 @@ const labels: Record<SizeProperty, string> = {
   "padding-top":"Top padding","padding-right":"Right padding","padding-bottom":"Bottom padding","padding-left":"Left padding",
   "padding-inline":"Horizontal padding","padding-block":"Vertical padding",gap:"Gap","row-gap":"Row gap","column-gap":"Column gap",
 };
-const lower: Record<SizeProperty, string> = {
+const lower: Record<CommandProperty, string> = {
+  "text-align":"text alignment","justify-self":"horizontal alignment","align-self":"vertical alignment","align-items":"align items","justify-content":"justify content",
+  "font-family":"font family","font-size":"font size","font-weight":"font weight","font-style":"font style","line-height":"line height","letter-spacing":"letter spacing",
+  color:"text color","background-color":"background color","border-color":"border color","border-width":"border width","border-style":"border style",opacity:"opacity",
   width: "width",
   height: "height",
   padding: "padding",
@@ -38,8 +46,8 @@ const lower: Record<SizeProperty, string> = {
   "padding-top":"top padding","padding-right":"right padding","padding-bottom":"bottom padding","padding-left":"left padding",
   "padding-inline":"horizontal padding","padding-block":"vertical padding",gap:"gap","row-gap":"row gap","column-gap":"column gap",
 };
-export const sizingName=(p:SizeProperty)=>lower[p];
-export const sizingLabel=(p:SizeProperty)=>labels[p];
+export const sizingName=(p:CommandProperty)=>lower[p];
+export const sizingLabel=(p:CommandProperty)=>labels[p];
 
 /** Owns the command outside the keyed inspector. A lost response is recovered
  * by ID; it is never converted into a new write or an optimistic success. */
@@ -63,9 +71,9 @@ export function useLivePadding({ api, session, identity, instance, onSaved }: {
   const ownerIdentity = useRef<string | undefined>(undefined), identityNow = useRef(identity);
   const instanceNow = useRef(instance), savedCallback = useRef(onSaved);
   const draftNow = useRef(""), nextSequence = useRef(0), acknowledged = useRef(0);
-  const acknowledgedValue = useRef(0);
+  const acknowledgedValue = useRef<CommandValue>(0);
   const acknowledgedCommand = useRef<string | undefined>(undefined);
-  const queued = useRef<{ sequence: number; value: number } | undefined>(undefined);
+  const queued = useRef<{ sequence: number; value: CommandValue } | undefined>(undefined);
   const pumping = useRef<Promise<void> | undefined>(undefined), finishing = useRef<Promise<void> | undefined>(undefined);
   const cancelling = useRef<Promise<void> | undefined>(undefined), recovering = useRef<Promise<void> | undefined>(undefined);
   const cancelRequested = useRef(false), commitSent = useRef(false);
@@ -79,8 +87,10 @@ export function useLivePadding({ api, session, identity, instance, onSaved }: {
   const historyRequest = useRef<{ command: string; epoch: number; session: SessionId; allowed: boolean; restoring: boolean } | undefined>(undefined);
   const selectedInstance = useRef(instance), sessionNow = useRef(session);
   const guestIntent = useRef<SelectionIntent | undefined>(undefined);
-  const property = useRef<SizeProperty>("padding");
-  const expectedProperty = useRef<SizeProperty | undefined>(undefined);
+  const property = useRef<CommandProperty>("padding");
+  const expectedProperty = useRef<CommandProperty | undefined>(undefined);
+  const inputValue=(text:string):CommandValue|null=>appearance.input(property.current,text);
+  const valid=(text:string)=>inputValue(text)!==null;
   identityNow.current = identity;
   instanceNow.current = instance;
   sessionNow.current = session;
@@ -162,6 +172,10 @@ export function useLivePadding({ api, session, identity, instance, onSaved }: {
     const reportedProperty = value.property ?? (value.state === "editing" || value.state === "saving" || value.state === "verifying" || saved(value) ? "padding" : undefined);
     if (expected && expectedProperty.current && reportedProperty && expectedProperty.current !== reportedProperty) {
       lost(expected, "The adjustment response named a different property.");
+      return false;
+    }
+    if((reportedProperty&&!properties.includes(reportedProperty))||("value" in value&&value.value!==undefined&&!appearance.validCommandValue(reportedProperty??expectedProperty.current??"padding",value.value))){
+      if(expected)lost(expected,"The adjustment response returned an invalid property value.");
       return false;
     }
     if (reportedProperty) expectedProperty.current = reportedProperty;
@@ -254,7 +268,7 @@ export function useLivePadding({ api, session, identity, instance, onSaved }: {
     recovering.current = work;
     try { await work; } finally { if (recovering.current === work) recovering.current = undefined; }
   }
-  async function prepare(target: string, requested: SizeProperty = "padding") {
+  async function prepare(target: string, requested: CommandProperty = "padding") {
     if (!properties.includes(requested) || !api.command || pendingNow.current || historyRecovery(latest.current) ||
         (command.current && !terminal(latest.current) && latest.current?.state !== "available")) return;
     const token = ++epoch.current, captured = identityNow.current;
@@ -276,7 +290,7 @@ export function useLivePadding({ api, session, identity, instance, onSaved }: {
       return;
     }
     if (!response?.ok || response.value.state !== "available" ||
-        (response.value.property ?? "padding") !== requested) {
+        ((response.value.property ?? "padding") !== requested || !appearance.validCommandValue(requested,response.value.value))) {
       message(response && !response.ok
         ? response.error.message + " " + response.error.nextAction
         : labels[requested] + " cannot be adjusted safely in this view.");
@@ -345,14 +359,15 @@ export function useLivePadding({ api, session, identity, instance, onSaved }: {
     if (latest.current?.state !== "editing" || uncertainNow.current ||
         pendingNow.current || finishing.current || cancelRequested.current) return;
     setDraft(text);
-    if (!valid(text)) return;
-    const value = Number(text);
+    const value = inputValue(text);
+    if (value===null) return;
     queued.current = { sequence: ++nextSequence.current, value };
     void pump();
   }
   function nudge(amount: number) {
-    const from = valid(draftNow.current) ? Number(draftNow.current) : acknowledgedValue.current;
-    change(String(Math.max(0, Math.min(10000, from + amount))));
+    if(appearance.isAppearance(property.current))return;
+    const from = inputValue(draftNow.current)??acknowledgedValue.current;
+    if(typeof from==="number")change(String(Math.max(0, Math.min(10000, from + amount))));
   }
   async function commit() {
     if (finishing.current) return finishing.current;
@@ -362,11 +377,11 @@ export function useLivePadding({ api, session, identity, instance, onSaved }: {
     const work = (async () => {
       if (mounted.current) showDraining(true);
       // Recovering an acknowledged older draft retains the desired value.
-      if (!queued.current && Number(draftNow.current) !== acknowledgedValue.current)
-        queued.current = { sequence: ++nextSequence.current, value: Number(draftNow.current) };
+      if (!queued.current && inputValue(draftNow.current) !== acknowledgedValue.current)
+        queued.current = { sequence: ++nextSequence.current, value: inputValue(draftNow.current)! };
       await pump();
       if (command.current !== id || cancelRequested.current || uncertainNow.current ||
-          latest.current?.state !== "editing" || Number(draftNow.current) !== acknowledgedValue.current) return;
+          latest.current?.state !== "editing" || inputValue(draftNow.current) !== acknowledgedValue.current) return;
       commitSent.current = true;
       issuedWrite.current = { command: id, intent: "edit", epoch: intentEpoch.current, session };
       setPending("commit");
@@ -550,7 +565,8 @@ export function useLivePadding({ api, session, identity, instance, onSaved }: {
   return {
     supported: !!api.command, result, available, history, draft, error, status,
     property: property.current, pending, locked, editing: editing && !recoveredElsewhere, owner: owner.current,
-    value: valid(draft) ? Number(draft) : acknowledgedValue.current,
+    appearance: appearance.isAppearance(property.current),
+    value: typeof inputValue(draft)==="number"?Number(inputValue(draft)):typeof acknowledgedValue.current==="number"?acknowledgedValue.current:0,
     valid: valid(draft), visible: !!result || !!pending || !!error || uncertain,
     restoring, recoveryRequired,
     cancellable: restoring || (!recoveryRequired && !commitSent.current && !["saving", "verifying", "uncertain"].includes(result?.state ?? "") &&

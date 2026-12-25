@@ -36,7 +36,7 @@ function layoutConstraint(property, data) {
   return {property,min,max,measured,basis,issues};
 }
 function layoutIntent(tool, query) {
-  const names = liveSizeProperties;
+  const names = liveCommandProperties;
   const valueTool = ["assess_layout_change","get_layout_impact","verify_layout"].includes(tool);
   const propertyTool = valueTool || tool === "get_layout_constraints";
   if (!query || typeof query !== "object" || Array.isArray(query) ||
@@ -48,6 +48,7 @@ function layoutIntent(tool, query) {
   if (!["fixed","relative","fill","hug","auto"].includes(strategy) ||
       (strategy !== "fixed" && !["width","height"].includes(query.property)) ||
       (tool === "verify_layout" && strategy !== "fixed")) return null;
+  if(appearance.isAppearance(query.property))return strategy==="fixed"&&appearance.validAppearance(query.property,query.value)?{proposal:{property:query.property,strategy,value:query.value},css:query.value}:null;
   const numeric = strategy === "fixed" || strategy === "relative";
   if (numeric ? !Number.isInteger(query.value) || query.value < 0 ||
       query.value > (strategy === "relative" ? 100 : 10000) : query.value !== undefined) return null;
@@ -68,6 +69,7 @@ function gridAlignment(cell, width, marginStart, marginEnd) {
 const layoutProperties = ["width", "height", "padding", "border-radius"];
 const liveSpacingProperties = ["padding-top","padding-right","padding-bottom","padding-left","padding-inline","padding-block","gap","row-gap","column-gap"];
 const liveSizeProperties = [...layoutProperties,...liveSpacingProperties];
+const liveCommandProperties=[...liveSizeProperties,...appearance.properties];
 const gapProperty = p => ["gap","row-gap","column-gap"].includes(p);
 const spacingMode = node => {const css=getComputedStyle(node);return css.writingMode==="horizontal-tb"&&css.direction==="ltr";};
 const layoutNames = [
@@ -88,6 +90,73 @@ function layoutMeasured(css, property) {
     return values.every(v => v === values[0]) ? values[0] : "";
   }
   return css.getPropertyValue(property);
+}
+// Read actual longhands; a mixed border is not a scalar. Typography and text
+// alignment are restricted to a text leaf to avoid accidental inheriting edits.
+function appearanceObserved(node,property) {
+  const css=getComputedStyle(node);
+  if(property.startsWith("border-")){
+    const key=property.slice(7), sides=["top","right","bottom","left"];
+    if(sides.some(side=>layoutPx(css.getPropertyValue("border-"+side+"-width"))<=0||
+      !["solid","dashed","dotted"].includes(css.getPropertyValue("border-"+side+"-style"))))return null;
+    const values=sides.map(side=>appearance.normalized(property,css.getPropertyValue("border-"+side+"-"+key)));
+    return values[0]!==null&&values.every(v=>v===values[0])?values[0]:null;
+  }
+  return appearance.normalized(property,css.getPropertyValue(property));
+}
+const textAppearance=p=>["text-align","font-family","font-size","font-weight","font-style","line-height","letter-spacing","color"].includes(p);
+const alignmentAppearance=p=>["text-align","justify-self","align-self","align-items","justify-content"].includes(p);
+function appearanceSnapshot(node,property){
+  if(!(node instanceof HTMLElement)||!spacingMode(node)||node.getRootNode()!==document||document.fonts?.status!=="loaded")return null;
+  const css=getComputedStyle(node),parent=node.parentElement,rect=layoutRect(node);
+  if(!rect||rect[2]<=0||rect[3]<=0||!parent||css.visibility!=="visible"||css.display==="contents")return null;
+  // Color transitions are deliberately rejected here even though the sizing
+  // probes tolerate them; a delayed computed match is not evidence.
+  if(css.transitionDuration.split(",").some(d=>Number.parseFloat(d)>0)||css.transitionDelay.split(",").some(d=>Number.parseFloat(d)>0))return null;
+  let geometry=[],owner=null;
+  if(textAppearance(property)){
+    if(node.childElementCount||node.childNodes.length>32||!node.textContent.trim()||node.textContent.length>4096)return null;
+    const range=document.createRange();range.selectNodeContents(node);
+    const boxes=[...range.getClientRects()];
+    if(!boxes.length||boxes.length>64||boxes.some(r=>!Number.isFinite(r.x)||!Number.isFinite(r.y)||!Number.isFinite(r.width)||!Number.isFinite(r.height)))return null;
+    if(property==="text-align"&&(boxes.length!==1||boxes[0].width>=rect[2]-1||!["block","flow-root","list-item"].includes(css.display)))return null;
+    geometry=boxes.map(r=>[r.x,r.y,r.width,r.height]);
+  }
+  if(["justify-self","align-self"].includes(property)){
+    const parentKind=layoutParent(getComputedStyle(parent));
+    if((parentKind!=="grid"&&(property!=="align-self"||parentKind!=="flex"||!layoutGapChildren(parent)))||!spacingMode(parent)||!["static","relative"].includes(css.position))return null;
+    geometry=[rect.slice(0,4)];
+  }
+  if(["align-items","justify-content"].includes(property)){
+    owner=layoutGapChildren(node);
+    if(!owner||owner.kind==="flex"&&!["row","column"].includes(css.flexDirection))return null;
+    geometry=owner.children.map(c=>c.rect.slice(0,4));
+  }
+  if(property==="background-color"&&css.backgroundImage!=="none")return null;
+  const value=appearanceObserved(node,property);
+  return value===null?null:{value,geometry,owner,rect};
+}
+function appearanceImpact(property,before,after){
+  if(!before||!after)return null;
+  if(alignmentAppearance(property)){
+    if(before.geometry.length!==after.geometry.length||before.geometry.some((r,i)=>!layoutSame(r.slice(2,4),after.geometry[i].slice(2,4))))return null;
+    if(!layoutSame(before.rect.slice(2,4),after.rect.slice(2,4)))return null;
+    if(before.owner&&!gapGeometry(before.owner,after.owner))return null;
+  }
+  return {moved:before.geometry.length===after.geometry.length&&before.geometry.some((r,i)=>!layoutSame(r.slice(0,2),after.geometry[i].slice(0,2)))};
+}
+function appearanceFamilySafe(property,before,after){
+  if(!before||!after||before.length!==after.length||after.some(r=>!r))return false;
+  const paint=["color","background-color","border-color","border-style","opacity"].includes(property);
+  return after.every((b,i)=>{const a=before[i];return !!a&&
+    b[4]-b[6]<=Math.max(0,a[4]-a[6])+1&&b[5]-b[7]<=Math.max(0,a[5]-a[7])+1&&(!paint||layoutSame(a,b));});
+}
+function appearanceStamp(node,property){
+  const v=appearanceSnapshot(node,property);
+  return v?JSON.stringify([v.value,v.rect,v.geometry]):null;
+}
+function mountedCommandValue(node,property){
+  return appearance.isAppearance(property)?appearanceObserved(node,property):layoutPx(layoutMeasured(getComputedStyle(node),property));
 }
 function layoutSpecified(node,property) {
   try{
@@ -218,6 +287,8 @@ function layoutProbe(node, view, tool, query, valid, interactionPreview=null) {
   const parent=node.parentElement, css=getComputedStyle(node), parentCSS=getComputedStyle(parent);
   const kind=layoutParent(parentCSS);
   if(liveSpacingProperties.includes(property)&&!spacingMode(node))return {error:"UNSUPPORTED"};
+  const visual=appearance.isAppearance(property), visualBefore=visual?appearanceSnapshot(node,property):null;
+  if(visual&&!visualBefore)return {error:"UNSUPPORTED"};
   const gapBefore=gapProperty(property)?layoutGapChildren(node):null;
   if(gapProperty(property)&&!gapBefore)return {error:"UNSUPPORTED"};
   const sizes=(axis)=> {
@@ -226,7 +297,7 @@ function layoutProbe(node, view, tool, query, valid, interactionPreview=null) {
     return parts.some(v=>v===null)?null:parts.reduce((a,b)=>a+b,0);
   };
   const constraints=(needsProperty?[property]:layoutProperties).map(p=>{
-    const c=layoutConstraint(p,{
+    const c=visual?{property:p,min:null,max:null,measured:node.getBoundingClientRect().width,basis:"dynamic",issues:[]}:layoutConstraint(p,{
       current:layoutMeasured(css,p),min:css.getPropertyValue("min-"+p),
       max:css.getPropertyValue("max-"+p),chrome:sizes(p),
       boxSizing:css.boxSizing,aspectRatio:css.aspectRatio,
@@ -262,14 +333,15 @@ function layoutProbe(node, view, tool, query, valid, interactionPreview=null) {
   report.assessment=result;
   const issue=(name)=>{if(!result.issues.includes(name))result.issues.push(name);};
   const fixed=proposal.strategy==="fixed";
-  if (fixed && constraint.min!==null && (value<constraint.min||value>constraint.max)) issue("clamped");
+  if (!visual && fixed && constraint.min!==null && (value<constraint.min||value>constraint.max)) issue("clamped");
   if (query.context && (interactionPreview?
       interactionPreview!==query.context.kind:!layoutRuleActive(node,query.context))) {
     issue("inactive");issue("unverified");return {value:report};
   }
   if(tool==="verify_layout"){
     result.measurement="observed";
-    if(result.measured===null) issue("unverified");
+    if(visual){result.appearance=visualBefore.value;result.appearanceMoved=false;if(visualBefore.value!==value)issue("clamped");}
+    else if(result.measured===null) issue("unverified");
     else if(Math.abs(result.measured-value)>0.5) issue("clamped");
     return {value:report};
   }
@@ -297,7 +369,7 @@ function layoutProbe(node, view, tool, query, valid, interactionPreview=null) {
   if(familyBefore.some(r=>!r)){issue("unverified");return {value:report};}
   if(before.some(r=>!r)){issue("unverified");return {value:report};}
   const original=Array.from(document.adoptedStyleSheets??[]);
-  let sheet, after, actual=null, appliedCss=null,restored=false, conflict=false, applied=false, failed=false,gapImpact=null;
+  let sheet, after, actual=null, appliedCss=null,restored=false, conflict=false, applied=false, failed=false,gapImpact=null,appearanceAfter=null,visualImpact=null;
   const sameSheets=(a,b)=>a.length===b.length&&a.every((s,i)=>s===b[i]);
   try{
     // A constructed stylesheet avoids changing any authored style attribute
@@ -307,8 +379,8 @@ function layoutProbe(node, view, tool, query, valid, interactionPreview=null) {
     document.adoptedStyleSheets=[...original,sheet];
     applied=true;
     after=[layoutRect(node),layoutRect(parent),...peers.map(layoutRect)];
-    actual=layoutPx(layoutMeasured(getComputedStyle(node),property));
-    appliedCss=layoutSpecified(node,property);
+    if(visual){appearanceAfter=appearanceSnapshot(node,property);visualImpact=appearanceImpact(property,visualBefore,appearanceAfter);actual=appearanceAfter?.rect[2]??null;appliedCss=appearanceAfter?.value??null;if(!visualImpact||!appearanceFamilySafe(property,familyBefore,family.map(layoutRect)))failed=true;}
+    else {actual=layoutPx(layoutMeasured(getComputedStyle(node),property));appliedCss=layoutSpecified(node,property);}
     if(gapBefore){gapImpact=gapGeometry(gapBefore,layoutGapChildren(node));if(!gapImpact)failed=true;}
     if(!fixed&&appliedCss!==intent.css)failed=true;
     if(after.some(r=>!r)||!valid()||family.some(n=>!layoutStable(n))) failed=true;
@@ -329,6 +401,7 @@ function layoutProbe(node, view, tool, query, valid, interactionPreview=null) {
         current.every((r,i)=>layoutSame(r,before[i]))&&
         family.every((n,i)=>n.isConnected&&layoutSame(layoutRect(n),familyBefore[i])&&layoutStable(n))&&
         scrollX===scrollBefore[0]&&scrollY===scrollBefore[1];
+      if(visual){const back=appearanceSnapshot(node,property);restored=restored&&!!back&&back.value===visualBefore.value&&back.geometry.length===visualBefore.geometry.length&&back.geometry.every((r,i)=>layoutSame(r,visualBefore.geometry[i]));}
     }catch{restored=false;}
   }
   if(!restored) return {error:"RESET_FAILED"};
@@ -337,11 +410,13 @@ function layoutProbe(node, view, tool, query, valid, interactionPreview=null) {
   if(gapImpact){result.gapMoved=gapImpact.moved;result.gapResized=gapImpact.resized;}
   if(gapImpact?.resized)issue("clamped");
   // Do not compare a resolved pixel measurement to a percentage or a keyword.
-  if(fixed&&Math.abs(actual-value)>0.5) issue("clamped");
+  if(visual){result.appearance=appearanceAfter.value;result.appearanceMoved=visualImpact.moved;if(appearanceAfter.value!==value||alignmentAppearance(property)&&visualBefore.value!==value&&!visualImpact.moved)issue("clamped");}
+  else if(fixed&&Math.abs(actual-value)>0.5) issue("clamped");
   if(constraint.measured===null && ["padding","border-radius"].includes(property))
     result.issues=result.issues.filter(i=>i!=="unverified");
   result.moved=after.slice(2).filter((r,i)=>!layoutSame(r.slice(0,4),before[i+2].slice(0,4))).length;
   if(result.moved) issue("siblings-moved");
+  if(visual&&alignmentAppearance(property)&&(result.moved||!layoutSame(after[1].slice(0,4),before[1].slice(0,4))))issue("clamped");
   if(!layoutSame(after[1].slice(0,4),before[1].slice(0,4))||result.moved) issue("reflow");
   for(const i of [0,1]){
     if(after[i][4]-after[i][6]>Math.max(0,before[i][4]-before[i][6])+1) issue("overflow-x");
