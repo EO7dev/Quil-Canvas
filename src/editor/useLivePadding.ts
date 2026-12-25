@@ -9,7 +9,7 @@ import type {
 } from "../../contracts/Quil-Engine-Contract";
 
 type Available = Extract<LiveCommandResult, { state: "available" }>;
-type History = { undo: number; redo: number };
+type History = { undo: number; redo: number; undoProperty?: SizeProperty; redoProperty?: SizeProperty };
 type Pending = "capabilities" | "begin" | "commit" | "cancel" | "undo" | "redo" | "status" | "verifyAgain";
 type SizeProperty = "width" | "height" | "padding" | "border-radius";
 const saved = (r?: LiveCommandResult) =>
@@ -74,6 +74,7 @@ export function useLivePadding({ api, session, identity, instance, onSaved }: {
   const selectedInstance = useRef(instance), sessionNow = useRef(session);
   const guestIntent = useRef<SelectionIntent | undefined>(undefined);
   const property = useRef<SizeProperty>("padding");
+  const expectedProperty = useRef<SizeProperty | undefined>(undefined);
   identityNow.current = identity;
   instanceNow.current = instance;
   sessionNow.current = session;
@@ -152,6 +153,16 @@ export function useLivePadding({ api, session, identity, instance, onSaved }: {
         acknowledged.current = nextSequence.current = value.sequence;
       }
     }
+    const reportedProperty = value.property ?? (value.state === "editing" || value.state === "saving" || value.state === "verifying" || saved(value) ? "padding" : undefined);
+    if (expected && expectedProperty.current && reportedProperty && expectedProperty.current !== reportedProperty) {
+      lost(expected, "The adjustment response named a different property.");
+      return false;
+    }
+    if (reportedProperty) expectedProperty.current = reportedProperty;
+    // Recovered and history results belong to the recorded property, not the
+    // inspector selection that happened to be visible before recovery.
+    if (value.property) property.current = value.property;
+    else if (value.state === "editing" || value.state === "saving" || value.state === "verifying" || saved(value)) property.current = "padding";
     latest.current = value;
     show(value);
     showHistory(value.history);
@@ -250,6 +261,7 @@ export function useLivePadding({ api, session, identity, instance, onSaved }: {
     setPending("capabilities");
     message("");
     property.current = requested;
+    expectedProperty.current = undefined;
     const response = await send({ action: "capabilities", instance: target, property: requested, context: { kind: "base" } });
     if (!mounted.current || epoch.current !== token) return;
     setPending(undefined);
@@ -257,7 +269,8 @@ export function useLivePadding({ api, session, identity, instance, onSaved }: {
       message("The selection changed. Select the element and start again.");
       return;
     }
-    if (!response?.ok || response.value.state !== "available") {
+    if (!response?.ok || response.value.state !== "available" ||
+        (response.value.property ?? "padding") !== requested) {
       message(response && !response.ok
         ? response.error.message + " " + response.error.nextAction
         : labels[requested] + " cannot be adjusted safely in this view.");
@@ -282,6 +295,7 @@ export function useLivePadding({ api, session, identity, instance, onSaved }: {
     }
     const id = crypto.randomUUID();
     command.current = id;
+    expectedProperty.current = property.current;
     nextSequence.current = acknowledged.current = 0;
     acknowledgedValue.current = available.value;
     acknowledgedCommand.current = id;
@@ -415,6 +429,8 @@ export function useLivePadding({ api, session, identity, instance, onSaved }: {
     if (pendingNow.current || finishing.current || uncertainNow.current || restorationPending(latest.current) || historyRecovery(latest.current) ||
         ["preparing", "editing", "available", "saving", "verifying", "uncertain"].includes(latest.current?.state ?? "")) return;
     const id = crypto.randomUUID();
+    property.current = (action === "undo" ? history.undoProperty : history.redoProperty) ?? "padding";
+    expectedProperty.current = property.current;
     historyRequest.current = { command: id, epoch: intentEpoch.current, session,
       allowed: ownSaveContinuity.current, restoring: false };
     issuedWrite.current = { command: id, intent: action, epoch: intentEpoch.current, session };
@@ -456,6 +472,7 @@ export function useLivePadding({ api, session, identity, instance, onSaved }: {
       const id = response.value.active ?? response.value.latest;
       if (id) {
         command.current = id;
+        expectedProperty.current = undefined;
         await recover();
       }
     });
