@@ -780,3 +780,195 @@ test("M06 Interact mode refusal survives an overlapping background rescan withou
   if(indexed.error)throw indexed.error;
   assert.equal(indexed.value.ok,true,JSON.stringify(indexed.value));
 });
+
+
+// M07b runs against a real independently served React app, not a mock of the
+// command host. Fixed grid tracks isolate each authored element's geometry.
+const sizingMain = 'import React from "react";import {createRoot} from "react-dom/client";import "./app.css";createRoot(document.getElementById("root")).render(<main style={{display:"grid",gridTemplateColumns:"190px 190px",alignItems:"start",gap:12}}><article style={{width:160,height:96,borderRadius:8,padding:16}}>One</article><article style={{width:140,height:80,borderRadius:4,padding:8}}>Two</article></main>)';
+const sizing = [
+  {property:"width",name:"width",key:"width",source:"width",initial:160,next:168,sibling:140},
+  {property:"height",name:"height",key:"height",source:"height",initial:96,next:104,sibling:80},
+  {property:"border-radius",name:"radius",key:"borderTopLeftRadius",source:"borderRadius",initial:8,next:12,sibling:4},
+];
+async function openSizing(app, item) {
+  await selectCurrent(app,0);
+  await app.live.getByLabel("Size property").selectOption(item.property);
+  const available = await responseFor(app,"capabilities",()=>app.button("Adjust "+item.name+" live").click());
+  assert.equal(available.state,"available",JSON.stringify(available));
+  assert.equal(available.property,item.property);
+  assert.equal(available.value,item.initial);
+  const panel = app.live.getByRole("region",{name:"Live "+item.name+" adjustment"});
+  const started = await responseFor(app,"begin",()=>panel.getByRole("button",{name:"This instance",exact:true}).click());
+  assert.equal(started.state,"editing",JSON.stringify(started));
+  assert.equal(started.property,item.property);
+  const field = panel.getByLabel("Live "+item.name+" in pixels");
+  await field.waitFor();
+  return {panel,field,started};
+}
+async function sizingRendered(app,item,value) {
+  const frame=app.page.frames().find(f=>f!==app.page.mainFrame()&&f.url().startsWith(app.origin));
+  assert.ok(frame);
+  await frame.waitForFunction(({property,value,sibling})=>{
+    const nodes=[...document.querySelectorAll("article")];
+    return nodes.length===2 && getComputedStyle(nodes[0]).getPropertyValue(property)===value+"px" &&
+      getComputedStyle(nodes[1]).getPropertyValue(property)===sibling+"px";
+  },{property:item.property,value,sibling:item.sibling});
+}
+async function reloadSizing(app,item,value) {
+  const page=await app.page.context().browser().newPage();
+  try {
+    await page.goto(app.origin+"/");
+    await page.locator("article").first().waitFor();
+    assert.deepEqual(await page.locator("article").evaluateAll((nodes,property)=>nodes.map(node=>getComputedStyle(node).getPropertyValue(property)),item.property),[value+"px",item.sibling+"px"]);
+  } finally { await page.close(); }
+}
+async function sizingHistory(app,action,item,expected) {
+  await selectCurrent(app,0);
+  const label=action==="undo"?"Undo ":"Redo ";
+  const reply=await responseFor(app,action,()=>app.button(label+item.name+" adjustment").click());
+  const result=await settled(app,reply.command);
+  assert.equal(result.state,"verified",JSON.stringify(result));
+  assert.equal(result.property,item.property);
+  assert.equal(result.check.property,item.property);
+  assert.equal(await app.read(),expected);
+  await reloadSizing(app,item,action==="undo"?item.initial:item.next);
+}
+for (const item of sizing) test("M07b "+item.name+" previews, cancels, saves once, reloads and undoes exactly", {timeout:120000},async t=>{
+  const app=await setup(t,sizingMain,{},0);
+  let {panel,field,started}=await openSizing(app,item);
+  await field.press("ArrowUp");
+  await sizingRendered(app,item,item.initial+1);
+  assert.equal(await app.read(),sizingMain);
+  assert.equal((await journal(app)).length,0);
+  await field.press("Escape");
+  const cancelled=await settled(app,started.command);
+  assert.equal(cancelled.state,"unchanged",JSON.stringify(cancelled));
+  assert.equal(cancelled.reason,"cancel");
+  await sizingRendered(app,item,item.initial);
+  assert.equal(await app.read(),sizingMain);
+  assert.equal((await journal(app)).length,0);
+
+  ({panel,field,started}=await openSizing(app,item));
+  await field.fill(String(item.next));
+  await sizingRendered(app,item,item.next);
+  assert.equal(await app.read(),sizingMain);
+  await panel.getByRole("button",{name:"Apply "+item.name,exact:true}).click();
+  const saved=await settled(app,started.command);
+  assert.equal(saved.state,"verified",JSON.stringify(saved));
+  assert.equal(saved.property,item.property);
+  assert.equal(saved.check.property,item.property);
+  assert.equal(saved.check.value,item.next);
+  const expected=sizingMain.replace(item.source+":"+item.initial,item.source+":"+item.next);
+  assert.equal(await app.read(),expected);
+  assert.equal((await journal(app)).length,1);
+  await reloadSizing(app,item,item.next);
+  const commits=app.commands.filter(q=>q.payload.action==="commit");
+  assert.equal(commits.length,1);
+  const duplicate=await app.rpc(commits[0].payload);
+  assert.equal(duplicate.ok,true);
+  assert.equal(duplicate.value.receipt.transaction,saved.receipt.transaction);
+  assert.equal((await journal(app)).length,1);
+  await sizingHistory(app,"undo",item,sizingMain);
+  await sizingHistory(app,"redo",item,expected);
+  assert.equal((await journal(app)).length,3);
+  assert.deepEqual(app.errors,[]);
+});
+
+test("M07b mixed-property history replays the correct property and exact source in LIFO order",{timeout:180000},async t=>{
+  const app=await setup(t,sizingMain,{},0);
+  let source=sizingMain;
+  const revisions=[source];
+  for (const item of sizing) {
+    const {panel,field,started}=await openSizing(app,item);
+    await field.fill(String(item.next));
+    await sizingRendered(app,item,item.next);
+    assert.equal(await app.read(),source);
+    await panel.getByRole("button",{name:"Apply "+item.name,exact:true}).click();
+    const saved=await settled(app,started.command);
+    assert.equal(saved.state,"verified",JSON.stringify(saved));
+    assert.equal(saved.property,item.property);
+    source=source.replace(item.source+":"+item.initial,item.source+":"+item.next);
+    assert.equal(await app.read(),source);
+    revisions.push(source);
+  }
+  for (let i=sizing.length-1;i>=0;i--) await sizingHistory(app,"undo",sizing[i],revisions[i]);
+  for (let i=0;i<sizing.length;i++) await sizingHistory(app,"redo",sizing[i],revisions[i+1]);
+  assert.deepEqual(await history(app),{undo:3,redo:0,undoProperty:"border-radius"});
+  assert.equal((await journal(app)).length,9);
+  assert.deepEqual(app.errors,[]);
+});
+
+test("M07b a non-padding external edit during preview retains the new bytes and no history",{timeout:90000},async t=>{
+  const item=sizing[0],app=await setup(t,sizingMain,{},0);
+  const {field,started,panel}=await openSizing(app,item);
+  await field.fill(String(item.next));
+  await sizingRendered(app,item,item.next);
+  const external=sizingMain+"\n// concurrent source work";
+  await app.f.write("main.jsx",external);
+  await panel.getByRole("alert").waitFor();
+  const result=await settled(app,started.command);
+  assert.ok(["rejected","unchanged"].includes(result.state),JSON.stringify(result));
+  assert.equal(await app.read(),external);
+  assert.deepEqual(await history(app),{undo:0,redo:0});
+  assert.equal((await journal(app)).length,0);
+  assert.equal(await panel.getByText(/Saved width/).count(),0);
+  assert.deepEqual(app.errors,[]);
+});
+
+
+test("M07b a lost radius commit response and host restart preserve the original receipt and property",{timeout:150000},async t=>{
+  const item=sizing[2],app=await setup(t,sizingMain,{},0);
+  const {field,started,panel}=await openSizing(app,item);
+  await field.fill(String(item.next));
+  await sizingRendered(app,item,item.next);
+  let receipt, dropped=false;
+  const gate=Promise.withResolvers();
+  t.after(()=>gate.resolve());
+  await app.page.route("**/rpc",async route=>{
+    const req=commandRequest(route.request());
+    if (req?.payload.action==="commit"&&!dropped) {
+      dropped=true;
+      const response=await route.fetch();
+      const data=await response.json();
+      assert.equal(data.ok,true,JSON.stringify(data));
+      assert.equal(data.value.property,item.property);
+      receipt=data.value.receipt;
+      await route.abort("failed");
+    } else if(req?.payload.action==="status"&&dropped) {
+      await gate.promise;
+      await route.continue();
+    } else await route.continue();
+  });
+  await panel.getByRole("button",{name:"Apply radius",exact:true}).click();
+  await panel.getByText("Adjustment outcome unknown. Check status before continuing.",{exact:true}).waitFor();
+  const expected=sizingMain.replace("borderRadius:8","borderRadius:12");
+  assert.equal(await app.read(),expected);
+  gate.resolve();
+  const recovered=await settled(app,started.command);
+  assert.equal(recovered.receipt.transaction,receipt.transaction);
+  assert.equal(recovered.property,item.property);
+  assert.equal(app.commands.filter(q=>q.payload.action==="commit").length,1);
+  assert.equal((await journal(app)).length,1);
+  await app.page.unroute("**/rpc");
+  await app.page.close();
+  await app.runtime.stop();
+
+  const fresh=await studio(t,app.f.root,{state:app.state});
+  const historyResponse=fresh.page.waitForResponse(r=>commandRequest(r.request())?.payload.action==="history");
+  await fresh.launch();
+  const historyData=await (await historyResponse).json();
+  assert.equal(historyData.ok,true);
+  assert.equal(historyData.value.latest,started.command);
+  assert.deepEqual(historyData.value.history,{undo:1,redo:0,undoProperty:"border-radius"});
+  const recoveredPanel=fresh.live.getByRole("region",{name:"Live radius adjustment"});
+  await recoveredPanel.getByText(/Saved radius/).waitFor();
+  assert.equal(await app.read(),expected);
+  await fresh.live.getByRole("button",{name:"Edit",exact:true}).click();
+  await fresh.frame.locator("article").first().click();
+  const reply=await responseFor(fresh,"undo",()=>fresh.button("Undo radius adjustment").click());
+  assert.equal(reply.state,"verified",JSON.stringify(reply));
+  assert.equal(reply.property,item.property);
+  assert.equal(await app.read(),sizingMain);
+  assert.equal((await journal(app)).length,2);
+  assert.deepEqual(fresh.errors,[]);
+});
