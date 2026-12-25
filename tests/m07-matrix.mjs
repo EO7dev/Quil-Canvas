@@ -110,7 +110,10 @@ async function setup(t,files){
  t.after(()=>rm(state,{recursive:true,force:true}));
  const app=await studio(t,f.root,{state});
  app.page.setDefaultTimeout(35000);
- await app.runtime.agent("connect");await app.launch();
+ // Next requires agent coordination; wait for a selected workspace first.
+ await app.button("Review dev").waitFor();
+ if(framework!=="vite")await app.runtime.agent("connect");
+ await app.launch();
  await app.frame.locator("#target").waitFor();
  const viewport=app.live.getByLabel("Viewport width");
  await viewport.fill(String(width));
