@@ -102,7 +102,7 @@ function appearanceObserved(node,property) {
     const values=sides.map(side=>appearance.normalized(property,css.getPropertyValue("border-"+side+"-"+key)));
     return values[0]!==null&&values.every(v=>v===values[0])?values[0]:null;
   }
-  return appearance.normalized(property,css.getPropertyValue(property));
+  return appearance.observed(property,css.getPropertyValue(property));
 }
 const textAppearance=p=>["text-align","font-family","font-size","font-weight","font-style","line-height","letter-spacing","color"].includes(p);
 const alignmentAppearance=p=>["text-align","justify-self","align-self","align-items","justify-content"].includes(p);

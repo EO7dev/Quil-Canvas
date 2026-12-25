@@ -41,6 +41,10 @@ export function appearanceDefinitions() {
     }
     return null;
   }
+  // CSS Text defines a resolved getComputedStyle value of normal for zero tracking.
+  // Only the observed representation is normalized; source still needs an
+  // existing explicit fixed-pixel literal and input is strict pixel intent.
+  const observed=(property,raw)=>property==="letter-spacing"&&raw==="normal"?"0px":normalized(property,raw);
   const validAppearance = (property,value) => typeof value==="string"&&normalized(property,value)===value;
   const validCommandValue = (property,value) => isAppearance(property)?validAppearance(property,value):
     Number.isSafeInteger(value)&&value>=0&&value<=10000;
@@ -84,6 +88,6 @@ export function appearanceDefinitions() {
   }
   const options=property=>Object.hasOwn(keywords,property)?[...keywords[property]]:property==="font-weight"?["100","200","300","400","500","600","700","800","900"]:[];
   const hint=property=>colors.includes(property)?"Opaque hexadecimal color, e.g. #335577.":Object.hasOwn(pixelRanges,property)?pixelRanges[property].join("–")+" whole pixels; include px.":property==="opacity"?"0.1–1 in tenths.":options(property).join(", ")+".";
-  return {properties,isAppearance,normalized,validAppearance,validCommandValue,anyAppearance,commandCss,related,sourceValue,jsxValue,input,options,hint};
+  return {properties,isAppearance,normalized,observed,validAppearance,validCommandValue,anyAppearance,commandCss,related,sourceValue,jsxValue,input,options,hint};
 }
 export const appearance=appearanceDefinitions();

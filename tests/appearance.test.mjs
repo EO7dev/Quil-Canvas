@@ -16,6 +16,9 @@ test("M07d property-specific finite literal grammar is shared and rejects CSS in
     for(const p of appearance.properties)assert.equal(appearance.validAppearance(p,bad),false,p+":"+String(bad));
   }
   assert.equal(appearance.normalized("color","rgb(17, 34, 51)"),"#112233");
+  assert.equal(appearance.observed("letter-spacing","normal"),"0px");
+  assert.equal(appearance.sourceValue("letter-spacing","normal",false),null);
+  assert.equal(appearance.validAppearance("letter-spacing","normal"),false);
   assert.equal(appearance.normalized("color","rgb(256, 0, 0)"),null);
   assert.equal(appearance.validAppearance("color","center"),false);
   assert.equal(appearance.validCommandValue("padding","20px"),false);

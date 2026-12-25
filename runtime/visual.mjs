@@ -59,7 +59,7 @@ const evidence = z.strictObject({
   activeStates:z.array(z.enum(["hover","focus","focus-visible","active","disabled"])).max(5),
   interactionPreview:z.strictObject({kind:z.enum(["hover","focus","focus-visible","active","disabled"]),
     token:id,file:id,revision:digest,authored:z.boolean()}).nullable().optional(),
-}).refine(v=>isGap(v.property)===!!v.gapOwner && isSpacingProperty(v.property)===!!v.spacingMode);
+}).refine(v=>isGap(v.property)===!!v.gapOwner && isSpacingProperty(v.property)===!!v.spacingMode&&(!appearance.isAppearance(v.property)||appearance.validAppearance(v.property,v.current)));
 export const visualPreflightSchema=z.strictObject({
   proof:evidence,
   report:layoutReport,
@@ -95,8 +95,11 @@ export function layoutWriteRefusal(report,proof,property,value,strategy) {
     if(!matchesCommandProperty(proof,property)||!appearance.validAppearance(property,proof.current)||report.constraints.length!==1||c?.property!==property||
       report.confidence==="unstable"||report.confidence==="approximate"||report.identity==="uncertain"||a?.measurement!=="simulated"||a.measured===null||
       a.issues.includes("unverified")||a.issues.includes("incomplete")||!appearance.validAppearance(property,a.appearance)||typeof a.appearanceMoved!=="boolean")return "UNVERIFIED";
+    const aligns=["text-align","justify-self","align-self","align-items","justify-content"].includes(property);
+    const paint=["color","background-color","border-color","border-style","opacity"].includes(property);
+    if(property==="justify-self"&&report.parentLayout!=="grid"||property==="align-self"&&!(report.parentLayout==="grid"||report.parentLayout==="flex"&&report.flex?.wrap==="nowrap"))return "UNSUPPORTED";
     return a.appearance!==value||a.appliedCss!==value||a.issues.some(i=>["clamped","overflow-x","overflow-y"].includes(i))||
-      (["text-align","justify-self","align-self","align-items","justify-content"].includes(property)&&proof.current!==value&&!a.appearanceMoved)?"UNSAFE_LAYOUT":null;
+      (aligns&&proof.current!==value&&!a.appearanceMoved)||((aligns||paint)&&(a.moved!==0||Math.abs(a.measured-report.box.width)>0.5||a.issues.includes("reflow")))?"UNSAFE_LAYOUT":null;
   }
   if(isGap(property)&&(!proof.gapOwner||!report.gapOwner||proof.gapOwner.kind!==report.gapOwner.kind||
     proof.gapOwner.children!==report.gapOwner.children||a?.gapResized===undefined||a?.gapMoved===undefined))return "UNVERIFIED";

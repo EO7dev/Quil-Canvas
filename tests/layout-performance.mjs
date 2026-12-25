@@ -4,6 +4,7 @@ import {readFile,mkdir,writeFile} from "node:fs/promises";
 import {dirname} from "node:path";
 import {cpus,platform,arch} from "node:os";
 import {fixture,studio} from "./live-support.mjs";
+import {appearanceDefinitions} from "../src/engine/commands/appearance.mjs";
 const p95=values=>[...values].sort((a,b)=>a-b)[Math.ceil(values.length*0.95)-1];
 test("M05 actual browser and full host assessment benchmark on 10,000 elements",{timeout:180000},async t=>{
   const f=await fixture(t);
@@ -35,7 +36,7 @@ createRoot(document.getElementById("root")).render(<main><section><article style
   try{
     await bench.route("http://127.0.0.1:4321/",r=>r.fulfill({contentType:"text/html",body:"<main><section style='display:flex;width:400px'><article style='width:100px;flex:none'>Card</article><aside>Peer</aside></section><div id='large'></div></main>"}));
     await bench.goto("http://127.0.0.1:4321/");
-    await bench.addScriptTag({content:code});
+    await bench.addScriptTag({content:"const appearance=("+appearanceDefinitions.toString()+")();\n"+code});
     local=await bench.evaluate(()=>{
       document.querySelector("#large").innerHTML="<span>row</span>".repeat(10000);
       const el=document.querySelector("article"),parent=el.parentElement,ids=new WeakMap();

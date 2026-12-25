@@ -1243,7 +1243,8 @@ async function openAppearance(app,item,{container=false,scope="This instance"}={
 async function appearanceRendered(app,item,value,selector="article"){
   await currentFrame(app).waitForFunction(({property,raw,selector})=>{
     const node=document.querySelector(selector),sibling=document.querySelectorAll("article")[1];
-    return !!node&&getComputedStyle(node).getPropertyValue(property)===raw&&
+    const rendered=node&&getComputedStyle(node).getPropertyValue(property);
+    return !!node&&(rendered===raw||(property==="letter-spacing"&&raw==="0px"&&rendered==="normal"))&&
       !!sibling&&getComputedStyle(sibling).color==="rgb(68, 85, 102)"&&getComputedStyle(sibling).fontSize==="14px";
   },{property:item.property,raw:computedAppearance(value),selector});
 }
@@ -1259,12 +1260,16 @@ for(const item of appearanceCases)test("M07d "+item.name+" uses a typed preview,
   const app=await setup(t,appearanceJSX,{"app.css":appearanceCSS},0);
   const a=await openAppearance(app,item);
   const positionBefore=await appearancePosition(app,item);
+  const trackingWidth=()=>currentFrame(app).evaluate(()=>{const range=document.createRange();range.selectNodeContents(document.querySelector("article"));return range.getBoundingClientRect().width;});
+  const beforeTracking=item.property==="letter-spacing"?await trackingWidth():null;
   await a.field.fill(item.next);await appearanceRendered(app,item,item.next);
   if(["text-align","justify-self","align-self"].includes(item.property))
     assert.notDeepEqual(await appearancePosition(app,item),positionBefore);
+  if(item.property==="letter-spacing")assert.ok(await trackingWidth()>beforeTracking,"positive tracking must widen the measured text");
   assert.equal(await app.read(),appearanceJSX);assert.equal((await journal(app)).length,0);
   await a.field.press("Escape");assert.equal((await settled(app,a.started.command)).state,"unchanged");
   await appearanceRendered(app,item,item.initial);assert.equal(await app.read(),appearanceJSX);
+  if(item.property==="letter-spacing")assert.equal(await trackingWidth(),beforeTracking);
   const b=await openAppearance(app,item);
   await b.field.fill(item.next);await appearanceRendered(app,item,item.next);
   await b.panel.getByRole("button",{name:"Apply "+item.name,exact:true}).click();
@@ -1324,9 +1329,9 @@ test("M07d direct CSS Module color edits require explicit shared scope and prese
   assert.deepEqual(app.errors,[]);
 });
 test("M07d inherited/dynamic and overlapping appearance declarations are refusals",{timeout:120000},async t=>{
-  const source=appearanceJSX.replace('import "./app.css";','import "./app.css";const tone="#112233";').replace('color:"#112233"','color:tone').replace('borderColor:"#334455"','borderColor:"#334455",borderTopColor:"#334455"').replace('fontFamily:"sans-serif",','').replace('display:"grid"','display:"flex"');
+  const source=appearanceJSX.replace('import "./app.css";','import "./app.css";const tone="#112233";').replace('color:"#112233"','color:tone').replace('borderColor:"#334455"','borderColor:"#334455",borderTopColor:"#334455"').replace('fontFamily:"sans-serif",','').replace('letterSpacing:"0px"','letterSpacing:"normal"').replace('display:"grid"','display:"flex"');
   const app=await setup(t,source,{"app.css":appearanceCSS},0);
-  for(const item of appearanceCases.filter(x=>["color","font-family","border-color","justify-self"].includes(x.property))){
+  for(const item of appearanceCases.filter(x=>["color","font-family","border-color","justify-self","letter-spacing"].includes(x.property))){
     await selectCurrent(app,0);await app.live.getByLabel("Size property").selectOption(item.property);
     const pending=app.page.waitForResponse(r=>commandRequest(r.request())?.payload.action==="capabilities");
     await app.button("Adjust "+item.name+" live").click();const response=await (await pending).json();
