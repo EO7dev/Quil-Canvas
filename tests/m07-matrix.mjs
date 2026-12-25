@@ -58,7 +58,7 @@ const gap=p=>["gap","row-gap","column-gap"].includes(p);
 const rgb=s=>typeof s==="string"&&s.startsWith("#")?"rgb("+[1,3,5].map(i=>parseInt(s.slice(i,i+2),16)).join(", ")+")":s;
 const literal=(p,v)=>["width","height","padding","border-radius","font-size","border-width"].includes(p)&&/^\d+px$/.test(v)?String(parseInt(v,10)):JSON.stringify(v);
 const readSet=async(root,files)=>Object.fromEntries(await Promise.all(files.map(async f=>[f,await readFile(join(root,f),"utf8")])));
-function source(item){
+function source(item,{wrapped=false}={}){
  const {property:p,decl,old,modified}=item, group=container(p), isText=p==="text";
  const base=group?{"box-sizing":"border-box",width:"300px",height:gap(p)?"190px":"120px",display:gap(p)?"grid":"flex",...(gap(p)?{"grid-template-columns":"100px 100px","grid-template-rows":"70px 70px"}:{"flex-wrap":"nowrap"})}
  : {"box-sizing":"border-box",width:"120px",height:"76px","font-family":"sans-serif","font-size":"16px","font-weight":"400","font-style":"normal","line-height":"24px","letter-spacing":"0px","text-align":"left","justify-self":"start","align-self":"start",color:"#112233","background-color":"#8899aa","border-color":"#334455","border-width":"2px","border-style":"solid",opacity:"0.8",padding:"8px","border-radius":"6px"};
@@ -67,7 +67,8 @@ function source(item){
  const asCSS=Object.entries(base).map(([k,v])=>k+":"+v+";").join("");
  const attr=cssModule?"className={styles.target}":"style={{"+asJSX+"}}";
  const kid='<article style={{width:80,height:60,flexShrink:0}}>One</article>';
- const target=group?'<section id="target" '+attr+'>'+kid.repeat(gap(p)?4:2)+'</section>':'<article id="target" '+attr+'>Ready &amp; chosen</article>';
+ const copy=p==='text-align'&&!wrapped?'One':'Ready &amp; chosen';
+ const target=group?'<section id="target" '+attr+'>'+kid.repeat(gap(p)?4:2)+'</section>':'<article id="target" '+attr+'>'+copy+'</article>';
  const peer='<aside id="peer" style={{width:80,height:50,color:"#445566",fontSize:14}}>Peer unchanged</aside>';
  const main=(content)=>'<main style={{'+(group?'width:320':'display:"grid",width:320,gridTemplateColumns:"180px 140px",gridTemplateRows:"120px"')+'}}>'+content+peer+'</main>';
  const targetCode='import React from "react";'+(cssModule?'import styles from "./target.module.css";':'')+'export function Target(){return '+target+'}';
@@ -152,18 +153,30 @@ async function settled(app,id){
 }
 const frame=app=>{const f=app.page.frames().find(x=>x!==app.page.mainFrame()&&x.url().startsWith(app.origin));assert.ok(f);return f;};
 async function select(app,item){
- await app.live.getByText("Live",{exact:true}).waitFor();
- const edit=app.live.getByRole("button",{name:"Edit",exact:true});if(await edit.count())await edit.click();
- const nav=app.live.getByRole("navigation",{name:"Element hierarchy"});
- if(container(item.property)){
-   await app.frame.locator("#target article").first().click();
-   await nav.locator("strong").filter({hasText:/^article$/}).waitFor();
-   await nav.getByRole("button",{name:"section",exact:true}).click();
-   await nav.locator("strong").filter({hasText:/^section$/}).waitFor();
- }else {
-   await app.frame.locator("#target").first().click();
-   await nav.locator("strong").filter({hasText:/^article$/}).waitFor();
- }
+ // Selection is read-only. Next HMR can replace the document between
+ // observing Live and clicking a source marker; reacquire it, never retry a write.
+ const deadline=Date.now()+35000;let last;
+ do{
+  try{
+   await app.live.getByText("Live",{exact:true}).waitFor({timeout:2500});
+   const edit=app.live.getByRole("button",{name:"Edit",exact:true});if(await edit.count())await edit.click({timeout:2500});
+   const nav=app.live.getByRole("navigation",{name:"Element hierarchy"});
+   if(container(item.property)){
+     await app.frame.locator("#target article").first().click({timeout:2500});
+     await nav.locator("strong").filter({hasText:/^article$/}).waitFor({timeout:2500});
+     await nav.getByRole("button",{name:"section",exact:true}).click({timeout:2500});
+     await nav.locator("strong").filter({hasText:/^section$/}).waitFor({timeout:2500});
+   }else {
+     await app.frame.locator("#target").first().click({timeout:2500});
+     await nav.locator("strong").filter({hasText:/^article$/}).waitFor({timeout:2500});
+   }
+   return;
+  }catch(e){
+   if(!/Timeout|navigation|detached|Execution context was destroyed/.test(e.message))throw e;
+   last=e.message;await app.page.waitForTimeout(150);
+  }
+ }while(Date.now()<deadline);
+ assert.fail("Could not reacquire live selection: "+last);
 }
 async function open(app,item,scope=scopeLabel){
  await select(app,item);
@@ -173,6 +186,7 @@ async function open(app,item,scope=scopeLabel){
  assert.equal(cap.property??"padding",item.property);
  assert.equal(cap.value,item.initial);
  assert.ok(cap.scopes.includes(profile==="module"?"global":profile),JSON.stringify(cap));
+ if(profile==="instance"&&(appearance.isTyped(item.property)||!["width","height","padding","border-radius"].includes(item.property)))assert.deepEqual(cap.scopes,["instance"],"no implicit page or global scope");
  if(profile==="module"||profile==="global"&&appearance.isTyped(item.property))
    assert.deepEqual(cap.scopes,["global"],"no invented local override");
  const panel=app.live.getByRole("region",{name:"Live "+item.name+" adjustment"});
@@ -189,7 +203,7 @@ function browserSample({property:p,expected,peer}){
  const children=[...el.children].map(c=>({w:c.getBoundingClientRect().width,h:c.getBoundingClientRect().height}));
  const pos=p==="text-align"?(()=>{const r=document.createRange();r.selectNodeContents(el);const b=r.getBoundingClientRect();return [b.x,b.y]})():["align-items","justify-content","gap","row-gap","column-gap"].includes(p)?[...el.children].flatMap(c=>{const b=c.getBoundingClientRect();return [b.x,b.y]}):[el.getBoundingClientRect().x,el.getBoundingClientRect().y];
  const match=actual===expected||(p==="letter-spacing"&&expected==="0px"&&actual==="normal");
- return {match,actual,peer:peerActual,peerMatches:JSON.stringify(peerActual)===JSON.stringify(peer),children,pos,viewport:innerWidth};
+ return {match,actual,visible:css.visibility==='visible'&&el.getBoundingClientRect().width>0&&el.getBoundingClientRect().height>0,peer:peerActual,peerMatches:JSON.stringify(peerActual)===JSON.stringify(peer),children,pos,viewport:innerWidth};
 }
 const expectedValue=(item,v)=>typeof v==="number"?v+"px":rgb(v);
 const peer=["Peer unchanged","rgb(68, 85, 102)","14px",80,50];
@@ -206,9 +220,19 @@ async function observed(app,item,v){
 async function independent(app,item,v,route="/"){
  const p=await app.page.context().browser().newPage({viewport:{width,height:900}});
  try{
-   await p.goto(app.origin+route);await p.locator("#target").first().waitFor({timeout:35000});
-   const s=await p.evaluate(browserSample,{property:item.property,expected:expectedValue(item,v),peer});
-   assert.ok(s?.match&&s.peerMatches&&s.viewport===width,JSON.stringify(s));
+   await p.goto(app.origin+route);
+   const deadline=Date.now()+35000;let sample,lastNavigation;
+   do{
+     try{
+       sample=await p.evaluate(browserSample,{property:item.property,expected:expectedValue(item,v),peer});
+       if(sample?.match&&sample.peerMatches&&sample.viewport===width&&sample.visible)return;
+     }catch(e){
+       if(!/navigation|detached|Execution context was destroyed/.test(e.message))throw e;
+       lastNavigation=e.message;
+     }
+     await p.waitForTimeout(100);
+   }while(Date.now()<deadline);
+   assert.fail(JSON.stringify({route,expected:expectedValue(item,v),sample,lastNavigation}));
  }finally{await p.close();}
 }
 async function history(app,item,action,expected){
@@ -221,7 +245,14 @@ async function history(app,item,action,expected){
 if(profile!=="page")for(const item of cases)test([framework,width,profile,item.property].join(" / "),{timeout:240000},async t=>{
  const spec=source(item),app=await setup(t,spec.files);
  const before=await observed(app,item,item.initial);
- let a=await open(app,item);
+ let a;
+ try{a=await open(app,item);}catch(e){
+   // Failed capability attempts must not produce a source change or journal.
+   assert.deepEqual(await app.read(),spec.files);
+   assert.equal(await app.journal(),0);
+   console.log("capability refusal preserved exact source and empty journal",framework,width,profile,item.property);
+   throw e;
+ }
  await a.field.fill(String(item.next));
  const draft=await observed(app,item,item.next);
  if(allAlignment.includes(item.property)||gap(item.property))assert.notDeepEqual(draft.pos,before.pos,"must actually move");
@@ -262,9 +293,20 @@ if(profile==="page")for(const item of cases.filter(x=>["width","height","padding
  assert.notEqual(expected[entry],files[entry]);
  const app=await setup(t,files);
  async function selected(){
-   await app.live.getByText("Live",{exact:true}).waitFor();const edit=app.live.getByRole("button",{name:"Edit",exact:true});if(await edit.count())await edit.click();
-   await app.frame.locator("article").nth(1).click();
-   await app.live.getByRole("navigation",{name:"Element hierarchy"}).locator("strong").filter({hasText:/^article$/}).waitFor();
+   const deadline=Date.now()+35000;let last;
+   do{
+    try{
+      await app.live.getByText("Live",{exact:true}).waitFor({timeout:2500});
+      const edit=app.live.getByRole("button",{name:"Edit",exact:true});if(await edit.count())await edit.click({timeout:2500});
+      await app.frame.locator("article").nth(1).click({timeout:2500});
+      await app.live.getByRole("navigation",{name:"Element hierarchy"}).locator("strong").filter({hasText:/^article$/}).waitFor({timeout:2500});
+      return;
+    }catch(e){
+      if(!/Timeout|navigation|detached|Execution context was destroyed/.test(e.message))throw e;
+      last=e.message;await app.page.waitForTimeout(150);
+    }
+   }while(Date.now()<deadline);
+   assert.fail("Could not reacquire the second mounted card: "+last);
  }
  async function start(){
    await selected();await app.live.getByLabel("Size property").selectOption(item.property);
@@ -280,7 +322,21 @@ if(profile==="page")for(const item of cases.filter(x=>["width","height","padding
  }
  async function fresh(route,values){
    const p=await app.page.context().browser().newPage({viewport:{width,height:900}});
-   try{await p.goto(app.origin+route);await p.locator("article").first().waitFor({timeout:35000});assert.deepEqual(await p.locator("article").evaluateAll((els,prop)=>els.map(e=>getComputedStyle(e).getPropertyValue(prop)),item.property),values.map(v=>v+"px"));}finally{await p.close();}
+   try{
+    await p.goto(app.origin+route);
+    const deadline=Date.now()+35000,expected=values.map(v=>v+"px");let sample,lastNavigation;
+    do{
+      try{
+       sample=await p.evaluate(prop=>({width:innerWidth,items:[...document.querySelectorAll("article")].map(e=>{const css=getComputedStyle(e),r=e.getBoundingClientRect();return {value:css.getPropertyValue(prop),visible:css.visibility==="visible"&&r.width>0&&r.height>0};})}),item.property);
+       if(sample.width===width&&sample.items.length===expected.length&&sample.items.every((x,i)=>x.visible&&x.value===expected[i]))return;
+      }catch(e){
+       if(!/navigation|detached|Execution context was destroyed/.test(e.message))throw e;
+       lastNavigation=e.message;
+      }
+      await p.waitForTimeout(100);
+    }while(Date.now()<deadline);
+    assert.fail(JSON.stringify({route,expected,sample,lastNavigation}));
+   }finally{await p.close();}
  }
  let a=await start();await a.field.fill(String(next));await rendered([initial,next,other]);
  assert.deepEqual(await app.read(),files);assert.equal(await app.journal(),0);
@@ -295,8 +351,23 @@ if(profile==="page")for(const item of cases.filter(x=>["width","height","padding
  for(const [action,source,values] of [["undo",files,[initial,initial,other]],["redo",expected,[next,next,other]]]){
   await selected();const r=await response(app,action,()=>app.button((action==="undo"?"Undo ":"Redo ")+item.name+" adjustment").click());
   const result=await settled(app,r.command);assert.ok(["verified","saved-unverified"].includes(result.state),JSON.stringify(result));assert.equal(result.property??"padding",item.property);
+  console.log("page scope "+action+" receipt state",item.property,result.state);
   assert.deepEqual(await app.read(),source);await fresh("/",values);await fresh("/other",[initial]);
  }
  assert.equal(app.commands.filter(x=>x.payload.action==="commit").length,1);
  assert.equal(await app.journal(),3);assert.deepEqual(app.errors,[]);
+});
+
+// A wrapped line is not supported by the current bounded text-align model.
+// Preserve it as a refusal test, rather than deleting the original negative.
+if(profile!=="page")test([framework,width,profile,"wrapped text alignment is refused without writes"].join(" / "),{timeout:180000},async t=>{
+ const item=cases.find(x=>x.property==="text-align"),spec=source(item,{wrapped:true}),app=await setup(t,spec.files);
+ const lines=await app.frame.locator("#target").evaluate(el=>{const range=document.createRange();range.selectNodeContents(el);return range.getClientRects().length;});
+ assert.ok(lines>1,"negative fixture must actually wrap");
+ await select(app,item);await app.live.getByLabel("Size property").selectOption(item.property);
+ const pending=app.page.waitForResponse(r=>command(r.request())?.action==="capabilities");
+ await app.button("Adjust "+item.name+" live").click();const result=await (await pending).json();
+ assert.equal(result.ok,false,JSON.stringify(result));assert.equal(result.error.code,"UNSUPPORTED",JSON.stringify(result));
+ assert.deepEqual(await app.read(),spec.files);assert.equal(await app.journal(),0);
+ assert.deepEqual(app.errors,[]);
 });
