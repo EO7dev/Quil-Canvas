@@ -5,7 +5,6 @@ const integer = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
 const pixels = z.number().int().min(0).max(10000);
 const digest = z.string().regex(/^[a-f0-9]{64}$/);
 const scope = z.enum(["instance", "page", "global"]);
-const history = z.strictObject({ undo: integer, redo: integer });
 const context = z.strictObject({ kind: z.literal("base") });
 // M07b live sizing properties. One authoritative property-intent model: a
 // capability binds exactly one property and can never authorize another.
@@ -15,6 +14,9 @@ export const commandPropertySchema = z.enum([
   "padding",
   "border-radius",
 ]);
+const history = z.strictObject({ undo: integer, redo: integer,
+  undoProperty: commandPropertySchema.optional(), redoProperty: commandPropertySchema.optional(),
+});
 const fault = z.strictObject({
   module: z.string().min(1).max(40),
   code: z.string().min(1).max(64),
@@ -81,6 +83,7 @@ export const commandRequestSchema = z.discriminatedUnion("action", [
 ]);
 
 const editing = {
+  property: commandPropertySchema.optional(),
   command: id,
   instance: id,
   sequence: integer,
@@ -90,6 +93,7 @@ const editing = {
   history,
 };
 const saved = {
+  property: commandPropertySchema.optional(),
   command: id,
   receipt: commandReceiptSchema,
   check: check.optional(),
@@ -106,12 +110,14 @@ export const commandResultSchema = z
   .discriminatedUnion("state", [
     z.strictObject({
       state: z.literal("preparing"),
+      property: commandPropertySchema.optional(),
       command: id,
       intent: z.enum(["edit", "undo", "redo"]),
       history,
     }),
     z.strictObject({
       state: z.literal("available"),
+      property: commandPropertySchema.optional(),
       capability: id,
       instance: id,
       value: pixels,
@@ -128,6 +134,7 @@ export const commandResultSchema = z
     ),
     z.strictObject({
       state: z.literal("unchanged"),
+      property: commandPropertySchema.optional(),
       command: id,
       reason: z.enum(["cancel", "no-op"]),
       history,
@@ -141,6 +148,7 @@ export const commandResultSchema = z
     ),
     z.strictObject({
       state: z.literal("rejected"),
+      property: commandPropertySchema.optional(),
       command: id,
       error: fault,
       value: pixels.optional(),
@@ -148,6 +156,7 @@ export const commandResultSchema = z
     }),
     z.strictObject({
       state: z.literal("uncertain"),
+      property: commandPropertySchema.optional(),
       command: id,
       transaction: id,
       error: fault,
@@ -170,7 +179,8 @@ export const commandResultSchema = z
           value.verification === "matched") ||
         (value.check &&
           (value.check.file !== value.receipt.after.file ||
-            value.check.revision !== value.receipt.after.revision))
+            value.check.revision !== value.receipt.after.revision ||
+            value.check.property !== (value.property ?? "padding")))
       )
         context.addIssue({
           code: "custom",
