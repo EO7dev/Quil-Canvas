@@ -1,6 +1,6 @@
 # Quil Canvas · Ten-module engine contract
 
-**Version 0.12 · Live command lifecycle · 23 December 2026**
+**Version 0.12.1 · M07b live command property binding (wire 0.12) · 25 December 2026**
 
 **Product promise.** Open a trusted local React application, select a rendered element, edit its appearance and see the live result and proposed source change during the gesture. Release to save once. Reopen the project outside Quil and see the same result.
 
@@ -22,6 +22,12 @@ See the [M06 plan](../docs/M06-Plan.md). The imported-application adapter is `St
 - `RESET_FAILED` keeps new edits blocked until owned-preview cleanup is acknowledged. A genuine guest restoration failure also blocks that document; reload it before editing again. A confirmed save followed by history-recording failure returns saved-unverified with `RECOVERY_REQUIRED`: retain the receipt, block edits/history, and restart the local host to replay its journal. Render verification cannot repair this case.
 - Live-padding history covers this command lifecycle. Existing discrete visual edits and cooperative MCP writes retain their established entry points; their intervening source changes can conflict with padding history instead of joining a unified undo stack.
 - Undo/redo may recover selection lost during Quil's own save/rebuild only with retained studio continuity for the currently requested history command. The private lookup requires an explicitly advertised guest capability and host-supplied current source/parent references, position/count/value bindings and unique matching evidence. The host recaptures and revalidates the result before persistence. Explicit user selection, mode or navigation changes revoke automatic restoration; a recovered receipt alone does not authorize it in a new studio instance.
+
+### 0.12.1 additive M07b result/evidence extension
+
+Fixed whole-pixel width, height and uniform border-radius extend the same base-style live command lifecycle. The wire version remains 0.12; paired hosts and browser guests support this additive extension. Non-padding capability and command results carry `property`, including recovery from the existing journal. `undoProperty` and `redoProperty` identify the next non-padding history record when present. Omitted properties retain only the original M06 padding meaning; they must not authorize a width, height or radius command. Padding commands and older padding journals retain their existing result shape and replay semantics.
+
+All new guest source proofs name the measured property; capture, begin/finish, layout preflight and history recovery reject substituted or missing property evidence for non-padding. Post-save checks are tied to the recorded property and exact source receipt. A history action uses the next recorded property, not the currently displayed inspector property. Existing discrete visual proofs and operations are unchanged. Unsupported source ownership, non-fixed sizes and asymmetric radius remain explicit refusals.
 
 ## 0.11 · Browser layout assessment
 
