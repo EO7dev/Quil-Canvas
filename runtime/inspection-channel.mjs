@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { layoutTools, layoutReport, matchesLayout } from "./layout-tools.mjs";
-import { visualPreflightSchema, matchesVisualPreflight } from "./visual.mjs";
+import { visualPreflightSchema, matchesVisualPreflight, matchesCommandProperty } from "./visual.mjs";
 import { reject } from "./coordination.mjs";
 
 const dimension = z.number().finite().min(0).max(1e9);
@@ -132,7 +132,8 @@ function matchesCommandPreview(value, query) {
     (request.sequence === undefined || value.sequence === request.sequence) &&
     (request.value === undefined || value.value === request.value) &&
     (request.action !== "begin" || value.property === request.property) &&
-    (!value.proof || value.proof.instance === value.instance);
+    (!value.proof || (value.proof.instance === value.instance &&
+      (request.action !== "begin" || matchesCommandProperty(value.proof, request.property ?? "padding"))));
 }
 function matchesCommandHistory(value, query) {
   const expected = query.history;
@@ -140,7 +141,7 @@ function matchesCommandHistory(value, query) {
     a.file === b.file && a.site === b.site && a.revision === b.revision;
   return sameRef(value.target,expected.target) && sameRef(value.parent,expected.parent) &&
     ["tag","external","index","siblings","parentCount","count"].every(key=>value[key]===expected[key]) &&
-    value.current === expected.value + "px";
+    value.current === expected.value + "px" && matchesCommandProperty(value, expected.property ?? "padding");
 }
 const tools = {
   command_history_target:visualPreflightSchema.shape.proof,
@@ -236,8 +237,9 @@ export function inspectionChannel() {
       if (!parsed.success) reject("INVALID_INPUT");
       command = parsed.data;
     }
-    if (tool === "command_capture" && !commandId.safeParse(instance).success)
-      reject("INVALID_INPUT");
+    if (tool === "command_capture" && (!commandId.safeParse(instance).success ||
+      (layout !== undefined && (!layout || Object.keys(layout).join() !== "property" ||
+        !commandProperty.safeParse(layout.property).success)))) reject("INVALID_INPUT");
     if (tool === "command_verify") {
       const parsed = commandRenderCheck.safeParse(check);
       if (!parsed.success) reject("INVALID_INPUT");
@@ -319,7 +321,8 @@ export function inspectionChannel() {
       const parsed = tools[job.query.tool].safeParse(reply.value);
       if (
         !parsed.success ||
-        (job.query.tool==="command_capture"&&parsed.data.instance!==job.query.instance) ||
+        (job.query.tool==="command_capture"&&(parsed.data.instance!==job.query.instance ||
+          !matchesCommandProperty(parsed.data, job.query.layout?.property ?? "padding"))) ||
         (job.query.tool==="command_preview"&&!matchesCommandPreview(parsed.data,job.query)) ||
         (job.query.tool==="command_history_target"&&!matchesCommandHistory(parsed.data,job.query)) ||
         (job.query.tool==="visual_preflight"&&!matchesVisualPreflight(parsed.data,job.query)) ||
