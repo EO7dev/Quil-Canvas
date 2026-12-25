@@ -748,7 +748,7 @@ export function Outlines({
   const clip = value.outline;
   const handle = useRef<{ command: string; scale: number; style: CSSProperties } | null>(null);
   const command = padding.result && "command" in padding.result ? padding.result.command : undefined;
-  const handleReady = padding.editing && v && clip && padding.owner === v.target.instance &&
+  const handleReady = padding.property === "padding" && padding.editing && v && clip && padding.owner === v.target.instance &&
     ["exact", "derived"].includes(v.confidence) && !v.corners &&
     v.bounds.width === clip.width && v.bounds.height === clip.height;
   if (handleReady && command) {

@@ -1026,13 +1026,21 @@ async function spacingValues(app,expected) {
     return els.length===2&&els.every((el,i)=>keys.every((key,j)=>getComputedStyle(el)[key]===expected[i][j]+"px"));
   },expected);
 }
+async function selectGapOwner(app) {
+  await app.live.getByText("Live",{exact:true}).waitFor();
+  const edit=app.live.getByRole("button",{name:"Edit",exact:true});
+  if(await edit.count())await edit.click();
+  await app.frame.locator("article").first().click();
+  const hierarchy=app.live.getByRole("navigation",{name:"Element hierarchy"});
+  await hierarchy.locator("strong").filter({hasText:/^article$/}).waitFor();
+  // Select the real mounted owner through the ancestor control, and wait
+  // for the keyed inspector to acknowledge it before choosing a property.
+  await hierarchy.getByRole("button",{name:"main",exact:true}).click();
+  await hierarchy.locator("strong").filter({hasText:/^main$/}).waitFor();
+}
 async function chooseSpacing(app,item,container=false,scope="This instance") {
-  if(container) {
-    await app.live.getByText("Live",{exact:true}).waitFor();
-    const edit=app.live.getByRole("button",{name:"Edit",exact:true});
-    if(await edit.count())await edit.click();
-    await app.frame.locator("main").click({position:{x:5,y:110}});
-  } else await selectCurrent(app,0);
+  if(container) await selectGapOwner(app);
+  else await selectCurrent(app,0);
   await app.live.getByLabel("Size property").selectOption(item.property);
   const available=await responseFor(app,"capabilities",()=>app.button("Adjust "+item.name+" live").click());
   assert.equal(available.state,"available",JSON.stringify(available));
@@ -1127,12 +1135,11 @@ test("M07c flex gap belongs to the container and moves children without resizing
     await page.locator("article").first().waitFor();
     assert.equal(await page.locator("main").evaluate(node=>getComputedStyle(node).gap),"16px");
   }finally{await page.close();}
-  const edit=app.live.getByRole("button",{name:"Edit",exact:true});if(await edit.count())await edit.click();
-  await app.frame.locator("main").click({position:{x:5,y:110}});
+  await selectGapOwner(app);
   const undo=await responseFor(app,"undo",()=>app.button("Undo gap adjustment").click());
   assert.equal((await settled(app,undo.command)).state,"verified");
   assert.equal(await app.read(),flexJSX);await gapValues(app,"gap",8,8);
-  await app.frame.locator("main").click({position:{x:5,y:110}});
+  await selectGapOwner(app);
   const redo=await responseFor(app,"redo",()=>app.button("Redo gap adjustment").click());
   assert.equal((await settled(app,redo.command)).state,"verified");
   assert.equal(await app.read(),flexJSX.replace("gap:8","gap:16"));await gapValues(app,"gap",16,16);
@@ -1142,9 +1149,7 @@ const gridJSX='import React from "react";import {createRoot} from "react-dom/cli
 const gridCSS='.grid {display:grid;grid-template-columns:100px 100px;grid-template-rows:70px 70px;gap:8px 12px;height:190px;align-items:start;}';
 for(const item of [{property:"row-gap",name:"row gap",initial:8,next:14,expected:"14px 12px"},{property:"column-gap",name:"column gap",initial:12,next:18,expected:"8px 18px"}])test("M07c CSS Module "+item.name+" edits only its axis",{timeout:120000},async t=>{
   const app=await setup(t,gridJSX,{"grid.module.css":gridCSS},0);
-  // Choose the empty track area rather than a descendant.
-  await app.live.getByText("Live",{exact:true}).waitFor();
-  await app.frame.locator("main").click({position:{x:300,y:110}});
+  await selectGapOwner(app);
   await app.live.getByLabel("Size property").selectOption(item.property);
   const cap=await responseFor(app,"capabilities",()=>app.button("Adjust "+item.name+" live").click());
   assert.equal(cap.state,"available",JSON.stringify(cap));
