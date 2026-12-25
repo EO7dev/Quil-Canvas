@@ -14,7 +14,7 @@
     "check:live-mapping": "node --test tests/live-mapping.mjs",
     "check:visual": "node --test --test-concurrency=1 tests/visual.mjs tests/compiled-live.mjs tests/visual-context.mjs tests/module-edit.mjs",
     "check:commands": "node --test --test-concurrency=1 tests/command-preview.mjs tests/live-commands.mjs",
-    "check:next": "node --test --test-concurrency=1 tests/next-preview.mjs tests/next-config-preview.mjs",
+    "check:next": "node --test --test-concurrency=1 tests/next-preview.mjs tests/next-config-preview.mjs tests/next-render-readiness.mjs",
     "check:mapping": "node --test tests/mapping.mjs",
     "inspect:example": "node scripts/inspect-example.mjs",
     "check:scope": "node --test tests/scope.mjs",
