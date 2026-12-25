@@ -267,9 +267,10 @@ export function ProjectPicker() {
                   )}
                   {current.framework === "next" ? (
                     <p>
-                      The Next.js preview uses a temporary copy of indexed code
-                      and webpack. It excludes local environment files and
-                      unindexed assets.
+                      The Next.js preview uses the approved compiler in a temporary
+                      copy of indexed code and supported configuration. It excludes
+                      local environment files and unindexed assets; unsupported
+                      configuration is refused.
                     </p>
                   ) : (
                     <>

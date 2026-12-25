@@ -1612,3 +1612,31 @@ test("a genuinely lost verification reply or hard stale-target refusal remains u
     assert.equal((await f.changes.events()).length,1);
   }
 });
+
+test("confirmed owned preview retirement clears only an unsaved draft from that session",async t=>{
+ const f=await fixture(t), b=await f.begin();
+ f.hooks.cancelFails=true;
+ const rejected=await f.request({action:"cancel",command:b.command});
+ assert.equal(rejected.error.code,"RESET_FAILED");
+ f.commands.retireOwnedPreview("different-session");
+ assert.equal(f.commands.busy(),true);
+ assert.equal((await f.request({action:"status",command:b.command})).error.code,"RESET_FAILED");
+ f.commands.retireOwnedPreview("session");
+ assert.equal(f.commands.busy(),false);
+ assert.equal((await f.request({action:"status",command:b.command})).state,"unchanged");
+ assert.equal(await f.read(),literal);
+ assert.equal((await f.changes.events()).length,0);
+});
+test("owned preview retirement never clears an uncertain durable source outcome",async t=>{
+ const f=await fixture(t),b=await f.begin();
+ await f.request({action:"update",command:b.command,sequence:1,value:24});
+ f.hooks.checkpoint=(point,root)=>{
+   if(point==="staged")writeFileSync(join(root,"main.jsx"),literal+"// outside change");
+ };
+ const uncertain=await f.request({action:"commit",command:b.command,sequence:1});
+ assert.equal(uncertain.state,"uncertain");
+ f.commands.retireOwnedPreview("session");
+ assert.equal(f.commands.busy(),true);
+ assert.equal((await f.request({action:"status",command:b.command})).state,"uncertain");
+ assert.equal(await f.read(),literal+"// outside change");
+});

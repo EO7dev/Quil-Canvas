@@ -15,7 +15,7 @@ export function agentSession(registry, selected, app, studio, options) {
   const inspections = inspectionChannel();
   const saved = new Map();
   const writes = options.writes === true;
-  const changes = coordinator(registry, selected, options);
+  const changes = coordinator(registry, selected, { ...options, configurationCurrent: id=>app.configurationCurrent?.(id)??true });
   const scenarios = scenarioRegistry(changes.lease, options.state);
   const enabled = (framework) =>
     !!runtimeFor(framework) &&

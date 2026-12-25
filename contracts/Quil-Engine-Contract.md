@@ -1,6 +1,6 @@
 # Quil Canvas · Ten-module engine contract
 
-**Version 0.12.5 · M07f/g Next provenance and page render receipts (wire 0.12) · 25 December 2026**
+**Version 0.12.6 · M07h/i Next compiler and configuration fidelity (wire 0.12) · 25 December 2026**
 
 **Product promise.** Open a trusted local React application, select a rendered element, edit its appearance and see the live result and proposed source change during the gesture. Release to save once. Reopen the project outside Quil and see the same result.
 
@@ -387,3 +387,11 @@ Route templates are independent of visited instances. Manual and observed locati
 - Next 16 Webpack disposable previews may provide a CSS Module source reference only when a mounted, uniquely marked compiled rule matches the canonical original declarations and the local export agrees with the authored import. Tokens are preview-only, per-instrumentation generation, and never persist to user source. The existing Vite raw CSS proof and AST writer remain authoritative for their respective paths.
 - For bounded fixed page commands, an optional host-owned page render check names the changed parent site, measured sibling values and viewport. The journal records before/after values; affected caller slots must originate from the source plan. The guest checks exact mounted membership and changed parent revision before verifying values. A source receipt without sufficient current evidence remains saved-unverified. Existing version-one journals omit this evidence and remain readable.
 - Mirror refresh and active compiler completion precede fresh route delivery; timeout or compilation failure is not successful rendering. Next custom configurations, conditional CSS Module edits and Turbopack are not established by this profile. See docs/M07-Plan.md for scope and acceptance.
+
+
+### 0.12.6 additive M07h/i compiler and configuration fidelity
+
+- Next 16 launch selects the approved native compiler, never a silent substitute. Plain `next dev` and explicit Turbopack flags select Turbopack; explicit Webpack selects Webpack. The temporary native compiler root and dependency inputs remain bounded, with no arbitrary outside-root dependency resolution.
+- A new Turbopack authored generation retires its old compiler and disposable build cache before serving current route requests. Mounted render/source evidence remains mandatory. Guest reload and runtime-state reset are allowed; old compiled output, request failure or a missing current-generation proof cannot satisfy a verified receipt.
+- Only reviewed declarative configuration with compatible indexed sources may be materialized. Exact configuration input identity is pinned through review, launch, preview and guarded writes. Unknown/inherited/executable configuration, environment files, unsupported plugins, missing TypeScript compiler/type prerequisites, and changed/unreadable inputs fail closed. No package installation is authorized by preview approval. No custom build input may be silently omitted while a render receipt is marked verified. A terminal failed owned preview remains stoppable; successful owned-process retirement can clear a same-session draft-only recovery gate but cannot clear a pending or uncertain durable transaction. Existing wire 0.12 command schemas and single-file journals are unchanged.
+- The acceptance matrix retains its previous Webpack/Vite profiles, extends both Next routers to native Turbopack and a bounded configured fixture, and tests native authored rendering independently of the instrumented preview. Exact-head CI establishes the tested profiles; arbitrary configuration or native runtime parity beyond the declared profile is not guaranteed.

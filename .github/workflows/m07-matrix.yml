@@ -24,7 +24,7 @@ jobs:
       fail-fast: false
       max-parallel: 12
       matrix:
-        framework: [vite, pages, app]
+        framework: [vite, pages, app, pages-turbo, app-turbo, pages-config-webpack, app-config-webpack, pages-config-turbo, app-config-turbo]
         width: [390, 768, 1440]
         profile: [instance, global, module]
     env:
@@ -46,7 +46,7 @@ jobs:
       - name: Install Next.js 16
         if: matrix.framework != 'vite'
         run: |
-          npm install --no-save --package-lock=false --ignore-scripts --no-audit --no-fund next@16
+          npm install --no-save --package-lock=false --ignore-scripts --no-audit --no-fund next@16.5.3
           node -p 'require("next/package.json").version'
       - id: acceptance
         name: Verify every command property

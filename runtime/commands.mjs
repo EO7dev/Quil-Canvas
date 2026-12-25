@@ -1431,6 +1431,22 @@ export function commandSession({
       release(operation);
     }
   }
+  // Called only by the host after successful termination of the owned
+  // process. A draft confined to that document is gone. Never infer source
+  // recovery or clear a gate for an entered persistence transaction.
+  function retireOwnedPreview(session) {
+    for(const item of workspaces.values()){
+      if(item.blocked?.code!=="RESET_FAILED"||!item.outstanding)continue;
+      const operation=item.operations.get(item.outstanding);
+      if(!operation||operation.session!==session||operation.work||!operation.draft||
+        operation.persistenceEntered||operation.transaction||operation.receipt)continue;
+      operation.draft=false;
+      item.blocked=null;
+      item.outstanding=undefined;
+      operation.result={state:"unchanged",command:operation.command,reason:"cancel"};
+      release(operation);
+    }
+  }
   const blocked = (item) => !!(item?.blocked || item?.outstanding);
   function busy() {
     if (closed || active) return true;
@@ -1463,6 +1479,7 @@ export function commandSession({
   return {
     request,
     reset,
+    retireOwnedPreview,
     async close() {
       closed = true;
       await reset();
