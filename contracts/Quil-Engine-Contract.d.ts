@@ -619,6 +619,7 @@ export type CommandPreviewResult =
   | {action:"finish";command:string;instance:string;sequence:number;value:CommandValue;proof:unknown}
   | {action:"cancel";command:string};
 export type StudioRequest =
+  | ["hybrid", SessionId, string]
   | ["command", SessionId, string]
   | ["visual", SessionId, string]
   | ["mapping", SessionId, string]
@@ -680,6 +681,7 @@ export interface InspectionQuery {
   instance?: string;
 }
 export interface StudioRuntime {
+  hybrid?(session:SessionId,payload:string):Task<HybridReview>;
   command?(session:SessionId,payload:string):Task<LiveCommandResult>;
   visual?(session:SessionId,payload:string):Task<VisualResult>;
   mapping?(session:SessionId,payload:string):Task<MappingTrace>;
@@ -763,3 +765,12 @@ export type HybridApplyOutcome =
   | { readonly status: "saved-unverified"; readonly receipt: Receipt; readonly reason: string }
   | { readonly status: "verified"; readonly receipt: Receipt;
       readonly evidence: Id<"hybrid-check-report">; readonly unchecked: readonly string[] };
+
+export type HybridReview = {phase:"sampled" | "discarded"} | {
+  draft:string; version:string; expires:number; paired:boolean; file:string; tag:string;
+  phase:"native"|"prepared"|"queued"|"delivered"|"external-review"|"review-only";
+  scope:EditScope; coverage:"individual simulations only";
+  intents: {property:string; value:CommandValue; initial:CommandValue; route:"native"|"proposal"|"external-review"|"protected"}[];
+  kind?:string; steps?:string[];
+  spans?: {start:number;end:number;expected:string;replacement:string}[];
+};

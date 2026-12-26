@@ -1,3 +1,4 @@
+import { HybridDraft } from "./HybridDraft";
 import { Inspector, LivePadding, Outlines } from "./LiveInspector";
 import { emptySelection } from "../engine/inspection/live";
 import { share, explain } from "../engine/inspection/share";
@@ -707,6 +708,11 @@ export function LivePreview({
         </div>
         {editing ? (
           <Inspector
+            hybrid={api.hybrid && selection.observation && status==="Live" ?
+              <HybridDraft key={server.session+selection.observation.target.instance}
+                send={api.hybrid} session={server.session} instance={selection.observation.target.instance}
+                site={selection.observation.target.site} project={server.project}
+                disabled={saving||padding.locked||!!selection.observation.interactionPreview}/> : undefined}
             visual={visual}
             saving={saving || padding.locked}
             padding={padding}

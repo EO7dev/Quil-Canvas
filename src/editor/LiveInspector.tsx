@@ -623,6 +623,7 @@ function Source({ instance, map }: { instance: string; map: Mapper }) {
   );
 }
 export function Inspector({
+  hybrid,
   visual,
   saving,
   interaction,
@@ -637,6 +638,7 @@ export function Inspector({
   interaction: PreviewInteraction;
   padding: LivePaddingController;
   map: Mapper;
+  hybrid?: React.ReactNode;
   value: Observation | null;
   lost: boolean;
   select: (id: string | null) => void;
@@ -644,6 +646,7 @@ export function Inspector({
   return (
     <aside className="inspect-panel" aria-label="Properties">
       <h3>Properties</h3>
+      {hybrid}
       <LivePadding padding={padding} />
       {!value ? (
         <p>

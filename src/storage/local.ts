@@ -1,3 +1,60 @@
+import { z } from "zod";
+const scalar = z.union([z.int().min(0).max(10000), z.string().max(64)]);
+const hybridReview = z.union([
+  z.strictObject({ phase: z.enum(["sampled", "discarded"]) }),
+  z.strictObject({
+    phase: z.enum([
+      "native",
+      "prepared",
+      "queued",
+      "delivered",
+      "external-review",
+      "review-only",
+    ]),
+    draft: z.uuid(),
+    version: z.uuid(),
+    expires: z.int(),
+    paired: z.boolean(),
+    file: z.string().max(4096),
+    tag: z.string().max(64),
+    scope: z.enum(["instance", "page", "global"]),
+    coverage: z.literal("individual simulations only"),
+    intents: z
+      .array(
+        z.strictObject({
+          property: z.string().max(64),
+          value: scalar,
+          initial: scalar,
+          route: z.enum(["native", "proposal", "external-review", "protected"]),
+        }),
+      )
+      .min(1)
+      .max(6),
+    kind: z
+      .enum([
+        "loading",
+        "empty",
+        "error",
+        "success",
+        "interaction",
+        "component",
+        "style",
+      ])
+      .optional(),
+    steps: z.array(z.string().min(1).max(240)).min(1).max(6).optional(),
+    spans: z
+      .array(
+        z.strictObject({
+          start: z.int().nonnegative(),
+          end: z.int().nonnegative(),
+          expected: z.string().max(80),
+          replacement: z.string().max(80),
+        }),
+      )
+      .max(6)
+      .optional(),
+  }),
+]);
 import { commandResultSchema } from "../engine/commands/protocol.mjs";
 import type {
   Project,
@@ -114,6 +171,10 @@ export async function connectLocal(): Promise<StudioProjects | undefined> {
         return result;
       if (result?.ok === true) {
         const v = result.value;
+        if (args[0] === "hybrid") {
+          const parsed = hybridReview.safeParse(v);
+          if (parsed.success) return { ok: true, value: parsed.data as T };
+        }
         if (args[0] === "command") {
           const parsed = commandResultSchema.safeParse(v);
           if (parsed.success) return {ok:true,value:parsed.data as T};
@@ -257,6 +318,11 @@ export async function connectLocal(): Promise<StudioProjects | undefined> {
   }
   return {
     runtime: {
+      ...(paired.hybrid === "proposal-only-v1"
+        ? {
+            hybrid: (session, payload) => request(["hybrid", session, payload]),
+          }
+        : {}),
       command: (session, payload) => request(["command", session, payload]),
       authorizeCase: (session, id) => request(["authorize_case", session, id]),
       visual: (session, payload) => request(["visual", session, payload]),
