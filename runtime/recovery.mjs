@@ -1,4 +1,5 @@
 // Private coordinator storage. Source bytes and inverse inputs never cross RPC.
+import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import {
   closeSync,
@@ -283,6 +284,20 @@ function parseEntry(text, root) {
 function withoutSource({ original, candidate, ...rest }, outcome) {
   return { ...rest, outcome };
 }
+// A crash can leave the project temporarily undiscoverable (missing target
+// or two names for one inode). Only reconcile a dead writer at a pinned root.
+// Leave live and uncertain records to the normal read-only status path.
+export function recoverBeforeDiscovery(
+  root,
+  state = join(homedir(), ".quil", "transactions"),
+) {
+  try {
+    if (!exists(join(state, hash(root), "pending.json"))) return;
+    return journal(root, state).recover(true);
+  } catch (error) {
+    return { outcome: error.reason === "BUSY" ? "busy" : "uncertain" };
+  }
+}
 export function journal(root, state) {
   const dir = join(state, hash(root));
   mkdirSync(dir, { recursive: true, mode: 0o700 });
@@ -485,12 +500,18 @@ export function journal(root, state) {
       unlinkSync(prior);
       return;
     }
-    if (exists(file) && alias(file, dest)) {
-      if (!sameFile(entry.stage, describe(lstatSync(dest, { bigint: true }))))
-        failed();
-      flushDir(dirname(dest));
-      unlinkSync(file);
-    }
+    if (exists(file) && alias(file, dest)) detach(entry, file);
+  }
+
+  // Project discovery rejects hard-linked sources. Retire the staging name
+  // before readback, including when resuming an interrupted publication.
+  function detach(entry, file) {
+    const { dest } = paths(entry);
+    if (!alias(file, dest)) failed();
+    if (!sameFile(entry.stage, describe(lstatSync(dest, { bigint: true }))))
+      failed();
+    flushDir(dirname(dest));
+    unlinkSync(file);
   }
 
   function finishClaim(entry, outcome) {
@@ -615,6 +636,7 @@ export function journal(root, state) {
   return {
     start,
     install,
+    detach,
     stage,
     checkStage,
     match,
@@ -649,9 +671,10 @@ export function journal(root, state) {
         }
       }
     },
-    recover() {
+    recover(claimOnly = false) {
       if (!exists(pending)) return;
       const entry = load(pending);
+      if (claimOnly && (entry.version !== 3 || !entry.claim)) return;
       try {
         process.kill(entry.pid, 0);
         failed("BUSY");

@@ -318,6 +318,7 @@ export function coordinator(
           log.install(entry, stage, checkpoint);
           replaced = true;
           checkpoint("linked");
+          log.detach(entry, stage);
           flushDir(dirname(original.file));
           checkpoint("renamed");
         } catch (error) {

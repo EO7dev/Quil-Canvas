@@ -343,6 +343,26 @@ test(
 );
 
 import { spawnSync } from "node:child_process";
+import { startLocal } from "../runtime/local.mjs";
+
+async function reopenAfterCrash(root,state){
+  const host=await startLocal(root,{state});
+  try {
+    const {origin,hash}=new URL(host.url);
+    let token=hash.split(".").at(-1);
+    const rpc=async args=>(await fetch(origin+"/rpc",{
+      method:"POST",headers:{Origin:origin,"X-Quil-Version":"0.11",
+        Authorization:"Bearer "+token,"Content-Type":"application/json"},
+      body:JSON.stringify(args)
+    })).json();
+    token=(await rpc(["pair"])).token;
+    const chosen=await rpc(["choose"]);
+    assert.ok(chosen.ok,JSON.stringify(chosen.error));
+    const selected=await rpc(["select",chosen.value[0].id,"npm"]);
+    assert.ok(selected.ok,JSON.stringify(selected.error));
+  }finally{await host.stop()}
+}
+
 test(
   "a killed writer leaves recoverable disk state and no unclaimed candidate",
   { skip: process.platform === "win32" },
@@ -410,8 +430,15 @@ test(
         continue;
       }
       const saved=["linked","renamed","readback","published"].includes(phase);
+      if(["linked","captured"].includes(phase)){
+        await reopenAfterCrash(root,state);
+        await reopenAfterCrash(root,state);
+        assert.equal(await read(),saved?"export default 2":"export default 1");
+        assert.equal(statSync(join(root,"main.jsx")).nlink,1);
+        assert.deepEqual((await readdir(dir)).map(n=>n.slice(36)),[saved?"-saved.json":"-unchanged.json"]);
+      }
       const recovery=c.recover();
-      if(["journal","published"].includes(phase))assert.equal(recovery,undefined);
+      if(["journal","published","linked","captured"].includes(phase))assert.equal(recovery,undefined);
       else assert.equal(recovery.outcome,saved?"saved":"unchanged");
       assert.equal(await read(),saved?"export default 2":"export default 1");
       const receipts=(await readdir(dir)).filter(n=>n.endsWith("-saved.json"));
