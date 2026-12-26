@@ -2,7 +2,7 @@
 
 **Architecture decision · 26 December 2026 · implementation plan for [contract 0.13](../contracts/Quil-Engine-Contract.md)**
 
-Quil records what the designer wants, previews changes locally where safe and checks the rebuilt application. Existing transformations handle known patterns. A paired coding agent may propose an implementation when the source pattern is unfamiliar. Each path must independently earn the same result label. The opt-in runtime below implements the proposal and preview phase. The remaining sections describe the full target architecture.
+Quil records what the designer wants, previews changes locally where safe and checks the rebuilt application. Existing transformations handle known patterns. A paired coding agent may propose an implementation when the source pattern is unfamiliar. Each path must independently earn the same result label. The opt-in runtime supports preview, proposals and [reviewed diff validation](M08-Verification.md). Hybrid Apply remains disabled. The remaining sections describe the full target architecture.
 
 ## Try the M01–M07 implementation
 
