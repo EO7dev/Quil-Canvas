@@ -4,7 +4,6 @@ import { randomUUID } from "node:crypto";
 import { applyReplacement } from "./transform.mjs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
-import { renameSync } from "node:fs";
 import {
   current,
   journal,
@@ -283,7 +282,7 @@ export function coordinator(
         }
         const stage = join(dirname(original.file), ".quil-" + change + ".tmp");
         const entry = {
-          version: 2,
+          version: 3,
           root: hash(l.root),
           workspace: item.workspace,
           project,
@@ -316,8 +315,9 @@ export function coordinator(
           log.match(entry);
           log.checkStage(entry, stage);
           recheck();
-          renameSync(stage, original.file);
+          log.install(entry, stage, checkpoint);
           replaced = true;
+          checkpoint("linked");
           flushDir(dirname(original.file));
           checkpoint("renamed");
         } catch (error) {

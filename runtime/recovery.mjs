@@ -7,6 +7,8 @@ import {
   fstatSync,
   fsyncSync,
   lstatSync,
+  linkSync,
+  rmdirSync,
   mkdirSync,
   openSync,
   readdirSync,
@@ -94,7 +96,9 @@ export const reviewedSchema = z
 
 const max = 32 * 1024 * 1024;
 const record = z.strictObject({
-  version: z.literal(2),
+  version: z.union([z.literal(2), z.literal(3)]),
+  claim: identity.optional(),
+  confirmed: z.literal(true).optional(),
   root: digest,
   workspace: z.string(),
   project: uuid,
@@ -360,24 +364,50 @@ export function journal(root, state) {
     create(pending, data);
     flushDir(dir);
   }
+  function update(entry, armed) {
+    const temp = join(dir, entry.change + ".arming");
+    create(temp, encode(armed));
+    match(entry);
+    renameSync(temp, pending);
+    Object.assign(entry, armed);
+    flushDir(dir);
+  }
+  function paths(entry) {
+    const dest = join(root, entry.path);
+    const folder = join(dirname(dest), ".quil-" + entry.change + ".claim");
+    return {
+      dest,
+      folder,
+      prior: join(folder, "before"),
+      marker: join(folder, "installing"),
+    };
+  }
+  function checkFolder(entry, folder) {
+    const st = lstatSync(folder, { bigint: true });
+    if (
+      !st.isDirectory() ||
+      realpathSync(folder) !== folder ||
+      !sameFile(entry.claim, describe(st)) ||
+      (process.platform !== "win32" && Number(st.mode) & 63)
+    )
+      failed();
+  }
   function stage(entry, file) {
     match(entry);
     create(file, entry.candidate, entry.target.mode, (identity) => {
-      const armed = {
-        ...entry,
-        stage: { ...identity, mode: entry.target.mode },
-      };
       if (
         identity.uid !== entry.target.uid ||
         identity.gid !== entry.target.gid
       )
         failed("PERMISSION_DENIED");
-      const temp = join(dir, entry.change + ".arming");
-      create(temp, encode(armed));
-      match(entry);
-      renameSync(temp, pending);
-      Object.assign(entry, armed);
-      flushDir(dir);
+      const { folder } = paths(entry);
+      mkdirSync(folder, { mode: 0o700 });
+      const claim = describe(lstatSync(folder, { bigint: true }));
+      update(entry, {
+        ...entry,
+        claim,
+        stage: { ...identity, mode: entry.target.mode },
+      });
     });
     flushDir(dirname(file));
   }
@@ -386,10 +416,133 @@ export function journal(root, state) {
     if (!sameFile(entry.stage, data.identity) || data.revision !== entry.after)
       failed();
   }
+  function checkPrior(entry, prior) {
+    const data = read(prior, 4194304, "RECOVERY_REQUIRED");
+    if (
+      !sameFile(entry.target, data.identity) ||
+      data.revision !== entry.before
+    )
+      failed();
+  }
+
+  // Move the actual directory entry into a fresh private directory. No rename
+  // ever targets the public name. Both install and abort use create-if-absent.
+  function install(entry, file, checkpoint) {
+    const { folder, dest, prior, marker } = paths(entry);
+    checkFolder(entry, folder);
+    if (readdirSync(folder).length) failed();
+    // Refuse filesystems without hard links before moving the user's file.
+    const probe = join(folder, "probe");
+    linkSync(file, probe);
+    unlinkSync(probe);
+    checkStage(entry, file);
+    if (exists(prior)) failed();
+    renameSync(dest, prior);
+    flushDir(folder);
+    flushDir(dirname(dest));
+    checkpoint("captured");
+    checkPrior(entry, prior);
+    // After this durable marker a missing destination could mean that a
+    // successful install was deleted externally. Restart must not resurrect it.
+    create(marker, entry.change);
+    flushDir(folder);
+    checkpoint("installing");
+    match(entry);
+    checkStage(entry, file);
+    checkPrior(entry, prior);
+    linkSync(file, dest);
+  }
+
+  function alias(a, b) {
+    const x = lstatSync(a, { bigint: true }),
+      y = lstatSync(b, { bigint: true });
+    return x.isFile() && y.isFile() && x.nlink === 2n && key(x) === key(y);
+  }
+  function reconcileClaim(entry, file, aborted) {
+    const { folder, dest, prior, marker } = paths(entry);
+    if (!entry.claim || !exists(folder)) return;
+    checkFolder(entry, folder);
+    const probe = join(folder, "probe");
+    if (exists(probe)) {
+      if (
+        !alias(probe, file) ||
+        !sameFile(entry.stage, describe(lstatSync(file, { bigint: true })))
+      )
+        failed();
+      unlinkSync(probe);
+    }
+    if (!exists(prior)) return;
+    if (!exists(dest)) {
+      if (!aborted && exists(marker)) failed();
+      // Restore precisely the displaced entry, including a competing save.
+      // Never reconstruct it from journal bytes or displace a later save.
+      const st = lstatSync(prior);
+      if (!st.isFile() || st.nlink !== 1) failed();
+      linkSync(prior, dest);
+      flushDir(dirname(dest));
+    }
+    if (alias(prior, dest)) {
+      unlinkSync(prior);
+      return;
+    }
+    if (exists(file) && alias(file, dest)) {
+      if (!sameFile(entry.stage, describe(lstatSync(dest, { bigint: true }))))
+        failed();
+      flushDir(dirname(dest));
+      unlinkSync(file);
+    }
+  }
+
+  function finishClaim(entry, outcome) {
+    const { folder, prior, marker, dest } = paths(entry);
+    if (outcome === "saved" && !entry.confirmed) {
+      checkFolder(entry, folder);
+      if (
+        read(marker, 128, "RECOVERY_REQUIRED").bytes.toString() !== entry.change
+      )
+        failed();
+      checkPrior(entry, prior);
+      update(entry, { ...entry, confirmed: true });
+    }
+    if (entry.claim && exists(folder)) {
+      checkFolder(entry, folder);
+      if (exists(prior)) {
+        if (outcome !== "saved") failed();
+        checkPrior(entry, prior);
+        unlinkSync(prior);
+      }
+      if (exists(marker)) {
+        if (
+          read(marker, 128, "RECOVERY_REQUIRED").bytes.toString() !==
+          entry.change
+        )
+          failed();
+        unlinkSync(marker);
+      }
+      rmdirSync(folder);
+      flushDir(dirname(dest));
+    }
+    const actual = current(root, entry.path);
+    if (
+      outcome === "saved"
+        ? !sameFile(entry.stage, actual.identity) ||
+          actual.revision !== entry.after
+        : !sameFile(entry.target, actual.identity) ||
+          actual.revision !== entry.before
+    )
+      failed();
+  }
   function settle(entry, aborted = false) {
     match(entry);
+    const file = join(
+      dirname(join(root, entry.path)),
+      ".quil-" + entry.change + ".tmp",
+    );
+    if (entry.version === 3) {
+      if (rootKey(root) !== entry.workspace) failed();
+      reconcileClaim(entry, file, aborted);
+    }
     const disk = current(root, entry.path);
-    const file = join(dirname(disk.file), ".quil-" + entry.change + ".tmp");
     const staged = exists(file);
     let outcome =
       disk.revision === entry.before
@@ -397,7 +550,7 @@ export function journal(root, state) {
         : disk.revision === entry.after
           ? "saved"
           : null;
-    if (entry.version === 2) {
+    if (entry.version >= 2) {
       if (
         outcome === "saved" &&
         (!entry.stage || staged || !sameFile(entry.stage, disk.identity))
@@ -420,6 +573,7 @@ export function journal(root, state) {
       unlinkSync(file);
     }
     if (!outcome) failed();
+    if (entry.version === 3) finishClaim(entry, outcome);
     flushDir(dirname(disk.file));
     match(entry);
     if (
@@ -460,6 +614,7 @@ export function journal(root, state) {
   }
   return {
     start,
+    install,
     stage,
     checkStage,
     match,
