@@ -1,8 +1,10 @@
 # Quil Canvas · Ten-module engine contract
 
-**Version 0.12.6 · M07h/i Next compiler and configuration fidelity (wire 0.12) · 25 December 2026**
+**Version 0.13 · Hybrid editing design · existing wire 0.12 · 26 December 2026**
 
-**Product promise.** Open a trusted local React application, select a rendered element, edit its appearance and see the live result and proposed source change during the gesture. Release to save once. Reopen the project outside Quil and see the same result.
+See [hybrid architecture](../docs/Hybrid-Editing.md) and [M08–M10 acceptance](../docs/Hybrid-Acceptance.md). This revision specifies a planned opt-in workflow. Existing clients, commands and journals retain their current behavior. It builds on 0.12.6, including the bounded Next compiler and configuration rules below.
+
+**Product promise.** Refine a real application visually. Use native editing where supported and review an agent proposal for unfamiliar source patterns. Preview locally when safe. Save once per native gesture or explicit single-file draft Apply. Verify the rebuilt result independently.
 
 **Audience.** Engine, desktop and UI contributors. The companion [TypeScript declarations](Quil-Engine-Contract.d.ts) define the message shapes. This document defines their meaning, sequence, invariants and tests. Both are design specifications. Neither changes the runtime.
 
@@ -293,6 +295,31 @@ Store one forward and one inverse patch for each confirmed edit. The inverse use
 Undo and redo propose new revision-checked transactions through the same validation and persistence path. Move the history cursor only after a confirmed receipt. A fresh successful edit clears the redo branch. Failed or cancelled actions preserve it. If history recording fails after a save, retain the journal and block further writes until reconciliation.
 
 **Acceptance.** Undo restores exact source, including whitespace and line endings. Redo reproduces the change. An external file edit causes HISTORY_CONFLICT and leaves both file and cursor untouched. Replaying recovery twice does not duplicate history.
+
+## 3A. Hybrid editing · 0.13
+
+These rules take precedence for negotiated hybrid drafts only. Section 4 remains the direct native flow. The planned internal declarations are additive. Do not enable a new transport, public operation or journal format until runtime schemas, version negotiation, migration and corresponding failure tests ship together. Unknown capabilities fail closed. Legacy clients retain supported native behavior.
+
+### M01–M05 · Evidence and authority
+
+The host owns the immutable intent snapshot. Bind each draft generation to project and grant generation, session, dependency revisions, stable target evidence, route, viewport, active state and provider revision, requested scope, condition, typed final values and protected decision versions. Record the required affected and unchanged controls before asking for a proposal. Only user-approved decisions become protected. Changing one requires explicit supersession. Invalidate stale evidence on reload, provider change, file change or external write.
+
+Compute preview safety, native capability, agent eligibility and verification coverage independently. Preview requires reversible local mutation and M05 constraints. It grants no source access. Missing native syntax support alone can permit assistance. A failed safety check cannot be bypassed by changing executors. Missing identity or scope evidence prevents controlled Apply. Separate external planning needs its own authorization.
+
+### M06–M07 · Draft and proposal protocol
+
+M06 owns local draft history. Release coalesces one adjustment without persistence. Apply freezes final values by target, property, scope and condition. Reject collisions and stale generations. M07 supplies exact patches where available. Prefer native execution without an agent round trip. A mixed batch has one candidate against one existing file. No partial auto-save. Require new approval for any revised batch.
+
+M02.5 exposes only approved, bounded context to a paired cooperative client using a negotiated proposal capability. Bind a single outstanding request to the client, project, generation, baseline, expiry and exact work set. Reject unknown, oversized, duplicate, cancelled, late or mismatched replies. A proposal carries data only. It cannot grant access, select a destination, issue a ticket, invoke the writer or attest verification. Existing direct cooperative writes are separate external changes and invalidate stale drafts. Agent-led creation, cross-file changes and unsupported semantics use separately reviewed external work. No new multi-file transaction guarantee.
+
+### M08–M10 · One controlled commit
+
+1. **M08** restores previews and independently checks syntax, authorized edits, unchanged surrounding semantics within a supported validator, scope, affected controls and protected decisions. Require review of the exact assisted diff. Fail closed on unknowns. Only the host can issue a one-use ticket. Approval of a prompt is insufficient.
+2. **M09** serializes and journals the validated plan through the existing private writer. One Apply yields at most one replacement and one durable transaction identity. A duplicate request returns the known outcome or enters reconciliation. Cancel before commit revokes outstanding work. Once replacement is possible, report pending recovery until resolved.
+3. **M10** records exactly one inverse per confirmed transaction, including saved-unverified. Undo and redo traverse validation and persistence with current evidence. Never regenerate an inverse with an agent. Unconfirmed writes do not advance history. External review is outside Quil history.
+4. **M08** independently checks the clean rebuilt revision against every required observation. Only a confirmed receipt and all required checks passing permit Verified for the named coverage. Report unchecked views separately. A mismatch, timeout or missing proof leaves saved-unverified. Recheck without writing. Never silently correct, roll back or change approved decisions.
+
+The [module failure matrix](../docs/Hybrid-Editing.md#module-changes-and-evidence-required) and [transaction gates](../docs/Hybrid-Acceptance.md) are mandatory acceptance criteria for enabling this mode.
 
 ## 4. One complete edit
 
