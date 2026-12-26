@@ -1,3 +1,4 @@
+import { hybridTools } from "./hybrid.mjs";
 import { scenarioTools, scenarioRegistry } from "./scenarios.mjs";
 import { layoutTools, layoutArgsValid } from "./layout-tools.mjs";
 import { z } from "zod";
@@ -26,11 +27,13 @@ export function agentSession(registry, selected, app, studio, options) {
     liveAdapter: enabled(framework),
     enforced: false,
     protocol: "0.12",
+    ...(options.hybrid?{hybrid:"proposal-only-v1"}:{}),
     scenarios: enabled(framework)
       ? { provider: "offline", reversible: true, maxDefinitions: 64 }
       : null,
   });
   function reset() {
+    options.hybrid?.pair(false);
     connectionEpoch++;
     inspections.reset();
     saved.clear();
@@ -50,6 +53,7 @@ export function agentSession(registry, selected, app, studio, options) {
       project = selected();
       const lease = changes.lease();
       const recovery = writes ? changes.recover() : undefined;
+      options.hybrid?.pair(true);
       connected = true;
       return {
         ...capabilities(lease.catalog.framework),
@@ -61,7 +65,10 @@ export function agentSession(registry, selected, app, studio, options) {
     }
     if (!connected || !project || project !== selected())
       reject("CONNECT_REQUIRED");
+    if (options.hybrid && Object.hasOwn(hybridTools,tool)) return options.hybrid.agent(tool,args);
     if (Object.hasOwn(scenarioTools, tool)) {
+      if (!["get_state_context","list_scenarios","verify_scenario"].includes(tool))
+        options.hybrid?.reset();
       const result = await scenarios.run(tool, args);
       if (
         !["activate_scenario", "verify_scenario", "reset_scenario"].includes(
@@ -250,6 +257,7 @@ export function agentSession(registry, selected, app, studio, options) {
       heartbeat = { session, state, time: Date.now() };
     },
     invalidate(sourceChanged = false) {
+      options.hybrid?.reset();
       inspections.reset(sourceChanged === true);
       heartbeat = probe = undefined;
     },

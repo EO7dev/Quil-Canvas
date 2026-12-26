@@ -1,3 +1,4 @@
+import { hybridTools } from "./hybrid.mjs";
 import { scenarioTools } from "./scenarios.mjs";
 import { layoutTools } from "./layout-tools.mjs";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
@@ -6,9 +7,9 @@ import { z } from "zod";
 import { startLocal } from "./local.mjs";
 
 const [folder, flag, ...rest] = process.argv.slice(2);
-if (!folder || rest.length || (flag !== undefined && flag !== "--cooperative"))
-  throw Error("Expected <folder> [--cooperative]");
-const host = await startLocal(folder, { writes: flag === "--cooperative" });
+if (!folder || rest.length || (flag !== undefined && flag !== "--cooperative" && flag !== "--hybrid"))
+  throw Error("Expected <folder> [--cooperative|--hybrid]");
+const host = await startLocal(folder, { hybrid: flag === "--hybrid", writes: flag === "--cooperative" });
 const server = new McpServer({ name: "quil", version: "0.12.0" });
 const transport = new StdioServerTransport(process.stdin, process.stdout, {
   maxBufferSize: 1048576,
@@ -38,6 +39,7 @@ const mapping = {
 };
 const followup = { ...mapping, trace: z.string().regex(/^[a-f0-9]{64}$/) };
 const tools = {
+  ...(flag==="--hybrid"?hybridTools:{}),
   explain_property: [
     "Check source resolution and mounted impact. No source or write permission.",
     mapping,
@@ -125,6 +127,7 @@ const tools = {
   ],
 };
 for (const [name, [description, schema]] of Object.entries(tools)) {
+  if (flag==="--hybrid" && ["begin_change","submit_patch"].includes(name)) continue;
   server.registerTool(
     "quil." + name,
     { description, inputSchema: z.strictObject(schema) },

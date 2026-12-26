@@ -279,7 +279,7 @@ function style(node, key, intent) {
     render: (v) => typeof v==="string"?v:
       value.type==="StringLiteral"?JSON.stringify(intent?.css??v+"px"):expression(v) };
 }
-function root(path, source, depth = 0) {
+export function root(path, source, depth = 0) {
   if (depth > 8) return false;
   // A page entry or a literal React render may be evaluated once per page.
   // Loops, callbacks and reusable parent components cannot prove isolation.

@@ -1476,7 +1476,190 @@ export function commandSession({
     }
     return busy();
   }
+  // Proposal-only inspection. Never allocate a write capability or accept a
+  // browser-supplied proof. Only the source planner can report a missing adapter.
+  async function hybridCheck(session, instance, property, value, scope) {
+    const item = await workspace();
+    mayStart(item, session);
+    const lease = await changes.refreshedLease();
+    const { proof, value: initial } = proofValue(
+      await capture(session, instance, property),
+      instance,
+      property,
+    );
+    // A protected control has no proposed value or transformation. Resolve
+    // its baseline here, never from computed values submitted by the studio.
+    const protectedControl = value === null;
+    if (protectedControl) value = initial;
+    const data = await assessment(session, instance, property, value, proof);
+    if (
+      data.report.assessment.issues.includes("incomplete") ||
+      proof.external ||
+      proof.index >= proof.siblings ||
+      proof.count !== 1 ||
+      proof.siblings !== 1
+    )
+      fail("UNVERIFIED");
+    const deps = await dependencies(lease, data.dependencies);
+    const path = lease.authored.find(
+      (name) => lease.resolve(name).file === proof.target.file,
+    );
+    if (!path || lease.resolve(path).revision !== proof.target.revision)
+      fail("STALE_REVISION");
+    await lease.verifyFile(path);
+    const source = {
+      file: path,
+      text: sourceText(lease, path),
+      revision: proof.target.revision,
+    };
+    let plan;
+    try {
+      if (!protectedControl) {
+        const options = visualSourcePlan(
+          lease,
+          sourceInput(proof, property, value),
+        );
+        plan = options.get(scope);
+        if (!plan) fail("SCOPE_REQUIRED");
+      }
+    } catch (error) {
+      if (error.fault?.code !== "UNSUPPORTED" || scope !== "instance")
+        throw error;
+    }
+    if (!lease.inputsCurrent() || hash(source.text) !== source.revision)
+      fail("STALE_REVISION");
+    mayStart(item, session);
+    const {
+      document,
+      generation,
+      routeInstance,
+      viewport,
+      viewportHeight,
+      target,
+      parent,
+      tag,
+      epoch,
+      state,
+      layout,
+      activeStates,
+    } = proof;
+    const binding = hash(
+      canonical({
+        project: item.project,
+        session,
+        instance,
+        catalog: lease.catalog.generation,
+        document,
+        generation,
+        routeInstance,
+        viewport,
+        viewportHeight,
+        target,
+        parent,
+        tag,
+        epoch,
+        state,
+        layout,
+        activeStates,
+      }),
+    );
+    return {
+      binding,
+      stamp: hash(
+        canonical({
+          proof,
+          deps,
+          source: path,
+          scope,
+          value,
+          protectedControl,
+          layoutKey: data.snapshot,
+          candidate: plan?.afterRevision,
+        }),
+      ),
+      proof,
+      initial,
+      source,
+      plan,
+      lease,
+    };
+  }
+
+  // A one-shot visual sample goes through the normal guest draft and recovery
+  // lifecycle. There is deliberately no commit transition for this operation.
+  async function hybridSample(session, checked, property, value) {
+    const item = await workspace();
+    mayStart(item, session);
+    const command = randomUUID(),
+      instance = checked.proof.instance;
+    const op = newOperation(item, session, { action: "begin", command });
+    active = op;
+    const outcome = await launch(
+      op,
+      canonical({ action: "hybrid-sample", command }),
+      async () => {
+        if (!checked.lease.inputsCurrent()) fail("STALE_REVISION");
+        changes.claim(command);
+        op.draft = true;
+        const start = await preview(session, {
+          action: "begin",
+          command,
+          instance,
+          property,
+        });
+        if (
+          start?.action !== "begin" ||
+          start.command !== command ||
+          start.instance !== instance ||
+          (start.property ?? "padding") !== property ||
+          start.value !== checked.initial ||
+          !same(start.proof, checked.proof)
+        )
+          fail("STALE_TARGET");
+        assertLive(op);
+        const reply = await preview(session, {
+          action: "update",
+          command,
+          sequence: 1,
+          value,
+        });
+        if (
+          reply?.action !== "update" ||
+          reply.command !== command ||
+          reply.instance !== instance ||
+          reply.value !== value ||
+          reply.sequence !== 1
+        )
+          fail("UNVERIFIED");
+        await new Promise((resolve) => setTimeout(resolve, 900));
+        assertLive(op);
+        const restored = await preview(session, {
+          action: "finish",
+          command,
+          sequence: 1,
+        });
+        if (
+          restored?.action !== "finish" ||
+          restored.command !== command ||
+          restored.instance !== instance ||
+          restored.sequence !== 1 ||
+          restored.value !== value ||
+          !same(identity(restored.proof), identity(checked.proof))
+        )
+          fail("RESET_FAILED");
+        op.draft = false;
+        assertLive(op);
+        if (!checked.lease.inputsCurrent()) fail("STALE_REVISION");
+        op.result = { state: "unchanged", command, reason: "cancel" };
+        return result(op);
+      },
+    );
+    if (outcome.state !== "unchanged" || op.cancelled)
+      fail(outcome.error?.code ?? "STALE_TARGET");
+  }
   return {
+    hybridCheck,
+    hybridSample,
     request,
     reset,
     retireOwnedPreview,

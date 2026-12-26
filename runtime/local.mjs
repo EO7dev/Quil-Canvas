@@ -1,3 +1,4 @@
+import { hybridSession } from "./hybrid.mjs";
 import { visualSession } from "./visual.mjs";
 import { appearance } from "../src/engine/commands/appearance.mjs";
 import { commandSession } from "./commands.mjs";
@@ -48,6 +49,7 @@ export async function startLocal(
     now = Date.now,
     registry = createRegistry(),
     writes = false,
+    hybrid = false,
     state,
   } = {},
 ) {
@@ -56,6 +58,7 @@ export async function startLocal(
     (new URL(studio).protocol !== "https:" || new URL(studio).origin !== studio)
   )
     throw Error("Expected a trusted HTTPS origin without a path.");
+  if (hybrid && writes) throw Error("Hybrid proposals require a read-only agent");
   const map = mappingSession(now);
   const visual = visualSession(now);
   const pinned = await authorize(folder);
@@ -128,6 +131,8 @@ export async function startLocal(
       return send(400);
     const args = await body(req);
     if (!args) return send(400);
+    if (args[0]==="hybrid" && (!hybrid || h["x-quil-version"]!=="0.12" || args.length!==3 ||
+      typeof args[1]!=="string" || typeof args[2]!=="string")) return send(400);
     if (args[0] === "command" && h["x-quil-version"] !== "0.12") return send(400);
     if (now() >= deadline && !closing) void close().catch(() => {
       console.error("Quil shutdown failed. Check the local session before reopening the project.");
@@ -143,7 +148,7 @@ export async function startLocal(
       token = secret();
       pairing = undefined;
       deadline = now() + 15 * minute;
-      return send(200, { token });
+      return send(200, { token, ...(hybrid && h["x-quil-version"]==="0.12"?{hybrid:"proposal-only-v1"}:{}) });
     }
     if (!token || h.authorization !== "Bearer " + token) return send(401);
     if (!closing) deadline = now() + 15 * minute;
@@ -254,6 +259,7 @@ export async function startLocal(
           }
           if (!current()) stale();
         } else if (closing) stale();
+        if (["begin","undo","redo","commit"].includes(input.action)) drafts?.reset();
         const value = await commands.request(args[1], input);
         return send(200, {ok:true,value});
       } catch (error) {
@@ -265,10 +271,65 @@ export async function startLocal(
       }
     }
     if (args[0] === "select" && args[2] === null) args[2] = undefined;
+    if (args[0] === "hybrid") {
+      // Revocation must be able to overtake an evidence read or queued reply.
+      let input;
+      try {
+        input = JSON.parse(args[2]);
+      } catch {
+        return send(400);
+      }
+      if (input?.action === "discard") {
+        try {
+          return send(200, {
+            ok: true,
+            value: await drafts.studio(args[1], input),
+          });
+        } catch {
+          return send(400);
+        }
+      }
+      if (pending)
+        return send(200, {
+          ok: false,
+          error: {
+            module: "commands",
+            code: "BUSY",
+            message: "Studio busy.",
+            nextAction: "Retry after the active request.",
+            retryable: true,
+          },
+        });
+      pending = true;
+      try {
+        if (await commands.mutationBlocked())
+          throw Object.assign(Error(), { reason: "BUSY" });
+        const value = await drafts.studio(args[1], input);
+        return send(200, { ok: true, value });
+      } catch (e) {
+        const code = e.reason ?? e.fault?.code ?? "INVALID_INPUT";
+        return send(200, {
+          ok: false,
+          error: {
+            module: "commands",
+            code,
+            message: "Draft unavailable (" + code + ").",
+            nextAction:
+              code === "RESET_FAILED"
+                ? "Stop the preview before editing again."
+                : "Review the selection and check the draft again.",
+            retryable: true,
+          },
+        });
+      } finally {
+        pending = false;
+      }
+    }
     if (healthCheck && ["stop", "visual", "authorize_case"].includes(args[0])) {
       await healthCheck.promise;
       if (closing || now() >= deadline) return send(401);
     }
+    if (["visual","authorize_case","stop"].includes(args[0])) drafts?.reset();
     const commandBlocked = ["visual", "authorize_case"].includes(args[0]) &&
       await commands.mutationBlocked();
     if (closing) return send(401);
@@ -467,7 +528,13 @@ export async function startLocal(
   host = loopback + ":" + port;
   origin = studio ?? "http://" + host;
   app = supervisor(registry, session.selected, origin, { now });
+  const drafts = hybrid ? hybridSession({
+    now, valid:runtime=>now()<deadline && validCommand(runtime,session.selected()),
+    check:(...args)=>commands.hybridCheck(...args),
+    sample:(...args)=>commands.hybridSample(...args),
+  }) : undefined;
   agent = agentSession(registry, session.selected, app, origin, {
+    hybrid:drafts,
     writes,
     state,
     now,
@@ -504,6 +571,7 @@ export async function startLocal(
   }, 5000);
   return {
     async agent(name, args = {}) {
+      if (name==="disconnect") drafts?.pair(false);
       if (healthCheck) await healthCheck.promise;
       if (closing || now() >= deadline)
         throw Object.assign(Error(), { reason: "SESSION_ENDED" });
