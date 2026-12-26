@@ -50,6 +50,7 @@ export async function startLocal(
     registry = createRegistry(),
     writes = false,
     hybrid = false,
+    transactionCheckpoint,
     state,
   } = {},
 ) {
@@ -533,9 +534,11 @@ export async function startLocal(
     check:(...args)=>commands.hybridCheck(...args),
     sample:(...args)=>commands.hybridSample(...args),
     verifyReviewed:(...args)=>commands.verifyReviewed(...args),
+    persistReviewed:(...args)=>commands.persistReviewed(...args),
   }) : undefined;
   agent = agentSession(registry, session.selected, app, origin, {
     hybrid:drafts,
+    checkpoint:transactionCheckpoint,
     writes,
     state,
     now,

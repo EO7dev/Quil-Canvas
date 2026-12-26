@@ -1,0 +1,513 @@
+// Private coordinator storage. Source bytes and inverse inputs never cross RPC.
+import { dirname, join } from "node:path";
+import {
+  closeSync,
+  constants,
+  fchmodSync,
+  fstatSync,
+  fsyncSync,
+  lstatSync,
+  mkdirSync,
+  openSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { z } from "zod";
+import { authored, hash, safe } from "../src/engine/project/disk.ts";
+import {
+  commandJournalSchema,
+  commandPropertySchema,
+  commandValueSchema,
+} from "../src/engine/commands/protocol.mjs";
+import { applyReplacement } from "./transform.mjs";
+
+const uuid = z.uuid(),
+  digest = z.string().regex(/^[a-f0-9]{64}$/);
+const filePath = z.string().refine((p) => safe(p) && authored.test(p));
+const identity = z.strictObject({
+  dev: z.string(),
+  ino: z.string(),
+  mode: z.int().min(0).max(511),
+  uid: z.int(),
+  gid: z.int(),
+});
+const box = z.array(z.number().finite()).length(4);
+const controls = z.strictObject({
+  route: z.string().max(2048),
+  index: z.int().min(0).max(64),
+  targetBox: box,
+  peers: z
+    .array(
+      z.strictObject({
+        tag: z.string().max(64),
+        owner: uuid.nullable(),
+        ordinal: z.int().min(-1),
+        box,
+      }),
+    )
+    .max(64),
+});
+const dependency = z.strictObject({ path: filePath, revision: digest });
+const viewport = z.strictObject({
+  width: z.int().positive(),
+  height: z.int().positive(),
+});
+const snapshot = z.strictObject({ controls, viewport });
+export const reviewedSchema = z
+  .strictObject({
+    command: uuid,
+    version: uuid,
+    scope: z.literal("instance"),
+    siteBefore: uuid,
+    siteAfter: uuid,
+    tag: z.string().min(1).max(64),
+    dependencies: z.array(dependency).min(1).max(512),
+    snapshot,
+    patch: z.strictObject({
+      start: z.int().nonnegative(),
+      expected: z.string().max(80),
+      replacement: z.string().max(80),
+    }),
+    intents: z
+      .array(
+        z.strictObject({
+          property: commandPropertySchema,
+          initial: commandValueSchema,
+          value: commandValueSchema.nullable(),
+          protect: z.boolean(),
+        }),
+      )
+      .min(1)
+      .max(6),
+  })
+  .refine(
+    (r) =>
+      r.intents.filter((i) => !i.protect).length === 1 &&
+      r.intents.every((i) => i.protect === (i.value === null)) &&
+      new Set(r.intents.map((i) => i.property)).size === r.intents.length &&
+      new Set(r.dependencies.map((d) => d.path)).size === r.dependencies.length,
+  );
+
+const max = 32 * 1024 * 1024;
+const record = z.strictObject({
+  version: z.literal(2),
+  root: digest,
+  workspace: z.string(),
+  project: uuid,
+  file: uuid,
+  manifest: digest,
+  pid: z.int().positive(),
+  at: z.int().nonnegative(),
+  path: filePath,
+  change: uuid,
+  before: digest,
+  after: digest,
+  original: z.string(),
+  candidate: z.string(),
+  target: identity,
+  stage: identity.optional(),
+  liveCommand: commandJournalSchema.optional(),
+  reviewed: reviewedSchema.optional(),
+  snapshot: snapshot.optional(),
+  dependencies: z.array(dependency).max(512).optional(),
+  checksum: digest,
+});
+const failed = (reason = "RECOVERY_REQUIRED") => {
+  throw Object.assign(Error(reason), { reason });
+};
+const exists = (file) => lstatSync(file, { throwIfNoEntry: false });
+const key = (s) => String(s.dev) + ":" + String(s.ino);
+const describe = (s) => ({
+  dev: String(s.dev),
+  ino: String(s.ino),
+  mode: Number(s.mode) & 511,
+  uid: Number(s.uid),
+  gid: Number(s.gid),
+});
+export const sameFile = (a, b) =>
+  a && b && Object.keys(a).every((k) => a[k] === b[k]);
+export function rootKey(root) {
+  const stat = lstatSync(root, { bigint: true });
+  if (!stat.isDirectory() || realpathSync(root) !== root)
+    failed("OUTSIDE_ROOT");
+  return key(stat);
+}
+function read(file, limit, code, privateFile = false) {
+  const st = lstatSync(file, { bigint: true });
+  if (
+    !st.isFile() ||
+    st.nlink !== 1n ||
+    st.size > limit ||
+    realpathSync(file) !== file ||
+    (privateFile &&
+      process.platform !== "win32" &&
+      (st.uid !== BigInt(process.getuid()) || Number(st.mode) & 63))
+  )
+    failed(code);
+  const fd = openSync(
+    file,
+    constants.O_RDONLY |
+      (constants.O_NOFOLLOW ?? 0) |
+      (constants.O_NONBLOCK ?? 0),
+  );
+  try {
+    const actual = fstatSync(fd, { bigint: true });
+    if (!actual.isFile() || actual.nlink !== 1n || key(actual) !== key(st))
+      failed(code);
+    const bytes = readFileSync(fd);
+    const end = fstatSync(fd, { bigint: true });
+    if (
+      end.ctimeNs !== st.ctimeNs ||
+      end.size !== BigInt(bytes.length) ||
+      bytes.length > limit
+    )
+      failed(code);
+    return { file, identity: describe(st), revision: hash(bytes), bytes };
+  } finally {
+    closeSync(fd);
+  }
+}
+export function current(root, path) {
+  if (!safe(path) || !authored.test(path)) failed("INVALID_PATH");
+  return read(join(root, path), 4194304, "OUTSIDE_ROOT");
+}
+export function writable(target) {
+  const s = lstatSync(target.file);
+  if (
+    !(s.mode & 0o222) ||
+    s.mode & 0o7000 ||
+    (process.platform !== "win32" &&
+      (s.uid !== process.getuid() || !(s.mode & 0o200)))
+  )
+    failed("PERMISSION_DENIED");
+}
+export function flushDir(dir) {
+  if (process.platform === "win32") return;
+  const fd = openSync(dir, constants.O_RDONLY | (constants.O_DIRECTORY ?? 0));
+  try {
+    fsyncSync(fd);
+  } finally {
+    closeSync(fd);
+  }
+}
+function create(file, body, mode = 0o600, opened) {
+  const fd = openSync(file, "wx", 0o600);
+  const own = fstatSync(fd, { bigint: true });
+  try {
+    opened?.(describe(own));
+    writeFileSync(fd, body);
+    if (process.platform !== "win32") fchmodSync(fd, mode);
+    fsyncSync(fd);
+  } catch (e) {
+    // Only remove our own incomplete file, never an exchanged path.
+    if (key(lstatSync(file, { bigint: true })) === key(own)) unlinkSync(file);
+    throw e;
+  } finally {
+    closeSync(fd);
+  }
+}
+function checksum({ checksum, pid, ...data }) {
+  return hash(JSON.stringify(data));
+}
+function parseEntry(text, root) {
+  const e = JSON.parse(text);
+  if (e?.version !== undefined) {
+    if (
+      !record.safeParse(e).success ||
+      e.checksum !== checksum(e) ||
+      e.workspace !== rootKey(root) ||
+      hash(e.original) !== e.before ||
+      hash(e.candidate) !== e.after ||
+      (e.liveCommand && e.reviewed)
+    )
+      failed();
+    const meta = e.liveCommand ?? e.reviewed;
+    if (meta && applyReplacement(e.original, meta.patch) !== e.candidate)
+      failed();
+    if (e.liveCommand && e.liveCommand.file !== e.file) failed();
+    if (
+      e.reviewed &&
+      !meta.dependencies.some(
+        (d) => d.path === e.path && d.revision === e.before,
+      )
+    )
+      failed();
+  } else if (
+    !e ||
+    Object.keys(e).some(
+      (k) =>
+        ![
+          "pid",
+          "root",
+          "path",
+          "change",
+          "before",
+          "after",
+          "at",
+          "liveCommand",
+        ].includes(k),
+    )
+  )
+    failed();
+  if (
+    e.root !== hash(root) ||
+    !uuid.safeParse(e.change).success ||
+    !Number.isSafeInteger(e.pid) ||
+    e.pid < 1 ||
+    !filePath.safeParse(e.path).success ||
+    !digest.safeParse(e.before).success ||
+    !digest.safeParse(e.after).success ||
+    e.before === e.after
+  )
+    failed();
+  if (e.liveCommand) {
+    const m = commandJournalSchema.parse(e.liveCommand);
+    if (
+      !safe(m.binding.owner) ||
+      (m.binding.parent && !safe(m.binding.parent.path)) ||
+      m.dependencies.some((d) => !safe(d.path) || !authored.test(d.path))
+    )
+      failed();
+    e.liveCommand = m;
+  }
+  return e;
+}
+function withoutSource({ original, candidate, ...rest }, outcome) {
+  return { ...rest, outcome };
+}
+export function journal(root, state) {
+  const dir = join(state, hash(root));
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const stat = lstatSync(dir, { bigint: true });
+  if (
+    !stat.isDirectory() ||
+    realpathSync(dir) !== dir ||
+    (process.platform !== "win32" && stat.uid !== BigInt(process.getuid()))
+  )
+    failed();
+  // Existing v1 directories may have been created with the user's umask.
+  if (process.platform !== "win32" && Number(stat.mode) & 0o077) {
+    const fd = openSync(
+      dir,
+      constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW,
+    );
+    try {
+      if (key(fstatSync(fd, { bigint: true })) !== key(stat)) failed();
+      fchmodSync(fd, 0o700);
+    } finally {
+      closeSync(fd);
+    }
+  }
+  const pending = join(dir, "pending.json");
+  function ensure() {
+    if (
+      key(lstatSync(dir, { bigint: true })) !== key(stat) ||
+      realpathSync(dir) !== dir
+    )
+      failed();
+  }
+  function load(file) {
+    try {
+      ensure();
+      const data = read(file, max, "RECOVERY_REQUIRED");
+      const e = parseEntry(data.bytes.toString("utf8"), root);
+      if (
+        e.version &&
+        process.platform !== "win32" &&
+        (data.identity.mode & 63 || data.identity.uid !== process.getuid())
+      )
+        failed();
+      return e;
+    } catch {
+      failed();
+    }
+  }
+  function encode(entry) {
+    entry.checksum = checksum(entry);
+    const data = JSON.stringify(entry);
+    if (Buffer.byteLength(data) > max) failed("INVALID_PATCH");
+    try {
+      parseEntry(data, root);
+    } catch {
+      failed("INVALID_PATCH");
+    }
+    return data;
+  }
+  const target = (change, outcome) =>
+    join(dir, change + "-" + outcome + ".json");
+  function match(entry) {
+    const disk = load(pending);
+    if (
+      disk.change !== entry.change ||
+      disk.checksum !== entry.checksum ||
+      disk.pid !== entry.pid
+    )
+      failed();
+  }
+  function start(entry) {
+    ensure();
+    if (
+      exists(pending) ||
+      readdirSync(dir).filter((n) => n.endsWith(".json")).length >= 4096
+    )
+      failed();
+    const data = encode(entry);
+    flushDir(state);
+    create(pending, data);
+    flushDir(dir);
+  }
+  function stage(entry, file) {
+    match(entry);
+    create(file, entry.candidate, entry.target.mode, (identity) => {
+      const armed = {
+        ...entry,
+        stage: { ...identity, mode: entry.target.mode },
+      };
+      if (
+        identity.uid !== entry.target.uid ||
+        identity.gid !== entry.target.gid
+      )
+        failed("PERMISSION_DENIED");
+      const temp = join(dir, entry.change + ".arming");
+      create(temp, encode(armed));
+      match(entry);
+      renameSync(temp, pending);
+      Object.assign(entry, armed);
+      flushDir(dir);
+    });
+    flushDir(dirname(file));
+  }
+  function checkStage(entry, file) {
+    const data = read(file, 524288, "RECOVERY_REQUIRED");
+    if (!sameFile(entry.stage, data.identity) || data.revision !== entry.after)
+      failed();
+  }
+  function settle(entry, aborted = false) {
+    match(entry);
+    const disk = current(root, entry.path);
+    const file = join(dirname(disk.file), ".quil-" + entry.change + ".tmp");
+    const staged = exists(file);
+    let outcome =
+      disk.revision === entry.before
+        ? "unchanged"
+        : disk.revision === entry.after
+          ? "saved"
+          : null;
+    if (entry.version === 2) {
+      if (
+        outcome === "saved" &&
+        (!entry.stage || staged || !sameFile(entry.stage, disk.identity))
+      )
+        failed();
+      if (
+        outcome === "unchanged" &&
+        (!sameFile(entry.target, disk.identity) ||
+          (entry.stage && !staged && !aborted))
+      )
+        outcome = null;
+      if (staged) checkStage(entry, file);
+    } else if (
+      staged &&
+      read(file, 524288, "RECOVERY_REQUIRED").revision !== entry.after
+    )
+      failed();
+    if (staged) {
+      if (outcome === "saved") failed();
+      unlinkSync(file);
+    }
+    if (!outcome) failed();
+    flushDir(dirname(disk.file));
+    match(entry);
+    if (
+      exists(target(entry.change, "saved")) ||
+      exists(target(entry.change, "unchanged"))
+    )
+      failed();
+    renameSync(pending, target(entry.change, outcome));
+    flushDir(dir);
+    return outcome;
+  }
+  function scan(visit) {
+    ensure();
+    const names = readdirSync(dir).filter(
+      (n) => n.endsWith(".json") && n !== "pending.json",
+    );
+    if (names.length > 4096) failed();
+    const seen = new Set();
+    for (const name of names) {
+      if (!/^[0-9a-f-]{36}-(saved|unchanged)\.json$/.test(name)) failed();
+      const e = load(join(dir, name)),
+        outcome = name.endsWith("-saved.json") ? "saved" : "unchanged";
+      if (
+        name !== e.change + "-" + outcome + ".json" ||
+        seen.has(e.change) ||
+        (e.version && outcome === "saved" && !e.stage)
+      )
+        failed();
+      seen.add(e.change);
+      visit(withoutSource(e, outcome));
+    }
+    if (exists(pending)) {
+      const e = load(pending);
+      if (seen.has(e.change)) failed();
+      visit(withoutSource(e, "uncertain"));
+    }
+    return names.length;
+  }
+  return {
+    start,
+    stage,
+    checkStage,
+    match,
+    settle,
+    pending,
+    busy: () => !!exists(pending),
+    entries() {
+      const list = [];
+      scan((e) => {
+        if (e.liveCommand) list.push(e);
+      });
+      return list;
+    },
+    reviewed(command) {
+      let found;
+      scan((e) => {
+        if (e.reviewed?.command === command) {
+          if (found) failed();
+          found = e;
+        }
+      });
+      return found;
+    },
+    outcome(change) {
+      if (!uuid.safeParse(change).success) failed("INVALID_INPUT");
+      for (const outcome of ["saved", "unchanged"]) {
+        const file = target(change, outcome);
+        if (exists(file)) {
+          const e = load(file);
+          if (e.change !== change) failed();
+          return withoutSource(e, outcome);
+        }
+      }
+    },
+    recover() {
+      if (!exists(pending)) return;
+      const entry = load(pending);
+      try {
+        process.kill(entry.pid, 0);
+        failed("BUSY");
+      } catch (e) {
+        if (e.code !== "ESRCH") throw e;
+      }
+      try {
+        return { change: entry.change, outcome: settle(entry) };
+      } catch {
+        failed();
+      }
+    },
+  };
+}

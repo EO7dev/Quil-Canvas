@@ -88,6 +88,8 @@ function fault(error, command) {
     RECOVERY_REQUIRED:
       "The source outcome requires reconciliation before another write.",
     RESET_FAILED: "The temporary preview could not be confirmed cleared.",
+    DISK_FULL:"The disk is full. Free space before reviewing the edit again.",
+    PERMISSION_DENIED:"The source is read-only. Restore write access before trying again.",
     WRITE_FAILED: "The source write did not complete.",
     INVALID_PATCH:
       "The planned source patch is not a supported bounded change.",
@@ -101,7 +103,9 @@ function fault(error, command) {
       "The command could not be completed.",
     nextAction:
       source?.nextAction ??
-      (code === "RECOVERY_REQUIRED"
+      (code === "DISK_FULL" ? "Free disk space, then recheck the retained draft." :
+       code === "PERMISSION_DENIED" ? "Restore file access and review the draft again." :
+       code === "RECOVERY_REQUIRED"
         ? "Inspect the source and recover the workspace before making another change."
         : "Check command status, then refresh the selection before trying a new command."),
     retryable: [
@@ -762,7 +766,7 @@ export function commandSession({
         try {
           const lease = await changes.refreshedLease();
           await lease.verifyFile(operation.plan.path);
-          unchanged =
+          unchanged = !changes.pending() &&
             lease.resolve(operation.plan.path).revision ===
             operation.plan.revision;
         } catch {
@@ -867,9 +871,6 @@ export function commandSession({
       proof:operation.beforeProof,
       spans:[{start, end:start+expected.length,expected,replacement}],
     };
-    const grant = validationTicket(candidate, now, () => current(operation) &&
-      changes.owned(operation.command));
-
     return {
       begin(path, revision) {
         assertLive(operation);
@@ -882,12 +883,17 @@ export function commandSession({
       async submit(change, text, guard) {
         if (change !== operation.transaction || text !== plan.after)
           fail("INVALID_PATCH");
+        const snapshot=operation.controls ? {controls:operation.controls,viewport:{
+          width:operation.beforeProof.viewport,height:operation.beforeProof.viewportHeight,
+        }} : undefined;
+        if(snapshot)candidate.snapshot=snapshot;
+        const grant=validationTicket(candidate,now,()=>current(operation) && changes.owned(operation.command));
         const saved = await changes.submit(
           change,
           text,
           async () => {
             assertLive(operation);
-            await grant.consume(candidate, async () => {
+            const handle = await grant.consume(candidate, async () => {
               if (!guard) fail("INVALID_PATCH");
               await guard();
               assertLive(operation);
@@ -899,9 +905,11 @@ export function commandSession({
             });
             assertLive(operation);
             operation.persistenceEntered = true;
+            return handle;
           },
           meta,
           operation.command,
+          {candidate,snapshot},
         );
         if (
           !commandReceiptSchema.safeParse(saved.receipt).success ||
@@ -1735,6 +1743,14 @@ export function commandSession({
   return {
     hybridCheck,
     hybridSample,
+    async persistReviewed(command,version,prepare) {
+      const item=await workspace();
+      if(closed||item.blocked||item.outstanding)fail("RECOVERY_REQUIRED");
+      if(active)fail("BUSY");
+      const result=await changes.persistReviewed(command,version,prepare);
+      if(result.state==="uncertain")item.blocked=fault({reason:"RECOVERY_REQUIRED"},command);
+      return result;
+    },
     // Private M09 handoff. Verification receives a frozen host plan and
     // never calls the coordinator's begin/submit or any history mutator.
     async verifyReviewed(plan,transaction,receipt) {
