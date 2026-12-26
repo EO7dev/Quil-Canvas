@@ -31,6 +31,7 @@ import {
 } from "./disk.ts";
 import { discover, type Candidate } from "./discovery.ts";
 import { index, buildFile, type Snapshot } from "./indexing.ts";
+import { nextConfigStamp } from "./next-inputs.ts";
 import { page, locationPattern } from "./analysis.ts";
 
 type Notify = (change: Version | "rescan") => void;
@@ -112,6 +113,12 @@ function start(s: Session, watch: typeof observe) {
       (event, path) => {
         if (!active()) return;
         const name = path?.split(sep).join("/");
+        // Native Next dev may compile independently while Quil is open.
+        // Its default .next tree is never authored or read by the mapper.
+        // Ignore only that *root* output tree; hidden compiler configs still
+        // retire the snapshot and are pinned independently by nextConfigStamp.
+        if(s.candidate.project.framework==="next"&&name&&
+          (name===".next"||name.startsWith(".next/"))) return;
         if (
           name &&
           !safe(name) &&
@@ -432,6 +439,7 @@ export function createRegistry(watch = observe) {
       function inputsCurrent() {
         if (!valid()) return false;
         try {
+          if (current.nextStamp !== undefined && nextConfigStamp(s.candidate.root.path) !== current.nextStamp) return false;
           // Detect new config files and conflicting lockfiles even if their
           // creation event was dropped. Never evaluate a configuration.
           for (const { root, inputs } of s.candidate.metadata) {

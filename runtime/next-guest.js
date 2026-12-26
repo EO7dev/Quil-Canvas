@@ -31,6 +31,25 @@ function nextModules() {
               // CSSOM exposes equivalent shorthand/longhand serialization;
               // compare the canonical declaration list, not emitted CSS bytes.
               const normalize = style => [...style].sort().map(p => [p, style.getPropertyValue(p), style.getPropertyPriority(p)]);
+              // Lightning CSS can serialize complete border width/style/color
+              // longhands as a border shorthand, implicitly adding the five
+              // initial border-image values. Permit only this precise native
+              // compiler canonicalization, and only when all twelve authored
+              // side longhands are present. Any other transformation refuses.
+              if (settings.bundler === "turbopack") {
+                const reset = document.createElement("div").style;
+                reset.setProperty("border", "1px solid black");
+                const images = [...reset].filter(p => p.startsWith("border-image-"));
+                const allSides = ["top","right","bottom","left"].every(side =>
+                  ["width","style","color"].every(prop => original.getPropertyValue("border-"+side+"-"+prop)));
+                if (allSides && images.length === 5 && images.every(p =>
+                   !original.getPropertyValue(p) && actual.getPropertyValue(p) === reset.getPropertyValue(p) &&
+                   !actual.getPropertyPriority(p))) {
+                  // All these resets serialize as their initial values in
+                  // CSSOM when produced by the native border shorthand.
+                  for (const p of images) actual.removeProperty(p);
+                }
+              }
               if (JSON.stringify(normalize(original)) !== JSON.stringify(normalize(actual)))
                 rejected.add(binding.id);
               else mounted.set(token, rule);
@@ -61,7 +80,28 @@ const previewDriver = {
     const item = modules.find(([, m]) => m.nextCss && m.rules?.includes(rule));
     return item && [item[0], {...item[1], local:item[1].nextCss[item[1].rules.indexOf(rule)].local}];
   },
-  subscribe({ before }) {
-    if (module.hot) module.hot.dispose(before);
+  subscribe({ before, failed }) {
+    if (settings.bundler === "turbopack") {
+      let pending = false;
+      const timer = setInterval(async () => {
+        if (pending) return;
+        pending = true;
+        try {
+          const response = await fetch(settings.generationPath, {cache:"no-store",signal:AbortSignal.timeout(15000)});
+          if (!response.ok) throw Error();
+          const current = await response.json();
+          if (!Number.isInteger(current.generation) || current.generation < settings.generation)
+            throw Error();
+          if (current.generation !== settings.generation) {
+            clearInterval(timer);
+            before();
+            location.reload();
+          }
+        } catch { failed(); }
+        finally { pending = false; }
+      },500);
+      window.addEventListener("pagehide",()=>clearInterval(timer),{once:true});
+    }
+    if (typeof module !== "undefined" && module.hot) module.hot.dispose(before);
   },
 };

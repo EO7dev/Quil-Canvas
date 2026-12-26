@@ -1,54 +1,47 @@
-import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { hash } from "../src/engine/project/disk.ts";
+import { nextConfiguration, assertNextConfiguration } from "./next-config.mjs";
 
 const plan = (script) =>
-  /^next dev(?: --webpack)?$/.test(script) ? {} : undefined;
+  /^next dev(?: --(?:webpack|turbo|turbopack))?$/.test(script)
+    ? {bundler:script.endsWith(" --webpack")?"webpack":"turbopack"}
+    : undefined;
 function installed(lease) {
-  return [lease.root, lease.workspaceRoot].find((root) =>
-    existsSync(join(root, "node_modules/next/package.json")),
-  );
+  return [lease.root, lease.workspaceRoot].find((root)=>
+    existsSync(join(root,"node_modules/next/package.json")));
+}
+function supportedVersion(lease){
+  const base=installed(lease);
+  return !!base && /^16\./.test(JSON.parse(readFileSync(join(base,"node_modules/next/package.json"))).version);
+}
+function configuration(lease){
+  const config=nextConfiguration(lease.root,lease.workspaceRoot);
+  if(lease.authored.some(n=>/\.(?:tsx?|mts|cts)$/i.test(n))&&!config.files.some(([n])=>n==="tsconfig.json"))
+    throw Object.assign(Error("TypeScript source requires a reviewed tsconfig.json and installed compiler dependencies."),{code:"NEXT_CONFIG_UNSUPPORTED"});
+  return config;
 }
 export function supportsNext(lease) {
   try {
-    const base = installed(lease);
-    return (
-      !!base &&
-      /^16\./.test(
-        JSON.parse(readFileSync(join(base, "node_modules/next/package.json")))
-          .version,
-      ) &&
-      !readdirSync(lease.root).some((n) =>
-        /^(next\.config\.|\.env|(?:js|ts)config\.|postcss\.config\.|middleware\.|proxy\.)/.test(
-          n,
-        ),
-      ) &&
-      !lease.authored.some((n) =>
-        /^(?:src\/)?(?:instrumentation(?:-client)?|middleware|proxy)\./.test(n),
-      )
-    );
-  } catch {
-    return false;
-  }
+    return supportedVersion(lease) && lease.inputsCurrent() && !!configuration(lease);
+  } catch { return false; }
 }
 export const nextDriver = {
-  plan,
+  plan, configuration,
+  current: (lease,snapshot)=>assertNextConfiguration(lease.root,snapshot,lease.workspaceRoot),
   inspect(lease, script, { fault, trust }) {
-    if (!lease.inputsCurrent()) trust();
-    const manifest = readFileSync(join(lease.root, "package.json"));
-    if (hash(manifest) !== lease.catalog.manifest) trust();
-    const { scripts = {} } = JSON.parse(manifest);
-    if (
-      !supportsNext(lease) ||
-      !lease.catalog.scripts.includes(script) ||
-      !plan(scripts[script]) ||
-      scripts["pre" + script] ||
-      scripts["post" + script]
-    )
-      fault(
-        "UNSUPPORTED",
-        "Choose a plain Next 16 development project with default configuration.",
-      );
+    if(!lease.inputsCurrent()) trust();
+    const manifest=readFileSync(join(lease.root,"package.json"));
+    if(hash(manifest)!==lease.catalog.manifest) trust();
+    const {scripts={}}=JSON.parse(manifest);
+    if(!supportedVersion(lease)||!lease.catalog.scripts.includes(script)||
+        !plan(scripts[script])||scripts["pre"+script]||scripts["post"+script])
+      fault("UNSUPPORTED","Choose a Next 16 project with a supported development script.");
+    try {configuration(lease);} catch(error) {
+      fault("UNSUPPORTED",error.code==="NEXT_CONFIG_UNSUPPORTED"?error.message:"Cannot confirm Next configuration.",
+        "Use a supported declarative Next/TypeScript/PostCSS configuration or open a different project.");
+    }
+    if(!lease.inputsCurrent()) trust();
     return scripts[script];
   },
   child: new URL("./next-child.mjs", import.meta.url),

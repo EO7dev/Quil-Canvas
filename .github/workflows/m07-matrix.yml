@@ -16,23 +16,25 @@ concurrency:
   group: m07-matrix-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 jobs:
+  # Limit the number of runnable jobs queued at once. Every wave retains the
+  # original cell names, dimensions, assertions and runner parallelism.
   browser-matrix:
-    name: ${{ matrix.framework }} / ${{ matrix.width }} / ${{ matrix.profile }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 70
+    name: &cell-name ${{ matrix.framework }} / ${{ matrix.width }} / ${{ matrix.profile }}
+    runs-on: &cell-runner ubuntu-latest
+    timeout-minutes: &cell-timeout 70
     strategy:
-      fail-fast: false
-      max-parallel: 12
+      fail-fast: &cell-fail-fast false
+      max-parallel: &cell-max-parallel 12
       matrix:
         framework: [vite, pages, app]
-        width: [390, 768, 1440]
-        profile: [instance, global, module]
-    env:
+        width: &cell-widths [390, 768, 1440]
+        profile: &cell-profiles [instance, global, module]
+    env: &cell-env
       HEADLESS: "1"
       QUIL_MATRIX_FRAMEWORK: ${{ matrix.framework }}
       QUIL_MATRIX_WIDTH: ${{ matrix.width }}
       QUIL_MATRIX_PROFILE: ${{ matrix.profile }}
-    steps:
+    steps: &cell-steps
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
@@ -46,7 +48,7 @@ jobs:
       - name: Install Next.js 16
         if: matrix.framework != 'vite'
         run: |
-          npm install --no-save --package-lock=false --ignore-scripts --no-audit --no-fund next@16
+          npm install --no-save --package-lock=false --ignore-scripts --no-audit --no-fund next@16.5.3
           node -p 'require("next/package.json").version'
       - id: acceptance
         name: Verify every command property
@@ -56,3 +58,84 @@ jobs:
         env:
           QUIL_MATRIX_PROFILE: page
         run: node --test --test-concurrency=1 tests/m07-matrix.mjs
+
+
+  browser-matrix-turbo:
+    needs: browser-matrix
+    # Test failures must not suppress other frameworks; cancellation still
+    # stops obsolete runs rather than spending time on a superseded head.
+    if: ${{ !cancelled() }}
+    name: *cell-name
+    runs-on: *cell-runner
+    timeout-minutes: *cell-timeout
+    strategy:
+      fail-fast: *cell-fail-fast
+      max-parallel: *cell-max-parallel
+      matrix:
+        framework: [pages-turbo, app-turbo]
+        width: *cell-widths
+        profile: *cell-profiles
+    env: *cell-env
+    steps: *cell-steps
+
+  browser-matrix-config-webpack:
+    needs: browser-matrix-turbo
+    if: ${{ !cancelled() }}
+    name: *cell-name
+    runs-on: *cell-runner
+    timeout-minutes: *cell-timeout
+    strategy:
+      fail-fast: *cell-fail-fast
+      max-parallel: *cell-max-parallel
+      matrix:
+        framework: [pages-config-webpack, app-config-webpack]
+        width: *cell-widths
+        profile: *cell-profiles
+    env: *cell-env
+    steps: *cell-steps
+
+  browser-matrix-config-turbo:
+    needs: browser-matrix-config-webpack
+    if: ${{ !cancelled() }}
+    name: *cell-name
+    runs-on: *cell-runner
+    timeout-minutes: *cell-timeout
+    strategy:
+      fail-fast: *cell-fail-fast
+      max-parallel: *cell-max-parallel
+      matrix:
+        framework: [pages-config-turbo, app-config-turbo]
+        width: *cell-widths
+        profile: *cell-profiles
+    env: *cell-env
+    steps: *cell-steps
+
+  matrix-complete:
+    # GitHub reports skipped jobs as successful checks. A required gate must
+    # run after failures/skips too, and reject anything except all four
+    # successful matrix waves. No checkout, API request or secret is needed.
+    name: M07 matrix complete
+    needs: [browser-matrix, browser-matrix-turbo, browser-matrix-config-webpack, browser-matrix-config-turbo]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 1
+    permissions: {}
+    steps:
+      - name: Require every matrix wave to succeed
+        shell: bash
+        env:
+          PLAIN_WEBPACK: ${{ needs.browser-matrix.result }}
+          PLAIN_TURBOPACK: ${{ needs.browser-matrix-turbo.result }}
+          CONFIGURED_WEBPACK: ${{ needs.browser-matrix-config-webpack.result }}
+          CONFIGURED_TURBOPACK: ${{ needs.browser-matrix-config-turbo.result }}
+        run: |
+          set -euo pipefail
+          failed=0
+          for wave in PLAIN_WEBPACK PLAIN_TURBOPACK CONFIGURED_WEBPACK CONFIGURED_TURBOPACK; do
+            result="${!wave}"
+            printf '%s: %s\n' "$wave" "$result"
+            if [[ "$result" != "success" ]]; then
+              failed=1
+            fi
+          done
+          exit "$failed"

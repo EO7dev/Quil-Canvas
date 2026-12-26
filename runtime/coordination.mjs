@@ -183,6 +183,7 @@ export function coordinator(
     state = join(homedir(), ".quil", "transactions"),
     now = Date.now,
     checkpoint = () => {},
+    configurationCurrent = () => true,
   } = {},
 ) {
   const held = new Map(),
@@ -197,7 +198,7 @@ export function coordinator(
     const id = selected();
     if (!id) reject("SELECT_PROJECT");
     const l = registry.lease(id);
-    if (!l.inputsCurrent()) reject("STALE_REVISION");
+    if (!l.inputsCurrent() || !configurationCurrent(id)) reject("STALE_REVISION");
     return l;
   }
   async function refreshedLease() {
@@ -329,7 +330,7 @@ export function coordinator(
       authorizeOwner(command);
       return await registry.trackWrite(project, () => {
         authorizeOwner(command);
-        if (!l.inputsCurrent() || selected() !== project)
+        if (!l.inputsCurrent() || !configurationCurrent(project) || selected() !== project)
           reject("STALE_REVISION");
         const log = journal(l.root, state);
         if (existsSync(log.pending)) reject("RECOVERY_REQUIRED");
@@ -364,6 +365,7 @@ export function coordinator(
           checkpoint("staged");
           if (
             !l.inputsCurrent() ||
+            !configurationCurrent(project) ||
             current(l.root, path).revision !== item.revision ||
             realpathSync(stage) !== stage ||
             !lstatSync(stage).isFile() ||

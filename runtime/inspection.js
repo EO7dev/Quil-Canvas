@@ -709,6 +709,13 @@ function createInspection(send, live, excluded = "#root,#app", canProbe = () => 
           if (proof.conflict || proof.inline || proof.sheet?.file !== check.file ||
               proof.sheet.revision !== check.revision) return { value: "waiting" };
         }
+        // A matching source revision can be mounted while web fonts are
+        // still loading (e.g. Next's development overlay). Appearance
+        // snapshots deliberately require loaded fonts; the temporary absence
+        // of evidence isn't a settled value mismatch. Let the existing bounded
+        // verification loop wait, without relaxing any source or value proof.
+        if (appearance.isAppearance(check.property) && document.fonts?.status === "loading")
+          return { value: "waiting" };
         const c = check.context;
         const intent=layoutIntent("assess_layout_change",{property:check.property,value:check.value,strategy:check.strategy});
         if(!intent)return {error:"INVALID_INPUT"};

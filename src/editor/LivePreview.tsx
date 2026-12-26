@@ -36,6 +36,7 @@ export function LivePreview({
   const dialog = useRef<HTMLDialogElement>(null),
     frame = useRef<HTMLIFrameElement>(null);
   const observed = useRef("unavailable");
+  const failedOwnedSession = useRef<string | undefined>(undefined);
   const bridge = useRef<ReturnType<typeof connectFrame> | null>(null);
   const paddingCurrent = useRef<LivePaddingController | null>(null);
   const historyRestoreGuard = useRef((command: string) =>
@@ -322,12 +323,16 @@ export function LivePreview({
       const res = await api.status(server.session);
       if (stopped) return;
       if (!res.ok && res.error.code !== "BUSY") setHealth(res.error.message);
-      if (res.ok)
+      if (res.ok) {
+        // An owned host's failed phase is terminal for this session. Unlike
+        // a missing bridge/network signal it authorizes retiring the frame.
+        failedOwnedSession.current = server.owned && res.value.phase === "failed" ? server.session : undefined;
         setHealth(
           res.value.phase === "failed"
             ? "Development server stopped. Stop this preview and reopen the application."
             : "",
         );
+      }
       if (
         res.ok &&
         server.instrumented &&
@@ -409,7 +414,15 @@ export function LivePreview({
   }
   async function stop() {
     padding.invalidateHistoryTarget();
-    if (!(await padding.beforeChange())) return;
+    if (failedOwnedSession.current !== server.session && !(await padding.beforeChange())) {
+      // A failed in-memory draft cannot acknowledge restoration after its
+      // owned server has died. The host still reconciles commands and stops
+      // the process; don't bypass restoration for a healthy/unknown runtime.
+      if (!server.owned) return;
+      const status = await api.status(server.session);
+      if (!status.ok || status.value.phase !== "failed") return;
+      failedOwnedSession.current = server.session;
+    }
     setBusy(true);
     let result = await api.stop(server.session);
     // BUSY means the operation was refused before dispatch. Never replay a

@@ -3,9 +3,10 @@ import assert from "node:assert/strict";
 import { mkdir, symlink, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fixture, studio } from "./live-support.mjs";
-for (const router of ["pages", "app"])
+for (const bundler of ["webpack","turbopack"])
+ for (const router of ["pages", "app"])
  for (const mode of ["fixed","relative","hug"])
-  test("Next.js 16 " + router + " renders and persists "+mode, {timeout:120000}, async (t) => {
+  test("Next.js 16 " + bundler + " " + router + " renders and persists "+mode, {timeout:120000}, async (t) => {
     const { root, write, pkg } = await fixture(t, { missing: true });
     await symlink(
       process.env.QUIL_NEXT_MODULES ?? join(process.cwd(), "node_modules"),
@@ -16,7 +17,7 @@ for (const router of ["pages", "app"])
       "package.json",
       JSON.stringify({
         ...JSON.parse(pkg),
-        scripts: { dev: "next dev" },
+        scripts: { dev: bundler==="turbopack"&&mode==="fixed" ? (router==="pages"?"next dev":"next dev --turbo") : "next dev --"+bundler },
         dependencies: { next: "*", react: "*", "react-dom": "*" },
       }),
     );
@@ -41,6 +42,9 @@ for (const router of ["pages", "app"])
     await click("Approve and start");
     await live.waitFor();
     await frame.locator("article").waitFor();
+    const chunks=await frame.locator("script[src]").evaluateAll(nodes=>nodes.map(n=>n.getAttribute("src")));
+    assert.equal(chunks.some(path=>/webpack(?:[-.]|\/)/.test(path)),bundler==="webpack",JSON.stringify(chunks));
+    if(bundler==="turbopack")assert.ok(chunks.some(path=>/turbopack/i.test(path)),JSON.stringify(chunks));
     await live.getByText("Live", { exact: true }).waitFor();
     await live.getByRole("button", { name: "Edit", exact: true }).click();
     await frame.locator("article").click();
@@ -101,11 +105,12 @@ for (const router of ["pages", "app"])
 
 // Provenance is not inferred from generated class strings, computed values
 // or an unverified manifest. A copied marker must not authorize a write.
-for (const router of ["pages","app"])
-  test("Next " + router + " refuses copied CSS Module proof without writes", {timeout:120000}, async t => {
+for (const bundler of ["webpack","turbopack"])
+ for (const router of ["pages","app"])
+  test("Next " + bundler + " " + router + " refuses copied CSS Module proof without writes", {timeout:120000}, async t => {
     const f = await fixture(t,{missing:true});
     await symlink(process.env.QUIL_NEXT_MODULES ?? join(process.cwd(),"node_modules"),join(f.root,"node_modules"),"dir");
-    await f.write("package.json",JSON.stringify({...JSON.parse(f.pkg),scripts:{dev:"next dev"},dependencies:{next:"*",react:"*","react-dom":"*"}}));
+    await f.write("package.json",JSON.stringify({...JSON.parse(f.pkg),scripts:{dev:"next dev --"+bundler},dependencies:{next:"*",react:"*","react-dom":"*"}}));
     await mkdir(join(f.root,router));
     if(router==="app") await f.write("app/layout.jsx","export default function Layout({children}){return <html><body>{children}</body></html>}");
     const css=".card{width:120px;height:76px;padding:8px;box-sizing:border-box;}\n";
@@ -137,4 +142,41 @@ for (const router of ["pages","app"])
     assert.ok(["AMBIGUOUS_SOURCE","UNSUPPORTED"].includes(result.error.code),JSON.stringify(result));
     assert.equal(await readFile(join(f.root,"card.module.css"),"utf8"),css);
     assert.equal(await readFile(join(f.root,file),"utf8"),jsx);
+  });
+
+for (const router of ["pages","app"])
+  test("Next turbopack "+router+" fresh route refuses invalid authored generation", {timeout:120000}, async t=>{
+    const f=await fixture(t,{missing:true});
+    await symlink(process.env.QUIL_NEXT_MODULES??join(process.cwd(),"node_modules"),join(f.root,"node_modules"),"dir");
+    await f.write("package.json",JSON.stringify({...JSON.parse(f.pkg),scripts:{dev:"next dev"},dependencies:{next:"*",react:"*", "react-dom":"*"}}));
+    await mkdir(join(f.root,router));
+    if(router==="app")await f.write("app/layout.jsx","export default function Layout({children}){return <html><body>{children}</body></html>}");
+    const file=router==="app"?"app/page.jsx":"pages/index.jsx";
+    const original='export default function Home(){return <article style={{width:120}}>Current healthy generation</article>}';
+    await f.write(file,original);
+    const a=await studio(t,f.root);
+    a.page.setDefaultTimeout(35000);
+    await a.button("Review dev").waitFor();
+    await a.runtime.agent("connect");
+    await a.launch();
+    const article=a.frame.locator("article");
+    assert.equal(await article.textContent(),"Current healthy generation");
+    const origin=new URL(await a.live.locator("iframe").getAttribute("src")).origin;
+    const invalid="export default function Home(){return <";
+    await f.write(file,invalid);
+    // The request is immediate, not delayed for a watcher. A successful
+    // response carrying the old route would be false verification evidence.
+    let result;
+    try { result=await fetch(origin,{signal:AbortSignal.timeout(20000)}); }
+    catch(error){assert.ok(error instanceof Error);}
+    if(result){
+      assert.equal(result.ok,false,await result.text());
+      assert.ok([500,503].includes(result.status));
+    }
+    await a.live.getByText("Unavailable",{exact:true}).waitFor();
+    await assert.rejects(a.runtime.agent("get_selection"));
+    assert.equal(await readFile(join(f.root,file),"utf8"),invalid);
+    await a.click("Stop preview");
+    await a.live.waitFor({state:"detached"});
+    await assert.rejects(fetch(origin,{signal:AbortSignal.timeout(3000)}));
   });

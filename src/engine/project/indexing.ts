@@ -1,4 +1,5 @@
 import { fileRoute } from "./frameworks.ts";
+import { nextConfigStamp } from "./next-inputs.ts";
 import type {
   Catalog,
   ComponentId,
@@ -9,9 +10,9 @@ import type {
 } from "../../../contracts/Quil-Engine-Contract";
 import { type Candidate } from "./discovery.ts";
 import { analyze, page, resolveImport, type FileFacts } from "./analysis.ts";
-import { authored, hash, id, limit, source, walk } from "./disk.ts";
+import { authored, hash, id, limit, source, stale, walk } from "./disk.ts";
 export const buildFile =
-  /^(?:index\.html|(?:tsconfig|jsconfig)(?:\.[\w-]+)?\.json|(?:vite|next|postcss|tailwind)\.config\.[cm]?[jt]s)$/;
+  /^(?:index\.html|(?:tsconfig|jsconfig)(?:\.[\w-]+)?\.json|(?:vite|next|postcss|tailwind)\.config\.(?:[cm]?[jt]s|json))$/;
 export type Entry = { id: FileId; revision: Revision; facts: FileFacts };
 export type Snapshot = {
   catalog: Catalog;
@@ -20,6 +21,7 @@ export type Snapshot = {
   changed: Set<string>;
   parsed: number;
   inputs: Record<string, string>;
+  nextStamp?: string;
 };
 export async function index(
   candidate: Candidate,
@@ -28,6 +30,7 @@ export async function index(
   check: () => void,
 ): Promise<Snapshot> {
   const { project, root } = candidate;
+  const nextStamp = project.framework === "next" ? nextConfigStamp(root.path) : undefined;
   const entries = new Map<string, Entry>(),
     reverse = new Map<string, Set<string>>(),
     changed = new Set<string>();
@@ -187,5 +190,7 @@ export async function index(
     components,
     unresolved: [...unknown],
   };
-  return { catalog, entries, reverse, changed, parsed, inputs };
+  if (nextStamp !== undefined && nextConfigStamp(root.path) !== nextStamp)
+    stale("Next configuration");
+  return { catalog, entries, reverse, changed, parsed, inputs, nextStamp };
 }
