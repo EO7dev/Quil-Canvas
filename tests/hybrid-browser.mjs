@@ -97,6 +97,11 @@ test(
     await assert.rejects(runtime.agent("propose_draft", reply), /STALE_TARGET/);
     const review = await run("Refresh proposal");
     assert.equal(review.spans.length, 2);
+    assert.equal(
+      review.digest,
+      undefined,
+      "individual probes cannot certify combined layout",
+    );
     assert.equal(await readFile(join(f.root, "main.jsx"), "utf8"), code);
     await run("Discard draft");
     assert.equal(await button("Restore suggestions").count(), 0);
@@ -119,6 +124,70 @@ test(
     await live.getByText("Use a synthetic list.", { exact: true }).waitFor();
     await run("Discard draft");
     assert.equal(await readFile(join(f.root, "main.jsx"), "utf8"), code);
+    assert.deepEqual(app.errors, []);
+  },
+);
+
+test(
+  "M08 studio reviews a static active branch, validates it once and exposes no writer",
+  { timeout: 90000 },
+  async (t) => {
+    const f = await fixture(t);
+    const code =
+      'import React from "react";import {createRoot} from "react-dom/client";const regular=true;createRoot(document.getElementById("root")).render(<main><article style={{width:regular?180:90,height:64}}>Order</article><aside>Control</aside></main>)';
+    await f.write("main.jsx", code);
+    const app = await studio(t, f.root, { hybrid: true });
+    const { page, live, runtime, frame } = app;
+    await app.button("Review dev").waitFor();
+    await runtime.agent("connect");
+    await app.launch();
+    const click = (name) =>
+      live.getByRole("button", { name, exact: true }).click();
+    await click("Edit");
+    await frame.locator("article").click();
+    await live.getByText("Hybrid draft", { exact: true }).click();
+    const run = async (name) => {
+      const reply = page.waitForResponse(
+        (r) =>
+          r.request().method() === "POST" &&
+          r.request().postDataJSON()?.[0] === "hybrid",
+      );
+      await click(name);
+      const result = await (await reply).json();
+      assert.ok(result.ok, JSON.stringify(result));
+      return result.value;
+    };
+    await live.getByLabel("Draft property").selectOption("height");
+    await click("Protect current value");
+    await live.getByLabel("Draft property").selectOption("width");
+    await live.getByLabel("Draft value").fill("204");
+    await click("Add to draft");
+    assert.equal((await run("Check draft")).phase, "prepared");
+    await run("Share draft with agent");
+    const task = await runtime.agent("take_draft");
+    assert.deepEqual(task.protectedValues, [{ property: "height", value: 64 }]);
+    const result = await runtime.agent("propose_draft", {
+      request: task.request,
+      version: task.version,
+      edits: [
+        { property: "width", ...task.intents[0].slots[0], replacement: "204" },
+      ],
+    });
+    assert.deepEqual(result, { status: "review-only" });
+    const proposal = await run("Refresh proposal");
+    assert.equal(proposal.spans[0].expected, "180");
+    assert.match(proposal.digest, /^[0-9a-f]{64}$/);
+    const approved = await run("Validate reviewed diff");
+    assert.equal(approved.phase, "validated");
+    assert.ok(!("ticket" in approved));
+    assert.equal(
+      await frame
+        .locator("article")
+        .evaluate((el) => getComputedStyle(el).width),
+      "180px",
+    );
+    assert.equal(await readFile(join(f.root, "main.jsx"), "utf8"), code);
+    await run("Discard draft");
     assert.deepEqual(app.errors, []);
   },
 );

@@ -214,6 +214,7 @@ async function fixture(t, options = {}) {
       proof: p,
       report,
       snapshot: "stable-layout",
+      controls: {route:"/",index:0,peers:[],targetBox:[0,0,200,50]},
       dependencies: lease.authored.map((name) => lease.resolve(name)),
     };
   }
@@ -1649,6 +1650,7 @@ async function hybridFixture(t, options = {}) {
   const h = hybridSession({
     check: f.commands.hybridCheck,
     sample: f.commands.hybridSample,
+    verifyReviewed: f.commands.verifyReviewed,
     now: () => f.hooks.time ?? 0,
     valid: (session) => session === "session" && f.hooks.live,
   });
@@ -1953,4 +1955,88 @@ test("discard overtakes an in-flight context request without exposing the task",
   paused.open();
   await assert.rejects(read, /STALE_TARGET/);
   assert.equal((await h.agent("take_draft", {})).available, false);
+});
+
+test("M08 a matching render cannot conceal changed dependencies after save", async t => {
+  const f = await fixture(t);
+  f.hooks.verify = async () => writeFile(join(f.root,"app.css"),"body{margin:42px}");
+  const {result,command}=await f.edit(26);
+  assert.equal(result.state,"saved-unverified");
+  assert.equal(result.error.code,"VERIFY_FAILED");
+  assert.match(result.error.nextAction,/verif/i);
+  assert.equal(await f.read(),literal.replace("padding:16","padding:26"));
+  assert.deepEqual(result.history,{undo:1,redo:0});
+  delete f.hooks.verify;
+  await writeFile(join(f.root,"app.css"),"body{margin:0}\n");
+  assert.equal((await f.registry.port.rescan(f.id)).ok,true);
+  const retry=await f.request({action:"verifyAgain",command});
+  assert.equal(retry.state,"verified");
+  assert.deepEqual(retry.receipt,result.receipt);
+  assert.equal((await f.changes.events()).length,1);
+});
+
+test("M08 exact diff review grants a private, revocable static-branch ticket only",async t=>{
+  for (const predicate of ["1===1","1===0","700<window.innerWidth"]) {
+    const source=literal.replace("padding:16","padding:"+predicate+"?16:8");
+    const {f,h,studio,prepare}=await hybridFixture(t,{source});
+    // The fixture derives padding from a numeric source. Supply the actual
+    // observed CSS here, including a misleading match for the false branch.
+    f.hooks.proof={current:"16px",specified:"16px"};
+    const {draft,version}=await prepare();
+    await studio({action:"share",draft,version,consent:true});
+    const task=await h.agent("take_draft",{});
+    const edit={property:"padding",...task.intents[0].slots[0],replacement:"24"};
+    await assert.rejects(h.agent("propose_draft",{request:task.request,version,edits:[edit]}),/INVALID_PATCH/);
+    const next=await prepare();
+    const ref={draft:next.draft,version:next.version};
+    await studio({...ref,action:"share",consent:true});
+    const req=await h.agent("take_draft",{});
+    await h.agent("propose_draft",{request:req.request,version:ref.version,edits:[{...edit,replacement:"20"}]});
+    const review=await studio({...ref,action:"review"});
+    if(predicate==="1===1"){
+      assert.match(review.digest,/^[a-f0-9]{64}$/);
+      const approval={...ref,action:"approve",digest:review.digest};
+      await assert.rejects(studio({...approval,digest:"0".repeat(64)}),/INVALID_PATCH/);
+      const approved=await studio(approval);
+      assert.equal(approved.phase,"validated");
+      assert.equal("ticket" in approved,false);
+      await assert.rejects(studio(approval),/STALE_TARGET/);
+      h.pair(false);
+      await assert.rejects(studio({...ref,action:"review"}),/STALE_TARGET/);
+    } else assert.equal(review.digest,undefined);
+    assert.equal(await f.read(),source);
+    assert.equal((await f.changes.events()).length,0);
+  }
+});
+
+test("M08 native draft grants expire, refuse changed dependencies and consume once before handoff",async t=>{
+  for(const fault of ["expired","changed","valid"]){
+    const {f,prepare,h,studio}=await hybridFixture(t,{source:literal});
+    const {draft,version,digest}=await prepare();
+    assert.ok(digest);
+    const transaction=uuid();
+    const consume=()=>h.consumeValidated("session",draft,version,transaction);
+    await assert.rejects(consume(),/STALE_TARGET/);
+    assert.equal((await studio({action:"approve",draft,version,digest})).phase,"validated");
+    if(fault==="expired") f.hooks.time=30001;
+    if(fault==="changed")await writeFile(join(f.root,"app.css"),"body{margin:30px}");
+    if(fault==="valid"){
+      const handoff=await consume();
+      const {plan}=handoff;
+      assert.equal(plan.after,literal.replace("padding:16","padding:20"));
+      const receipt={project:f.id,transaction,command:draft,intent:"edit",
+        before:{file:plan.file,revision:hash(literal)},after:{file:plan.file,revision:hash(plan.after)}};
+      const mismatch=await handoff.verify({...receipt,transaction:uuid()});
+      assert.deepEqual(mismatch.failed,["receipt-or-coverage"]);
+      assert.equal(f.saved.length,0);
+      f.hooks.verification="checked";
+      const missingWrite=await handoff.verify(receipt);
+      assert.equal(missingWrite.state,"saved-unverified");
+      assert.deepEqual(missingWrite.failed,["source-or-session"]);
+      assert.equal(f.saved[0].site,marker({file:"main.jsx",text:plan.after,revision:hash(plan.after)},plan.after.indexOf("<article")));
+    }else await assert.rejects(consume(),e=>["STALE_TARGET","STALE_REVISION"].includes(e.reason??e.fault?.code));
+    await assert.rejects(consume(),/STALE_TARGET/);
+    assert.equal(await f.read(),literal);
+    assert.equal((await f.changes.events()).length,0);
+  }
 });

@@ -1664,3 +1664,78 @@ test("M07e text, numeric sizing and exact mixed history stay property-bound",{ti
   }
   assert.equal((await journal(app)).length,6);assert.deepEqual(app.errors,[]);
 });
+
+test("M08 clean rebuild rejects a shifted sibling and masked target, then checks the same receipt read-only", {timeout:90000},async t=>{
+  // The runtime deliberately applies a conflicting override after a rebuild.
+  const source='import React from "react";import {createRoot} from "react-dom/client";import "./app.css";createRoot(document.getElementById("root")).render(<main><article style={{padding:16}}>Card</article><aside>Keep</aside></main>)';
+  const app=await setup(t,source,{"app.css":css+'article[style*="24px"] + aside {transform:translateX(25px)}'},0);
+  const started=await begin(app);
+  await app.field.fill("24");
+  await rendered(app,[24]);
+  await app.panel.getByRole("button",{name:"Apply padding",exact:true}).click();
+  const saved=await assertSaved(app,started.command);
+  assert.equal(saved.state,"saved-unverified",JSON.stringify(saved));
+  assert.equal(saved.error.code,"VERIFY_FAILED");
+  assert.equal(saved.coverage.peers,1);
+  assert.equal(saved.coverage.scope,"instance");
+  assert.equal(saved.coverage.viewport.width,await app.frame.locator("body").evaluate(()=>innerWidth));
+  assert.equal(saved.verification,"different");
+  await rendered(app,[24]);
+  assert.equal(await app.read(),source.replace("padding:16","padding:24"));
+  const entries=await journal(app);
+  assert.equal(entries.length,1);
+  const article=app.frame.locator("article");
+  await article.evaluate(node=>{
+    node.nextElementSibling.style.transform="none";
+    node.style.padding="12px";
+    const sheet=new CSSStyleSheet();
+    sheet.replaceSync("article {padding:24px!important}");
+    document.adoptedStyleSheets=[sheet];
+  });
+  await rendered(app,[24]);
+  const again=async()=> (await app.rpc({action:"verifyAgain",command:started.command})).value;
+  const masked=await again();
+  assert.equal(masked.state,"saved-unverified",JSON.stringify(masked));
+  assert.equal(masked.error.code,"VERIFY_FAILED");
+  await article.evaluate(node=>{document.adoptedStyleSheets=[];node.style.padding="24px"});
+  const repaired=await again();
+  assert.equal(repaired.state,"verified",JSON.stringify(repaired));
+  assert.deepEqual(repaired.receipt,saved.receipt);
+  assert.deepEqual(repaired.history,{undo:1,redo:0});
+  assert.deepEqual(await journal(app),entries);
+  assert.deepEqual(app.errors,[]);
+});
+
+for (const fault of ["syntax","exception","lost target","stale build"]) {
+  test("M08 after-save "+fault+" preserves the receipt and history", {timeout:90000},async t=>{
+    const app=await setup(t,uniqueMain,{},0);
+    const started=await begin(app,"Across the product");
+    await app.field.fill("24");
+    await rendered(app,[24]);
+    let injected=0;
+    // Corrupt only the rebuilt module delivered to the preview. The authored
+    // file and durable receipt must still describe the real native save.
+    await app.page.route(/\/Card\.jsx(?:\?.*)?$/,async route=>{
+      const response=await route.fetch();
+      const body=await response.text();
+      if(await app.read("Card.jsx")===component)return route.fulfill({response});
+      injected++;
+      if(fault==="syntax")return route.fulfill({response,body:"export const broken = ;"});
+      if(fault==="exception")return route.fulfill({response,body:'throw Error("M08 fixture crash");'+body});
+      if(fault==="lost target")return route.fulfill({response,body:body.replaceAll("data-quil-site","data-missing-site")});
+      return route.fulfill({response,body:body.replaceAll(/"revision":"[a-f0-9]{64}"/g,'"revision":"'+"0".repeat(64)+'"')});
+    });
+    await app.panel.getByRole("button",{name:"Apply padding",exact:true}).click();
+    const saved=await settled(app,started.command);
+    assert.ok(injected>0,"fault reached the rebuilt module");
+    assert.equal(saved.state,"saved-unverified",JSON.stringify(saved));
+    assert.equal(saved.error.code,"VERIFY_FAILED");
+    assert.equal(saved.receipt.command,started.command);
+    assert.equal(await app.read("Card.jsx"),component.replace("padding=16","padding=24"));
+    assert.deepEqual(saved.history,{undo:1,redo:0});
+    const entries=await journal(app);
+    assert.equal(entries.length,1);
+    assert.equal(JSON.parse(entries[0].text).change,saved.receipt.transaction);
+    assert.equal(app.commands.filter(x=>x.payload.action==="commit").length,1);
+  });
+}
