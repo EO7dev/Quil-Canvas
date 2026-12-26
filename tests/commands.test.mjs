@@ -1640,3 +1640,317 @@ test("owned preview retirement never clears an uncertain durable source outcome"
  assert.equal((await f.request({action:"status",command:b.command})).state,"uncertain");
  assert.equal(await f.read(),literal+"// outside change");
 });
+
+import { hybridSession } from "../runtime/hybrid.mjs";
+
+async function hybridFixture(t, options = {}) {
+  const source = literal.replace("padding:16", "padding:16 + 0");
+  const f = await fixture(t, { source, ...options });
+  const h = hybridSession({
+    check: f.commands.hybridCheck,
+    sample: f.commands.hybridSample,
+    now: () => f.hooks.time ?? 0,
+    valid: (session) => session === "session" && f.hooks.live,
+  });
+  h.pair(true);
+  const studio = (input) => h.studio("session", input);
+  const prepare = (value = 20) =>
+    studio({
+      action: "prepare",
+      instance: f.instance,
+      scope: "instance",
+      intents: [{ property: "padding", value }],
+    });
+  return { f, h, studio, prepare };
+}
+test("hybrid native fast path and local sample leave source and history untouched", async (t) => {
+  const { f, prepare, studio, h } = await hybridFixture(t, { source: literal });
+  const { draft, version, phase } = await prepare();
+  assert.equal(phase, "native");
+  await assert.rejects(
+    studio({ action: "share", draft, version, consent: true }),
+    /STALE_TARGET/,
+  );
+  assert.deepEqual(
+    await studio({ action: "preview", draft, version, property: "padding" }),
+    { phase: "sampled" },
+  );
+  assert.equal(f.draft, undefined);
+  assert.equal(f.commands.busy(), false);
+  assert.equal(await f.read(), literal);
+  assert.equal(f.saved.length, 0);
+  assert.equal((await h.agent("take_draft", {})).available, false);
+  await assert.rejects(
+    studio({ action: "review", draft, version }),
+    /STALE_TARGET/,
+  );
+});
+test("hybrid unknown arithmetic cannot become a proposal or hide a failed reset", async (t) => {
+  const { f, studio, prepare } = await hybridFixture(t);
+  const { draft, version, phase } = await prepare();
+  assert.equal(phase, "external-review");
+  f.hooks.cancelFails = true;
+  f.hooks.preview = (payload) => {
+    if (payload.action === "finish") throw Error("missing acknowledgement");
+  };
+  await assert.rejects(
+    studio({ action: "preview", draft, version, property: "padding" }),
+    /RESET_FAILED/,
+  );
+  assert.ok(f.commands.busy());
+  assert.equal(f.saved.length, 0);
+});
+test("hybrid rechecks dependencies and scope on the actual indexed project", async (t) => {
+  const { f, studio, prepare } = await hybridFixture(t, { source: literal });
+  await assert.rejects(
+    studio({
+      action: "prepare",
+      instance: f.instance,
+      scope: "page",
+      intents: [{ property: "padding", value: 20 }],
+    }),
+    /SCOPE_REQUIRED/,
+  );
+  const { draft, version } = await prepare();
+  await writeFile(join(f.root, "main.jsx"), literal + "// outside");
+  await assert.rejects(studio({ action: "review", draft, version }));
+  assert.equal(await f.read(), literal + "// outside");
+});
+test("hybrid refuses invalid state, identity, motion uncertainty and unsafe simulation before sharing", async (t) => {
+  const { f, h, prepare } = await hybridFixture(t);
+  for (const proof of [
+    { activation: { id: "empty", version: "0".repeat(64), activation: 1 } },
+    { count: 2 },
+    { instance: uuid() },
+    { property: "width" },
+    { siblings: 2 },
+  ]) {
+    f.hooks.proof = proof;
+    await assert.rejects(prepare());
+  }
+  f.hooks.proof = {};
+  for (const report of [
+    { confidence: "unstable" },
+    { identity: "uncertain" },
+    { assessment: null },
+    {
+      assessment: {
+        measurement: "simulated",
+        measured: 20,
+        issues: ["overflow-x"],
+        moved: 0,
+        appliedCss: "20px",
+      },
+    },
+  ]) {
+    f.hooks.report = report;
+    await assert.rejects(prepare());
+  }
+  assert.equal((await h.agent("take_draft", {})).available, false);
+  assert.equal(f.saved.length, 0);
+});
+
+test("hybrid pins a ternary leaf to the selected JSX site and refuses changes to the other branch", async (t) => {
+  const source = literal.replace("padding:16", "padding:16===16?16:8");
+  const { f, h, studio, prepare } = await hybridFixture(t, { source });
+  for (const attack of ["branch", "extra", "injection", "property", "valid"]) {
+    const { draft, version, phase } = await prepare();
+    assert.equal(phase, "prepared");
+    const share = { action: "share", draft, version, consent: true };
+    await assert.rejects(studio({ ...share, consent: false }), /INVALID_INPUT/);
+    assert.deepEqual(await h.agent("take_draft", {}), { available: false });
+    await studio(share);
+    const task = await h.agent("take_draft", {});
+    const slot = task.intents[0].slots[0];
+    assert.equal(slot.start, source.indexOf("?16") + 1);
+    assert.equal(JSON.stringify(task).includes("café"), false);
+    const edit = { property: "padding", ...slot, replacement: "20" };
+    const send = (edits) =>
+      h.agent("propose_draft", { request: task.request, version, edits });
+    if (attack === "branch")
+      await assert.rejects(
+        send([{ ...edit, start: source.indexOf(":8") + 1, expected: "8" }]),
+        /INVALID_PATCH/,
+      );
+    if (attack === "extra")
+      await assert.rejects(send([edit, edit]), /INCOMPLETE/);
+    if (attack === "injection")
+      await assert.rejects(
+        send([{ ...edit, replacement: "20,onClick:run" }]),
+        /INVALID_PATCH/,
+      );
+    if (attack === "property")
+      await assert.rejects(
+        send([{ ...edit, property: "width" }]),
+        /INVALID_PATCH/,
+      );
+    if (attack === "valid") {
+      assert.deepEqual(await send([edit]), { status: "review-only" });
+      assert.equal(
+        (await studio({ action: "review", draft, version })).spans[0]
+          .replacement,
+        "20",
+      );
+    }
+    await assert.rejects(send([edit]), /STALE_TARGET/);
+    assert.equal(await f.read(), source);
+    assert.equal(f.saved.length, 0);
+  }
+});
+test("hybrid plan is inert and cannot promote a proposal or change scenario", async (t) => {
+  const { f, h, studio, prepare } = await hybridFixture(t);
+  const { draft, version } = await prepare();
+  await studio({
+    action: "plan",
+    kind: "empty",
+    draft,
+    version,
+    consent: true,
+  });
+  const task = await h.agent("take_draft", {});
+  assert.equal(task.kind, "empty");
+  assert.ok(!task.intents[0].slots);
+  const reply = {
+    request: task.request,
+    version,
+    kind: "empty",
+    steps: ["Prepare a synthetic empty list."],
+  };
+  await assert.rejects(
+    h.agent("suggest_plan", { ...reply, steps: ["bad\u202e"] }),
+    /INVALID_INPUT/,
+  );
+  await assert.rejects(
+    h.agent("suggest_plan", { ...reply, path: "../override" }),
+    /INVALID_INPUT/,
+  );
+  assert.deepEqual(await h.agent("suggest_plan", reply), {
+    status: "review-only",
+  });
+  assert.deepEqual(
+    (await studio({ action: "review", draft, version })).steps,
+    reply.steps,
+  );
+  assert.equal(f.saved.length, 0);
+});
+test("hybrid revokes consent on expiry, disconnect, selection change, discard or stale request", async (t) => {
+  const { f, h, studio, prepare } = await hybridFixture(t);
+  for (const action of [
+    "expiry",
+    "disconnect",
+    "selection",
+    "discard",
+    "fresh",
+  ]) {
+    h.pair(true);
+    f.hooks.proof = {};
+    f.hooks.time = 0;
+    const { draft, version } = await prepare();
+    await studio({
+      action: "plan",
+      kind: "loading",
+      draft,
+      version,
+      consent: true,
+    });
+    const task = await h.agent("take_draft", {});
+    assert.equal((await h.agent("take_draft", {})).available, false);
+    if (action === "expiry") f.hooks.time = task.expires;
+    if (action === "disconnect") {
+      h.pair(false);
+      h.pair(true);
+    }
+    if (action === "selection") f.hooks.proof = { epoch: 2 };
+    if (action === "discard") await studio({ action: "discard", draft });
+    if (action === "fresh") await prepare(30);
+    await assert.rejects(
+      h.agent("suggest_plan", {
+        request: task.request,
+        version,
+        kind: "loading",
+        steps: ["Use a local fixture."],
+      }),
+      /STALE_TARGET/,
+    );
+  }
+  assert.equal(f.saved.length, 0);
+});
+test("hybrid rejects duplicate properties, shorthand collisions, dynamic values and oversize groups", async (t) => {
+  const { studio, f } = await hybridFixture(t);
+  const i = { property: "padding", value: 22 };
+  for (const intents of [
+    [i, i],
+    [i, { property: "padding-left", value: 8 }],
+    [{ property: "opacity", value: "url(test)" }],
+    [{ property: "width", value: -1 }],
+    [{ property: "text", value: "private" }],
+    Array(7).fill(i),
+  ]) {
+    await assert.rejects(
+      studio({
+        action: "prepare",
+        scope: "instance",
+        instance: f.instance,
+        intents,
+      }),
+      /OVERLAP|INVALID_INPUT/,
+    );
+  }
+});
+
+test("protected baseline changes revoke a plan, even on the same route and node", async (t) => {
+  const { h, f, studio } = await hybridFixture(t, { source: literal });
+  const { draft, version, intents } = await studio({
+    action: "prepare",
+    instance: f.instance,
+    scope: "instance",
+    intents: [{ property: "padding", protect: true }],
+  });
+  assert.equal(intents[0].route, "protected");
+  assert.equal(intents[0].value, 16);
+  await assert.rejects(
+    studio({ action: "preview", draft, version, property: "padding" }),
+    /STALE_TARGET/,
+  );
+  await studio({
+    action: "plan",
+    draft,
+    version,
+    consent: true,
+    kind: "error",
+  });
+  const task = await h.agent("take_draft", {});
+  assert.deepEqual(task.protectedValues, [{ property: "padding", value: 16 }]);
+  assert.deepEqual(task.intents, []);
+  f.hooks.proof = { current: "24px", specified: "24px" };
+  await assert.rejects(
+    h.agent("suggest_plan", {
+      kind: "error",
+      version,
+      request: task.request,
+      steps: ["Use an offline case"],
+    }),
+    /STALE_TARGET/,
+  );
+  assert.equal(f.saved.length, 0);
+});
+
+test("discard overtakes an in-flight context request without exposing the task", async (t) => {
+  const { h, f, studio, prepare } = await hybridFixture(t);
+  const { draft, version } = await prepare();
+  await studio({
+    action: "plan",
+    draft,
+    version,
+    consent: true,
+    kind: "style",
+  });
+  const paused = gate();
+  f.hooks.inspect = () => paused.hold();
+  const read = h.agent("take_draft", {});
+  await paused.waiting;
+  await studio({ action: "discard", draft });
+  paused.open();
+  await assert.rejects(read, /STALE_TARGET/);
+  assert.equal((await h.agent("take_draft", {})).available, false);
+});
