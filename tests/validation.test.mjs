@@ -158,3 +158,28 @@ test("M08 required observations remain distinct across viewport edges, explicit 
     "verified",
   );
 });
+
+import { acceptValidation } from "../runtime/validation.mjs";
+test("M09 the coordinator rejects copied, spent and switched validation handles and checks revocation through replacement", async () => {
+  const plan = fixture();
+  const grant = validationTicket(plan, Date.now, () => true);
+  const handle = await grant.consume(plan, async () => {});
+  assert.throws(
+    () => acceptValidation(structuredClone(handle), plan),
+    /INVALID_PATCH/,
+  );
+  const recheck = acceptValidation(handle, plan);
+  assert.throws(() => acceptValidation(handle, plan), /INVALID_PATCH/);
+  recheck();
+  grant.revoke();
+  assert.throws(recheck, /STALE_TARGET/);
+  const other = await validationTicket(plan, Date.now, () => true).consume(
+    plan,
+    async () => {},
+  );
+  assert.throws(
+    () => acceptValidation(other, { ...plan, path: "other.jsx" }),
+    /INVALID_PATCH/,
+  );
+  assert.throws(() => acceptValidation(other, plan), /INVALID_PATCH/);
+});

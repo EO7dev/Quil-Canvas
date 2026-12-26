@@ -1044,17 +1044,27 @@ test("post-save history recording failure keeps the receipt, reports recovery an
 });
 
 test("dead-writer pending command journals recover both confirmed persistence and unchanged source", async (t) => {
-  for (const outcome of ["saved", "unchanged"]) {
-    const f = await fixture(t),
-      saved = await f.edit(24);
+  for (const outcome of ["saved", "unchanged", "restored"]) {
+    const f = await fixture(t);
+    let saved;
+    if(outcome==="unchanged"){
+      // Abort before staging. This is positive evidence the
+      // original was never replaced, unlike rewriting it after a save.
+      const b=await f.begin();
+      await f.request({action:"update",command:b.command,sequence:1,value:24});
+      f.hooks.checkpoint=phase=>{if(phase==="journaled")throw Error("abort")};
+      const result=await f.request({action:"commit",command:b.command,sequence:1});
+      assert.equal(result.state,"rejected");
+      saved={...b,result};
+    }else saved=await f.edit(24);
     const dir = join(f.state, hash(f.root)),
-      settled = join(dir, saved.result.receipt.transaction + "-saved.json");
+      settled = join(dir, (await f.changes.events())[0].change + (outcome==="unchanged"?"-unchanged.json":"-saved.json"));
     const pending = join(dir, "pending.json");
     const record = JSON.parse(await readFile(settled, "utf8"));
     record.pid = 2147483647;
     await writeFile(settled, JSON.stringify(record));
     await rename(settled, pending);
-    if (outcome === "unchanged")
+    if (outcome === "restored")
       await writeFile(join(f.root, "main.jsx"), literal);
     await f.restart(true);
     const result = await f.request({
@@ -1063,8 +1073,13 @@ test("dead-writer pending command journals recover both confirmed persistence an
     });
     assert.equal(
       result.state,
-      outcome === "saved" ? "saved-unverified" : "rejected",
+      outcome === "saved" ? "saved-unverified" : outcome==="restored"?"uncertain":"rejected",
     );
+    if(outcome==="restored"){
+      assert.equal(result.error.code,"RECOVERY_REQUIRED");
+      assert.equal(await f.commands.mutationBlocked(),true);
+      assert.equal((await f.changes.events())[0].outcome,"uncertain");
+    }
     assert.deepEqual(result.history, {
       undo: outcome === "saved" ? 1 : 0,
       redo: 0,
@@ -1650,7 +1665,8 @@ async function hybridFixture(t, options = {}) {
   const h = hybridSession({
     check: f.commands.hybridCheck,
     sample: f.commands.hybridSample,
-    verifyReviewed: f.commands.verifyReviewed,
+    verifyReviewed: (...args)=>f.commands.verifyReviewed(...args),
+    persistReviewed: (...args)=>f.commands.persistReviewed(...args),
     now: () => f.hooks.time ?? 0,
     valid: (session) => session === "session" && f.hooks.live,
   });
@@ -2038,5 +2054,90 @@ test("M08 native draft grants expire, refuse changed dependencies and consume on
     await assert.rejects(consume(),/STALE_TARGET/);
     assert.equal(await f.read(),literal);
     assert.equal((await f.changes.events()).length,0);
+  }
+});
+
+async function approved09(t,assisted=true){
+  const source=assisted?literal.replace("padding:16","padding:16===16?16:8"):literal;
+  const {f,h,prepare,studio}=await hybridFixture(t,{source});
+  const {draft,version}=await prepare(22);
+  const ref={draft,version};
+  if(assisted){
+    await studio({...ref,action:"share",consent:true});
+    const task=await h.agent("take_draft",{});
+    await h.agent("propose_draft",{request:task.request,version,edits:[
+      {property:"padding",...task.intents[0].slots[0],replacement:"22"},
+    ]});
+  }
+  const review=await studio({...ref,action:"review"});
+  assert.ok(review.digest);
+  assert.equal((await studio({...ref,action:"approve",digest:review.digest})).phase,"validated");
+  return {f,h,ref,source,studio,save:()=>h.persist("session",ref)};
+}
+test("M09 assisted and native grants share one reservation and one durable outcome across duplicate delivery and restart",async t=>{
+  for(const assisted of [true,false]){
+    const {f,h,ref,source,studio,save}=await approved09(t,assisted);
+    await assert.rejects(studio({...ref,action:"apply"}),/INVALID_INPUT/);
+    await assert.rejects(h.persist("session",{...ref,path:"elsewhere.jsx"}),/INVALID_INPUT/);
+    await assert.rejects(h.persist("session",{...ref,version:uuid()}),/STALE_TARGET/);
+    const block=f.changes.begin("main.jsx",hash(source));
+    await assert.rejects(save(),/BUSY/);
+    f.changes.cancel(block.change);
+    let replaced=0;
+    f.hooks.checkpoint=phase=>{if(phase==="renamed")replaced++};
+    f.hooks.verification="checked";
+    const [first,second]=await Promise.all([save(),save()]);
+    assert.equal(first.state,"verified",JSON.stringify(first));
+    assert.deepEqual(first,second);
+    assert.equal(first.receipt.command,ref.draft);
+    assert.equal(replaced,1);
+    const next=assisted?source.replace("?16","?22"):source.replace("padding:16","padding:22");
+    assert.equal(await f.read(),next);
+    assert.equal(first.receipt.after.revision,hash(next));
+    assert.deepEqual((await save()).receipt,first.receipt);
+    await assert.rejects(h.persist("session",{...ref,version:uuid()}),/ID_REUSED/);
+    const file=join(f.state,hash(f.root),first.receipt.transaction+"-saved.json");
+    const record=JSON.parse(await readFile(file,"utf8"));
+    assert.equal(record.original,source);
+    assert.equal(record.candidate,next);
+    assert.equal(record.reviewed.version,ref.version);
+    assert.equal(record.reviewed.intents[0].value,22);
+    assert.ok(record.reviewed.snapshot.controls);
+    for(const name of ["session","grant","ticket","client","proof"])assert.ok(!(name in record.reviewed));
+    await f.restart(true);
+    assert.deepEqual((await save()).receipt,first.receipt);
+    assert.equal(await f.read(),next);
+    assert.equal(replaced,1);
+  }
+});
+test("M09 disconnect, cancellation, ticket expiry and dependency replacement at the final boundary refuse the entire reviewed edit",async t=>{
+  for(const mode of ["disconnect","cancel","expiry","dependency"]){
+    const {f,h,ref,studio,source,save}=await approved09(t);
+    let discard;
+    f.hooks.checkpoint=(point,root)=>{
+      if(point!=="replace")return;
+      if(mode==="disconnect")h.pair(false);
+      if(mode==="cancel")discard=studio({action:"discard",draft:ref.draft});
+      if(mode==="expiry")f.hooks.time=30001;
+      if(mode==="dependency")writeFileSync(join(root,"app.css"),"body{margin:42px}");
+    };
+    await assert.rejects(save(),/STALE_TARGET|STALE_REVISION/);
+    if(discard)assert.equal((await discard).phase,"discarded");
+    assert.equal(await f.read(),source);
+    assert.equal((await save()).state,"rejected");
+    assert.equal(f.saved.length,0);
+    assert.deepEqual((await f.request({action:"history"})).history,{undo:0,redo:0});
+  }
+});
+test("M09 lost reply after replacement or publication reconciles once and never verifies from receipt alone",async t=>{
+  for(const phase of ["renamed","published"]){
+    const {f,h,source,save}=await approved09(t);
+    f.hooks.checkpoint=point=>{
+      if(point===phase){h.pair(false);throw Error("lost");}
+    };
+    const result=await save();
+    assert.equal(result.state,"saved-unverified");
+    assert.equal(await f.read(),source.replace("?16","?22"));
+    assert.deepEqual((await save()).receipt,result.receipt);
   }
 });
