@@ -1,6 +1,6 @@
 # M09 · Local transaction verification
 
-Tested [revision 59576bf3](https://github.com/EO7dev/Quil-Canvas/commit/59576bf3f062e0b08adea6c2b4b7331d3ea5d273) against [issue 9](https://github.com/EO7dev/Quil-Canvas/issues/9) on Linux x64 with Node 24.24.0. The [hybrid release gates](Hybrid-Acceptance.md) still apply. Public assisted Apply stays disabled until M08–M10 pass together.
+Initial tests covered [revision 59576bf3](https://github.com/EO7dev/Quil-Canvas/commit/59576bf3f062e0b08adea6c2b4b7331d3ea5d273) against [issue 9](https://github.com/EO7dev/Quil-Canvas/issues/9) on Linux x64 with Node 24.24.0. The [hybrid release gates](Hybrid-Acceptance.md) still apply. Public assisted Apply stays disabled until M08–M10 pass together.
 
 ## What can write
 
@@ -10,9 +10,9 @@ Tested [revision 59576bf3](https://github.com/EO7dev/Quil-Canvas/commit/59576bf3
 
 ## Recovery rules
 
-The host keeps private records under `~/.quil/transactions/<project hash>`. Version 2 stores full source snapshots, revisions, operation details and inverse inputs locally. Treat this directory as sensitive. No reusable validation grant is stored. POSIX project directories use owner-only access and new records use mode 0600. Checksums detect corruption. They cannot authenticate edits made by another process running as the same user. The journal caps records at 32 MiB and blocks new transactions at 4,096 receipts. There is no automatic archival. The writer reads originals up to 4 MiB and accepts candidates up to 512 KiB.
+The host keeps private records under `~/.quil/transactions/<project hash>`. Versions 2 and 3 store full source snapshots, revisions, operation details and inverse inputs locally. Treat this directory as sensitive. No reusable validation grant is stored. POSIX project directories use owner-only access and new records use mode 0600. Checksums detect corruption. They cannot authenticate edits made by another process running as the same user. The journal caps records at 32 MiB and blocks new transactions at 4,096 receipts. There is no automatic archival. The writer reads originals up to 4 MiB and accepts candidates up to 512 KiB.
 
-1. Reserve the canonical target, record intent, flush the journal and stage a sibling. Bind the staged file identity before filling it. Recheck authorization, dependencies, target identity and staged contents before rename.
+1. Reserve the canonical target, record intent, flush the journal and stage a sibling. Bind the staged file identity before filling it. Recheck authorization, dependencies, target identity and staged contents before capturing the target.
 2. After a possible replacement, check status by transaction identity. Confirm saved bytes and the staged identity before publishing a receipt. A dropped response never authorizes a second replacement. A confirmed abort leaves history alone.
 3. On restart, preserve a third revision, unreadable file, exchanged inode or malformed record. Even restored original bytes can be ambiguous after replacement. Keep mutations blocked and use the studio status check. If uncertainty persists, preserve the journal, stage and current source for manual comparison with project history. Never delete the record to force a retry. Older unversioned records retain their earlier revision-based checks and lack staged identity proof.
 
@@ -21,11 +21,27 @@ The host keeps private records under `~/.quil/transactions/<project hash>`. Vers
 - [Coordination](../tests/coordination.mjs) exercises real temporary directories, link and inode swaps, mode drift, non-regular targets, partial writes, disk full, permission errors, rename failure, competing edits, expired reservations and older journals. Child processes receive SIGKILL at journal, staging, replacement, readback and receipt boundaries. Repeated recovery checks include newer source, restored original bytes and an identical replacement from another writer.
 - [Commands](../tests/commands.test.mjs) and [validation](../tests/validation.test.mjs) cover stale dependencies, ticket substitution, revocation, disconnect, cancellation, lost replies, duplicate requests and restart. [Studio](../tests/live-commands.mjs) checks the lock after an unreadable save and a read-only status check after reopening.
 
-## Platform limits
+## Concurrent saves in [961c9908](https://github.com/EO7dev/Quil-Canvas/commit/961c9908bc8488dc073e3c6894a6a3aab9f2ed77)
 
-On Linux the writer flushes file contents and directories, checks ownership and preserves ordinary permission bits. The final comparison and same-directory rename are separate operations. Another process can still win that interval. Watchers and reservations cannot exclude external writers. No power-loss simulation, ACL or extended-attribute preservation guarantee is claimed. macOS has the same comparison window and needs filesystem qualification. Windows also retains this race, skips POSIX mode handling and directory fsync, and needs separate ACL, sharing and durability tests. Network filesystems and the full Next.js matrix were outside this run.
+The M09 runtime uses version 3 records for new writes. Earlier records retain their original recovery rules. The separate desktop example writer is outside this change.
 
-## Local results
+1. Probe same-filesystem hard links before moving the target. Refuse unsupported storage. Create a private sibling directory named `.quil-<transaction>.claim` and journal its identity. Move the actual target into `before`. Check its identity, ordinary permissions, ownership and bytes against the reservation.
+2. Install the staged file with an exclusive hard link. A concurrent save occupying the name wins. If publication fails, restoration also uses an exclusive link to the displaced file. Neither operation replaces an occupied destination. If two external saves compete, the newer file stays at the source path and the earlier one can remain in `before`.
+3. Check the displaced file again before cleanup. Check the published file before issuing a receipt. Unexpected changes block further writes. If recovery is required, preserve the claim directory alongside the source, temporary file and transaction journal. Compare all versions before manually resolving a conflict. Do not commit these private files to version control.
+
+### Crash behavior and limits
+
+A reader can briefly see a missing pathname between capture and publication. Before the durable installation marker, recovery can relink a displaced file into a vacant destination. After the marker, a missing path could mean an external deletion. Recovery then preserves the displaced file and blocks writes for manual review. A crash after linking can be reconciled by checking both names against the staged inode. A failure to restore exclusive access can also require manual recovery.
+
+This protects against competing saves at the project pathname. It cannot lock unrelated processes, control writes through old descriptors after cleanup, prevent malicious tampering with the private transaction directory, or freeze dependency files. Linux x64 was tested. There is no power-loss or network filesystem guarantee. macOS and Windows require separate filesystem qualification. Windows skips POSIX mode handling and directory fsync.
+
+The regression failed on the previous writer. A separate Node process now competes at the filesystem calls with in-place writes, rename, identical bytes under a different inode, deletion, creation during publication and two successive saves. The tests also inject unsupported hard links, denied installation, a write via a previously opened descriptor and process death around capture and publication. They assert preserved bytes, blocked mutations and absence of a false receipt.
+
+An early browser run reproduced a reopen failure after an unreadable save. A staging link still existed at readback, so discovery rejected the source. The writer now retires that link before readback. When opening an authorized root, the host checks for a dead writer’s version 3 claim before indexing files. Fresh runtime tests reopen twice after SIGKILL both before and after the exclusive link. A live writer retains its pending record.
+
+**Final local rerun on 961c9908** passed the build and 227 tests on Linux x64 with Node 24.24.0. These included 190 unit tests, 16 coordination cases, 15 selected live and hybrid browser cases and 6 visual editing tests. None were skipped. Browser checks used the same offscreen Chromium adapter described below. The earlier matrix and benchmark results apply only to the initial revision.
+
+## Initial local results at 59576bf3
 
 The TypeScript and production build passed with `npm run build`. Browser runs used Chromium 156.0.8078.159 through an offscreen Electron launch adapter in place of a standalone browser executable. The adapter was local only. Assertions, timeouts and performance targets were unchanged. The selected Vite suites ran serially. An earlier parallel Vite run timed out during reopen with an optimizer 504. The isolated case and subsequent serial run both passed.
 
