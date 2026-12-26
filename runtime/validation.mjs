@@ -48,6 +48,17 @@ export function validateSource({
   }
 }
 
+// An exact copy of the checked fields is not the in-process grant. Only
+// the original handle can cross into the coordinator, and only once.
+const handoffs = new WeakMap();
+export function acceptValidation(handle, plan) {
+  const check = handoffs.get(handle);
+  if (!check) reject("INVALID_PATCH");
+  handoffs.delete(handle);
+  check(plan);
+  return () => check(plan);
+}
+
 // The caller must first derive the plan from the current source adapter or a
 // proven literal branch. Consume before awaiting to prevent concurrent reuse.
 export function validationTicket(plan, now, current) {
@@ -74,7 +85,9 @@ export function validationTicket(plan, now, current) {
       check(input);
       await refresh();
       check(input);
-      return structuredClone(snapshot);
+      const handle = structuredClone(snapshot);
+      handoffs.set(handle, check);
+      return handle;
     },
   });
 }

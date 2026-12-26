@@ -1739,3 +1739,43 @@ for (const fault of ["syntax","exception","lost target","stale build"]) {
     assert.equal(app.commands.filter(x=>x.payload.action==="commit").length,1);
   });
 }
+
+test("M09 unavailable readback locks the studio, preserves the pending transaction and only offers status after reopening",{timeout:120000}, async t=>{
+  let failed=false;
+  const app=await setup(t,uniqueMain,{},0,{transactionCheckpoint(phase){
+    if(phase==="readback"){failed=true;throw Object.assign(Error("private"),{code:"EIO"})}
+  }});
+  const started=await begin(app,"Across the product");
+  await app.field.fill("24");
+  await rendered(app,[24]);
+  await app.panel.getByRole("button",{name:"Apply padding",exact:true}).click();
+  const result=await settled(app,started.command);
+  assert.ok(failed);
+  assert.equal(result.state,"uncertain",JSON.stringify(result));
+  assert.equal(result.error.code,"RECOVERY_REQUIRED");
+  assert.deepEqual(result.history,{undo:0,redo:0});
+  assert.equal(await app.read("Card.jsx"),component.replace("padding=16","padding=24"));
+  const entries=await journal(app);
+  assert.equal(entries.length,1);
+  assert.equal(JSON.parse(entries[0].text).change,result.transaction);
+  const status=async panel=>{
+    const button=panel.getByRole("button",{name:"Check padding status"});
+    await button.waitFor();
+    await button.click();
+    await panel.getByText("Adjustment outcome unknown. Check status before continuing.",{exact:true}).waitFor();
+    assert.equal(await panel.getByRole("button",{name:"Apply padding"}).count(),0);
+    assert.equal(await panel.getByRole("button",{name:"Verify padding again"}).count(),0);
+    assert.ok(!(await panel.innerText()).includes("private"));
+  };
+  await status(app.panel);
+  assert.equal(app.commands.filter(x=>x.payload.action==="commit").length,1);
+  await app.page.close();
+  await app.runtime.stop();
+  // Same PID is deliberately still alive. A new session must not steal
+  // ownership, treat the save as rejected, or offer a second write.
+  const reopened=await studio(t,app.f.root,{state:app.state});
+  await reopened.launch();
+  await status(reopened.live.getByRole("region",{name:"Live padding adjustment"}));
+  assert.deepEqual(await journal(app),entries);
+  assert.deepEqual(reopened.errors,[]);
+});

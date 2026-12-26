@@ -343,11 +343,31 @@ test(
 );
 
 import { spawnSync } from "node:child_process";
+import { startLocal } from "../runtime/local.mjs";
+
+async function reopenAfterCrash(root,state){
+  const host=await startLocal(root,{state});
+  try {
+    const {origin,hash}=new URL(host.url);
+    let token=hash.split(".").at(-1);
+    const rpc=async args=>(await fetch(origin+"/rpc",{
+      method:"POST",headers:{Origin:origin,"X-Quil-Version":"0.11",
+        Authorization:"Bearer "+token,"Content-Type":"application/json"},
+      body:JSON.stringify(args)
+    })).json();
+    token=(await rpc(["pair"])).token;
+    const chosen=await rpc(["choose"]);
+    assert.ok(chosen.ok,JSON.stringify(chosen.error));
+    const selected=await rpc(["select",chosen.value[0].id,"npm"]);
+    assert.ok(selected.ok,JSON.stringify(selected.error));
+  }finally{await host.stop()}
+}
+
 test(
   "a killed writer leaves recoverable disk state and no unclaimed candidate",
   { skip: process.platform === "win32" },
   async (t) => {
-    for (const phase of ["staged", "renamed", "tampered"]) {
+    for (const phase of ["journal","journaled","staged","replace","captured","installing","linked","removed","renamed","readback","published","tampered","restored","third","foreign"]) {
       const { root, state, c, read } = await fixture(t);
       const result = spawnSync(
         process.execPath,
@@ -367,7 +387,7 @@ test(
   `,
           root,
           state,
-          phase === "tampered" ? "staged" : phase,
+          phase==="removed"?"linked":phase === "tampered" ? "staged" : ["restored","third","foreign"].includes(phase) ? "renamed" : phase,
         ],
         { timeout: 10000, encoding: "utf8" },
       );
@@ -383,16 +403,279 @@ test(
         assert.equal(await read(), "export default 1");
         continue;
       }
-      assert.equal(
-        c.recover().outcome,
-        phase === "staged" ? "unchanged" : "saved",
-      );
-      assert.equal(
-        await read(),
-        phase === "staged" ? "export default 1" : "export default 2",
-      );
+      const dir=join(state,hash(root));
+      if(["removed","installing"].includes(phase)){
+        if(phase==="removed")await unlink(join(root,"main.jsx"));
+        for(let i=0;i<2;i++){
+          assert.throws(c.recover,/RECOVERY_REQUIRED/);
+          await assert.rejects(read(),{code:"ENOENT"});
+          assert.deepEqual(await readdir(dir),["pending.json"]);
+          const record=JSON.parse(await readFile(join(dir,"pending.json"),"utf8"));
+          assert.equal(await readFile(join(root,".quil-"+record.change+".claim","before"),"utf8"),"export default 1");
+        }
+        continue;
+      }
+      if(["restored","third","foreign"].includes(phase)){
+        const path=join(root,"main.jsx");
+        const content=phase==="restored"?"export default 1":phase==="third"?"external":"export default 2";
+        if(phase==="foreign"){
+          await writeFile(path+".new",content);
+          renameSync(path+".new",path);
+        }else await writeFile(path,content);
+        for(let i=0;i<2;i++){
+          assert.throws(c.recover,/RECOVERY_REQUIRED/);
+          assert.equal(await read(),content);
+          assert.ok((await readdir(dir)).includes("pending.json"));
+        }
+        continue;
+      }
+      const saved=["linked","renamed","readback","published"].includes(phase);
+      if(["linked","captured"].includes(phase)){
+        await reopenAfterCrash(root,state);
+        await reopenAfterCrash(root,state);
+        assert.equal(await read(),saved?"export default 2":"export default 1");
+        assert.equal(statSync(join(root,"main.jsx")).nlink,1);
+        assert.deepEqual((await readdir(dir)).map(n=>n.slice(36)),[saved?"-saved.json":"-unchanged.json"]);
+      }
+      const recovery=c.recover();
+      if(["journal","published","linked","captured"].includes(phase))assert.equal(recovery,undefined);
+      else assert.equal(recovery.outcome,saved?"saved":"unchanged");
+      assert.equal(await read(),saved?"export default 2":"export default 1");
+      const receipts=(await readdir(dir)).filter(n=>n.endsWith("-saved.json"));
+      assert.equal(receipts.length,saved?1:0);
+      if(saved)assert.equal((await c.outcome(receipts[0].split("-saved")[0])).after,hash("export default 2"));
       assert.ok(!(await readdir(root)).some((name) => name.endsWith(".tmp")));
       assert.equal(c.recover(), undefined);
+      assert.ok(!(await readdir(root)).some(n=>n.endsWith(".claim")));
     }
   },
 );
+
+import { renameSync, chmodSync, readFileSync, readdirSync, statSync } from "node:fs";
+test("M09 same bytes under a new inode or changed mode do not authorize replacement",async t=>{
+  for (const action of ["swap","chmod","cancel","expiry"]) {
+    let now=0;
+    const {root,c,reserve,read}=await fixture(t,{now:()=>now,checkpoint(phase){
+      if(phase!=="staged")return;
+      const path=join(root,"main.jsx");
+      if(action==="swap"){
+        writeFileSync(path+".other","export default 1");
+        renameSync(path+".other",path);
+      }
+      if(action==="chmod")chmodSync(path,0o400);
+      if(action==="cancel")c.reset();
+      if(action==="expiry")now=300000;
+    }});
+    await assert.rejects(c.submit(reserve(),"export default 2"),/STALE_CHANGE|RECOVERY_REQUIRED|STALE_REVISION|PERMISSION_DENIED/);
+    assert.equal(await read(),"export default 1");
+    assert.equal((await readdir(root)).some(n=>n.endsWith(".tmp")),false);
+  }
+});
+
+test("M09 exact private recovery data precedes staging and is retained after a lost reply",async t=>{
+  let record;
+  const {root,state,c,reserve,read}=await fixture(t,{checkpoint(phase){
+    if(phase==="journaled"){
+      const file=join(state,hash(root),"pending.json");
+      assert.equal(statSync(file).mode & 0o077,0);
+      record=JSON.parse(readFileSync(file,"utf8"));
+      assert.equal(readdirSync(root).some(n=>n.endsWith(".tmp")),false);
+    }
+    if(phase==="published")throw Error("private path should not leak");
+  }});
+  const change=reserve();
+  await assert.rejects(c.submit(change,"export default 2"),/^Error: SAVED_RESPONSE_LOST$/);
+  assert.equal(record.version,3);
+  assert.equal(record.original,"export default 1");
+  assert.equal(record.candidate,"export default 2");
+  assert.equal(record.change,change);
+  assert.equal(await read(),"export default 2");
+  assert.equal((await c.outcome(change)).outcome,"saved");
+  assert.equal(c.recover(),undefined);
+  assert.deepEqual(c.conflicts,[{change,path:"main.jsx",reason:"SAVED_RESPONSE_LOST"}]);
+});
+
+import fs from "node:fs";
+import {syncBuiltinESMExports} from "node:module";
+
+test("M09 partial journal, stage disk-full, permissions and syscall failure preserve the original",async t=>{
+  for(const phase of ["journal","stage","flush","open","rename"]){
+    const {root,c,state,reserve,read}=await fixture(t);
+    const file=join(root,"main.jsx"),change=reserve();
+    const method=phase==="rename"?"renameSync":phase==="open"?"openSync":phase==="flush"?"fsyncSync":"writeFileSync";
+    const original=fs[method];
+    const open=fs.openSync;
+    const marked=new Set();
+    let injected=false;
+    fs.openSync=function(path,...rest){
+      const stage=typeof path==="string"&&path.endsWith(".tmp");
+      if(phase==="open"&&stage){injected=true;throw Object.assign(Error("test"),{code:"EACCES"})}
+      const fd=open(path,...rest);
+      if(stage||phase==="journal"&&String(path).endsWith("pending.json"))marked.add(fd);
+      else marked.delete(fd);
+      return fd;
+    };
+    if(method!=="openSync")fs[method]=function(...args){
+      const hit=method==="renameSync"?args[0]===file:marked.has(args[0]);
+      if(hit&&!injected){
+        injected=true;
+        if(method==="writeFileSync")original(args[0],"partial");
+        throw Object.assign(Error("sensitive fixture"),{code:phase==="rename"?"EPERM":"ENOSPC"});
+      }
+      return original(...args);
+    };
+    syncBuiltinESMExports();
+    try{
+      await assert.rejects(c.submit(change,"export default 2"),phase==="open"||phase==="rename"?/PERMISSION_DENIED/:/DISK_FULL/);
+    }finally{
+      fs[method]=original;fs.openSync=open;syncBuiltinESMExports();
+    }
+    assert.ok(injected,phase);
+    assert.equal(await read(),"export default 1");
+    assert.equal((await readdir(root)).some(n=>n.endsWith(".tmp")),false);
+    const names=await readdir(join(state,hash(root)));
+    assert.ok(!names.some(n=>n.endsWith("-saved.json")||n==="pending.json"),JSON.stringify(names));
+    await c.refreshedLease();
+    assert.equal(c.recover(),undefined);
+  }
+});
+
+test("M09 a torn, foreign or unknown recovery record cannot authorize another write",async t=>{
+  for(const kind of ["torn","version","foreign","checksum","symlink"]){
+    const {root,state,c,read,reserve,base}=await fixture(t);
+    const change=reserve();
+    await c.submit(change,"export default 2");
+    const dir=join(state,hash(root)),saved=join(dir,change+"-saved.json"),pending=join(dir,"pending.json");
+    renameSync(saved,pending);
+    const entry=JSON.parse(await readFile(pending,"utf8"));
+    entry.pid=2147483647;
+    if(kind==="version")entry.version=42;
+    if(kind==="foreign")entry.root=hash("another workspace");
+    if(kind==="checksum")entry.candidate="tampered";
+    await writeFile(pending,kind==="torn"?"{":JSON.stringify(entry));
+    if(kind==="symlink"){
+      renameSync(pending,join(base,"outside"));
+      await symlink(join(base,"outside"),pending);
+    }
+    await c.refreshedLease();
+    assert.throws(c.recover,/RECOVERY_REQUIRED/);
+    assert.throws(()=>c.begin("main.jsx",hash("export default 2")),/RECOVERY_REQUIRED/);
+    assert.equal(await read(),"export default 2");
+  }
+});
+
+test("M09 cancellation can overtake the async evidence check, with no journal or partial writes",async t=>{
+  const {c,reserve,state,root,read}=await fixture(t);
+  const started=Promise.withResolvers(),ready=Promise.withResolvers(),change=reserve();
+  const work=c.submit(change,"export default 2",async()=>{started.resolve();await ready.promise});
+  await started.promise;
+  assert.throws(reserve,/BUSY/);
+  assert.equal(c.cancel(change),true);
+  ready.resolve();
+  await assert.rejects(work,/STALE_CHANGE/);
+  assert.equal(await read(),"export default 1");
+  assert.deepEqual(await readdir(join(state,hash(root))),[]);
+});
+
+test("M09 cannot substitute the staged inode even with identical bytes, or replace a target with a directory",async t=>{
+  for(const kind of ["stage","directory"]){
+    const {root,c,reserve,read}=await fixture(t,{checkpoint(phase){
+      if(phase!=="replace")return;
+      if(kind==="stage"){
+        const temp=join(root,readdirSync(root).find(n=>n.endsWith(".tmp")));
+        writeFileSync(temp+".other","export default 2");
+        renameSync(temp+".other",temp);
+      }else{
+        renameSync(join(root,"main.jsx"),join(root,"retained"));
+        fs.mkdirSync(join(root,"main.jsx"));
+      }
+    }});
+    await assert.rejects(c.submit(reserve(),"export default 2"),/RECOVERY_REQUIRED/);
+    if(kind==="stage"){
+      assert.equal(await read(),"export default 1");
+      const temp=(await readdir(root)).find(n=>n.endsWith(".tmp"));
+      assert.equal(await readFile(join(root,temp),"utf8"),"export default 2");
+    }else{
+      assert.ok(statSync(join(root,"main.jsx")).isDirectory());
+      assert.equal(await readFile(join(root,"retained"),"utf8"),"export default 1");
+    }
+  }
+});
+
+test("M09 a second process saving inside the final filesystem operation wins",async t=>{
+  for(const action of ["write","rename","identical","delete","publish","both"]){
+    const {root,c,state,reserve,read,registry,id}=await fixture(t);
+    const file=join(root,"main.jsx"),change=reserve();
+    const move=fs.renameSync,link=fs.linkSync;
+    let hit=0;
+    function compete(mode){
+      const result=spawnSync(process.execPath,["-e",`
+        const fs=require("node:fs"),[file,mode]=process.argv.slice(1);
+        if(mode==="delete")fs.unlinkSync(file);
+        else if(mode==="rename"||mode==="identical"){
+          fs.writeFileSync(file+".new",mode==="identical"?"export default 1":"external");
+          fs.renameSync(file+".new",file);
+        }else fs.writeFileSync(file,mode==="both"?"newest":"external");
+      `,file,mode]);
+      assert.equal(result.status,0);
+      hit++;
+    }
+    fs.renameSync=(from,to)=>{
+      if((from===file||to===file)&&action!=="publish"&&!hit)compete(action==="both"?"write":action);
+      return move(from,to);
+    };
+    fs.linkSync=(from,to)=>{
+      if(to===file&&["publish","both"].includes(action))compete(action);
+      return link(from,to);
+    };
+    syncBuiltinESMExports();
+    try{
+      await assert.rejects(c.submit(change,"export default 2"),/RECOVERY_REQUIRED/);
+    }finally{fs.renameSync=move;fs.linkSync=link;syncBuiltinESMExports()}
+    assert.equal(hit,action==="both"?2:1);
+    if(action==="delete")await assert.rejects(read(),{code:"ENOENT"});
+    else assert.equal(await read(),action==="both"?"newest":action==="identical"?"export default 1":"external");
+    assert.deepEqual((await readdir(join(state,hash(root)))).filter(n=>n.endsWith(".json")),["pending.json"]);
+    assert.ok((await registry.port.rescan(id)).ok);
+    assert.throws(()=>c.begin("app.css",hash("article{}")),/BUSY|RECOVERY_REQUIRED/);
+    if(action==="both")assert.equal(await readFile(join(root,".quil-"+change+".claim","before"),"utf8"),"external");
+  }
+});
+
+test("M09 unsupported links and a denied installation cannot fall back to an overwriting rename",async t=>{
+  for(const phase of ["probe","install"]){
+    const {root,c,reserve,read}=await fixture(t);
+    const file=join(root,"main.jsx"),change=reserve();
+    const link=fs.linkSync;
+    let hit=false;
+    fs.linkSync=(from,to)=>{
+      if(from.endsWith(".tmp")&&(phase==="probe"?to.endsWith("probe"):to===file)){
+        hit=true;
+        throw Object.assign(Error("denied"),{code:"EPERM"});
+      }
+      return link(from,to);
+    };
+    syncBuiltinESMExports();
+    try{
+      await assert.rejects(c.submit(change,"export default 2"),/PERMISSION_DENIED/);
+    }finally{fs.linkSync=link;syncBuiltinESMExports()}
+    assert.ok(hit);
+    assert.equal(await read(),"export default 1");
+    assert.equal((await c.outcome(change)).outcome,"unchanged");
+    assert.ok(!readdirSync(root).some(n=>n.startsWith(".quil-")));
+  }
+});
+
+test("M09 a writer holding the old descriptor during publication keeps its bytes and blocks the receipt",async t=>{
+  let fd;
+  const {root,state,c,reserve,read}=await fixture(t,{checkpoint(phase){
+    if(phase==="linked")writeFileSync(fd,"external descriptor");
+  }});
+  fd=fs.openSync(join(root,"main.jsx"),"r+");
+  const change=reserve();
+  try{await assert.rejects(c.submit(change,"export default 2"),/RECOVERY_REQUIRED/)}
+  finally{fs.closeSync(fd)}
+  assert.equal(await read(),"export default 2");
+  assert.equal(await readFile(join(root,".quil-"+change+".claim","before"),"utf8"),"external descriptor");
+  assert.deepEqual(await readdir(join(state,hash(root))),["pending.json"]);
+});

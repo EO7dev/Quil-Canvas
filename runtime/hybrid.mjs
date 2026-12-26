@@ -411,6 +411,7 @@ export function hybridSession({
   sample,
   valid,
   verifyReviewed,
+  persistReviewed,
   now = Date.now,
 }) {
   let active,
@@ -750,5 +751,39 @@ export function hybridSession({
       if (active === d) reset();
     }
   }
-  return { agent, studio, reset, pair, consumeValidated };
+  // Private M06 handoff, deliberately absent from the proposal-only protocol.
+  async function persist(session, raw) {
+    const input = z.strictObject(ref).safeParse(raw);
+    if (!input.success || !persistReviewed) reject("INVALID_INPUT");
+    const { draft, version } = input.data;
+    if (!valid(session)) reject("STALE_TARGET");
+    const d = active;
+    let consumed = false;
+    try {
+      return await persistReviewed(draft, version, () => {
+        if (
+          !d?.grant ||
+          d.draft !== draft ||
+          d.version !== version ||
+          d.session !== session ||
+          !d.grant.valid()
+        )
+          reject("STALE_TARGET");
+        const plan = reviewedPlan(d);
+        if (!plan) reject("INVALID_PATCH");
+        return {
+          plan,
+          consume: async () => {
+            consumed = true;
+            return d.grant.consume(plan, () => inspect(d));
+          },
+          verify: (transaction, receipt) =>
+            verifyReviewed(plan, transaction, receipt),
+        };
+      });
+    } finally {
+      if (consumed && active === d) reset();
+    }
+  }
+  return { agent, studio, reset, pair, consumeValidated, persist };
 }

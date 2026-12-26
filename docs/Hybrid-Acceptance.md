@@ -13,11 +13,13 @@ Applies to [hybrid editing](Hybrid-Editing.md) under [contract 0.13](../contract
 
 ## M09 · Persist one reviewed file and recover interruptions
 
-- [ ] Use the existing project serializer, canonical file reservation and private writer. Revalidate ticket, exact bytes, dependency versions, permissions and file identity at the last safe point. Prove native and assisted requests compete for the same reservation. Deny a second destination, create/delete or plan substitution before any write.
-- [ ] Persist versioned recovery data before replacement, including transaction, batch identity, exact before/after bytes, versions, inverse inputs and required checks. Protect local records. Do not persist reusable grants. Stage a sibling, flush, recheck, replace, confirm bytes, then publish a durable receipt. Surface platform race limits.
-- [ ] Inject disk-full, permission loss, external save, disconnect, cancel and process termination before staging, after journaling, around replacement and after receipt but before reply. A lost acknowledgment is not evidence of failure. Before commit, cancellation writes no source. After commit starts, reconcile first. Never blindly retry or roll back.
-- [ ] On restart, compare disk with the journal. Exact expected after bytes with sufficient transaction proof reconcile once. Proven pre-write abort leaves history unchanged. Ambiguous before bytes after possible replacement, third-party content, torn records or missing proof block affected writes pending explicit reconciliation. Preserve newer files. Test duplicate delivery and expired reservations.
-- [ ] Demonstrate older journals remain readable or enter safe recovery without overwriting data. No raw source in telemetry, error messages or agent traces by default.
+See [M09 local results, supported scope and platform limits](M09-Verification.md). These checks cover the Linux host path. Public assisted Apply remains gated.
+
+- [x] Use the existing project serializer, canonical file reservation and private writer. Revalidate ticket, exact bytes, dependency versions, permissions and file identity at the last safe point. Prove native and assisted requests compete for the same reservation. Deny a second destination, create/delete or plan substitution before any write.
+- [x] Persist versioned recovery data before replacement, including transaction, batch identity, exact before/after bytes, versions, inverse inputs and required checks. Protect local records. Do not persist reusable grants. Stage a sibling, flush, recheck, replace, confirm bytes, then publish a durable receipt. Surface platform race limits.
+- [x] Inject disk-full, permission loss, external save, disconnect, cancel and process termination before staging, after journaling, around replacement and after receipt but before reply. A lost acknowledgment is not evidence of failure. Before commit, cancellation writes no source. After commit starts, reconcile first. Never blindly retry or roll back.
+- [x] On restart, compare disk with the journal. Exact expected after bytes with sufficient transaction proof reconcile once. Proven pre-write abort leaves history unchanged. Ambiguous before bytes after possible replacement, third-party content, torn records or missing proof block affected writes pending explicit reconciliation. Preserve newer files. Test duplicate delivery and expired reservations.
+- [x] Demonstrate older journals remain readable or enter safe recovery without overwriting data. No raw source in telemetry, error messages or agent traces by default.
 
 ## M10 · Reconcile history and protected decisions
 

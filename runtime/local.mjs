@@ -7,7 +7,8 @@ import { mappingSession } from "./mapping.mjs";
 import { createServer } from "node:http";
 import { randomBytes } from "node:crypto";
 import { readFile } from "node:fs/promises";
-import { authorize } from "../src/engine/project/disk.ts";
+import { recoverBeforeDiscovery } from "./recovery.mjs";
+import { authorize, checkRoot } from "../src/engine/project/disk.ts";
 import { createRegistry } from "../dist/project.cjs";
 import { agentSession } from "./agent.mjs";
 import { supervisor } from "./supervisor.mjs";
@@ -50,6 +51,7 @@ export async function startLocal(
     registry = createRegistry(),
     writes = false,
     hybrid = false,
+    transactionCheckpoint,
     state,
   } = {},
 ) {
@@ -69,7 +71,11 @@ export async function startLocal(
   const session = discoverySession({
     registry,
     pinned,
-    chooseFolder: () => pinned.path,
+    chooseFolder: async () => {
+      await checkRoot(pinned);
+      recoverBeforeDiscovery(pinned.path, state);
+      return pinned.path;
+    },
     changed(id) {
       agent?.invalidate(true);
       cursor++;
@@ -533,9 +539,11 @@ export async function startLocal(
     check:(...args)=>commands.hybridCheck(...args),
     sample:(...args)=>commands.hybridSample(...args),
     verifyReviewed:(...args)=>commands.verifyReviewed(...args),
+    persistReviewed:(...args)=>commands.persistReviewed(...args),
   }) : undefined;
   agent = agentSession(registry, session.selected, app, origin, {
     hybrid:drafts,
+    checkpoint:transactionCheckpoint,
     writes,
     state,
     now,

@@ -917,9 +917,9 @@ export function visualSession(now) {
   const tickets = new Map();
   let undo;
   return async function visual(lease, session, input, cases, changes, inspect) {
-    const save = async (file, revision, text, guard) => {
+    const save = async (file, revision, text, guard, dependencies) => {
       const slot = changes.begin(file, revision);
-      return changes.submit(slot.change, text, guard);
+      return changes.submit(slot.change, text, guard, undefined, undefined, {dependencies});
     };
     if (input?.undo && Object.keys(input).length === 1) {
       if (
@@ -930,7 +930,7 @@ export function visualSession(now) {
       )
         stale();
       const item = undo;
-      await save(item.file, item.revision, item.text);
+      await save(item.file, item.revision, item.text, undefined, item.dependencies);
       undo = undefined;
       return { status: "undone" };
     }
@@ -1049,19 +1049,22 @@ export function visualSession(now) {
       const { source, text } = patch;
       const file = lease.resolve(source.file).file;
       let accepted;
+      const dependencies=grant.dependencies.map(d=>({path:names.get(d.file),revision:d.revision}));
       const result = await save(source.file, source.revision, text,async()=>{
         await verifyDependencies(grant.dependencies);
         const current=await fresh();
         if(grant.layoutKey!==current.key||grant.until<=now())stale();
         project.check();
         accepted=current.report;
-      });
+        return ()=>{if(grant.until<=now())stale()};
+      },dependencies);
       undo = {
         session,
         id: lease.catalog.id,
         file: source.file,
         revision: result.receipt.after.revision,
         text: source.text,
+        dependencies:dependencies.map(d=>d.path===source.file?{path:d.path,revision:result.receipt.after.revision}:d),
         token: crypto.randomUUID(),
       };
       tickets.clear();
