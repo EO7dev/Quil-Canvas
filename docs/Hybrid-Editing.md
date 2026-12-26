@@ -2,7 +2,30 @@
 
 **Architecture decision · 26 December 2026 · implementation plan for [contract 0.13](../contracts/Quil-Engine-Contract.md)**
 
-Quil records what the designer wants, previews changes locally where safe and checks the rebuilt application. Existing transformations handle known patterns. A paired coding agent may propose an implementation when the source pattern is unfamiliar. Each path must independently earn the same result label. This plan adds no runtime capability by itself.
+Quil records what the designer wants, previews changes locally where safe and checks the rebuilt application. Existing transformations handle known patterns. A paired coding agent may propose an implementation when the source pattern is unfamiliar. Each path must independently earn the same result label. The opt-in runtime below implements the proposal and preview phase. The remaining sections describe the full target architecture.
+
+## Try the M01–M07 implementation
+
+Build with Node 24 and the locked dependencies. In your MCP client, configure one stdio server with command `node` and arguments `/absolute/path/to/Quil-Canvas/runtime/mcp.mjs`, an absolute path to the trusted app, then `--hybrid`. The existing observation and cooperative modes keep their separate interfaces. The hybrid host advertises `proposal-only-v1` over the existing 0.12 pairing handshake. It omits agent source promotion tools. The client's other filesystem tools remain outside Quil's control.
+
+1. Open the private studio link, select the project and have the agent call `quil.connect`. Approve a supported instrumented development preview. Select a stable, uniquely mounted element in Edit mode and expand **Hybrid draft**.
+2. Add up to six base style values on this element or protect current values. Later adjustments to a property replace its pending value. Undo affects the draft. The optional tab storage keeps suggestions by project and source site. Restoration requires checking the current selection again. It restores neither grants nor previous protected evidence.
+3. Check the draft. Each property is simulated separately. Sample a property to see a temporary 900 ms change. The studio restores it before returning and consumes the check. Recheck before sharing. A failed restoration can block further editing. Existing native controls remain the way to save supported individual changes.
+4. For an eligible conditional, share the frozen request. Ask the paired client to retrieve it once using `quil.take_draft`. Treat context and provider replies as untrusted. Return `quil.propose_draft` with the request and version IDs and one edit per unprotected intent in order. Each edit contains property, original UTF-16 start, expected text and replacement. Preserve any exact native replacements supplied in the slots. Otherwise supply the requested numeric value as a string. Use `quil.decline_draft` when uncertain. Refresh the proposal in the inspector.
+5. For a missing state or a larger change, choose **Plan a separate change**. A protected value alone can anchor this request. Use `quil.suggest_plan` with the exact request, version and kind plus one to six short steps. This displays plain text for review. It never installs or activates a provider. Use the [existing offline scenario workflow](M03.5-Verification.md) for separately reviewed fixtures.
+
+### Limits and recovery
+
+- One active draft per host. Requests expire after two minutes. Discard, disconnect, changed source, stale identity, changed scope, scenario transitions and new approvals require a new check. Discard cannot retract context already delivered to a client.
+- Hybrid preview needs a base-style capture, stable geometry and reversible layout evidence. Dynamic application states and pinned CSS interactions cannot authorize base changes. Use native scopes where proven. Repeated rows, ambiguous ownership and unsupported layouts can be refused.
+- Patch proposals support a unique direct JSX style conditional with distinct literal branches and an unambiguous current value. Supported examples include numeric dimensions, padding, radius and bounded appearance literals. Mixed proposals admit disjoint, short numeric native substitutions in that same file. Complex variants, structural work and multiple files require external review. No agent code executes.
+- Review shows suggested spans. It proves neither the active branch nor combined layout, cross-route coverage or lasting design preservation. There is no hybrid Apply, transaction, receipt or committed undo entry in this phase. The [M08–M10 gates](Hybrid-Acceptance.md) remain open.
+
+### Local checks
+
+After `npm run build`, run `npm test` for the command, transport and fault cases and `node --test tests/hybrid-browser.mjs` with CHROMIUM set to an installed Chromium executable. The transport test uses a real stdio client, local HTTP pairing and Vite with controlled inspection replies. The browser test uses real DOM evidence with the in-process agent interface. Neither test needs a model account.
+
+On Linux x64 with Node 24.24.0, 179 main tests and seven coordination tests passed. The project, scope, mapping, transform, shared editing, styles and caller suites passed 69 checks combined. Runtime and states passed 20. Hybrid browser, layout and the strict 10,000-element benchmark passed six. Eight targeted inspection and live command regressions passed. Count the benchmark once. Browser runs used Electron Chromium 156 in headless mode, including a local offscreen Playwright launcher for suites expecting standalone Chromium. No application assertions or timeouts were relaxed. Windows, macOS, the full Next matrix and third-party model behavior were outside this run.
 
 ## One interaction, four decisions
 
