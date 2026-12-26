@@ -532,6 +532,7 @@ export async function startLocal(
     now, valid:runtime=>now()<deadline && validCommand(runtime,session.selected()),
     check:(...args)=>commands.hybridCheck(...args),
     sample:(...args)=>commands.hybridSample(...args),
+    verifyReviewed:(...args)=>commands.verifyReviewed(...args),
   }) : undefined;
   agent = agentSession(registry, session.selected, app, origin, {
     hybrid:drafts,
@@ -555,6 +556,7 @@ export async function startLocal(
     return value;
   };
   commands = commandSession({
+    requireControls:true,
     changes:agent.changes,visual,now,cases:()=>agent.cases(),
     valid:validCommand,
     selection:runtime=>query(runtime,"get_selection"),

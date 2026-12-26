@@ -1,5 +1,6 @@
 // Host-owned live gestures. The browser owns only a temporary stylesheet;
 // the existing coordinator remains the sole source writer and recovery log.
+import { validationTicket, verifyOutcome } from "./validation.mjs";
 import { randomUUID } from "node:crypto";
 import { appearance } from "../src/engine/commands/appearance.mjs";
 import { isSpacingProperty,isGap } from "../src/engine/commands/spacing.mjs";
@@ -182,6 +183,7 @@ export function commandSession({
   preview,
   verify,
   valid,
+  requireControls = false,
   cases = () => [],
   now = Date.now,
 }) {
@@ -555,6 +557,8 @@ export function commandSession({
     // Keep the exact pre-save render in memory. It can identify a still-live
     // old document while the immediately preceding own write rebuilds.
     operation.beforeProof = structuredClone(proof);
+    operation.manifest = lease.catalog.manifest;
+    operation.dependencyFiles = new Map(deps.map(d=>[d.path,lease.resolve(d.path).file]));
     const patch = difference(plan.before, plan.after);
     const item = {
       version: 1,
@@ -642,22 +646,55 @@ export function commandSession({
           break;
         }
         try {
-          verification = await verify(session, operation.check);
-          if (
-            !["matched", "different", "inactive", "waiting"].includes(
-              verification,
-            )
-          )
-            verification = "unverified";
+          const expected = operation.receipt;
+          const path = operation.plan?.path ?? operation.path;
+          const deps = operation.metadata.dependencies.map(d=>({
+            path:d.path,revision:d.path===path?expected.after.revision:d.revision,
+          }));
+          const check = {...operation.check};
+          if (requireControls) {
+            const proof = operation.beforeProof;
+            if (!operation.controls || !proof || operation.recovered || session!==operation.session)
+              fail("UNVERIFIED");
+            check.controls = {
+              ...operation.controls,
+              document:proof.document, routeInstance:proof.routeInstance,
+              dependencies:deps.map(d=>({file:operation.dependencyFiles.get(d.path),revision:d.revision})),
+            };
+            check.viewport = {width:proof.viewport,height:proof.viewportHeight};
+          }
+          verification="unverified";
+          const report = await verifyOutcome({
+            session,receipt:{...expected,project:operation.project,command:operation.command,
+              transaction:operation.transaction,intent:operation.intent},
+            checks:[{id:check.property,check}],
+          }, expected, async ({check}) => {
+            let status;
+            try { status = await verify(session,check); }
+            catch (error) {
+              if (error?.sourceInvalidated !== true) throw error;
+              status="waiting";
+            }
+            if (!requireControls) return status;
+            if (status==="checked") return "matched";
+            return status==="matched" ? "unverified" : status;
+          },deadline-performance.now());
+          verification = report.observations[0]?.status ?? "unverified";
           if (verification === "matched") {
             const lease = await changes.refreshedLease();
             if (
+              (operation.manifest && operation.manifest!==lease.catalog.manifest) ||
+              lease.resolve(path).file !== expected.after.file ||
               lease.catalog.id !== operation.project ||
               lease.resolve(operation.plan?.path ?? operation.path).revision !==
                 operation.receipt.after.revision
             )
               verification = "different";
-            else await lease.verifyFile(operation.plan?.path ?? operation.path);
+            else {
+              await lease.verifyFile(path);
+              await verifySources(lease,deps);
+              if (performance.now() >= deadline) verification="unverified";
+            }
           }
           if (
             closed ||
@@ -686,6 +723,16 @@ export function commandSession({
       receipt: operation.receipt,
       ...(operation.check ? { check: operation.check } : {}),
       verification,
+      ...(operation.beforeProof && operation.controls && requireControls ? {coverage:{
+        scope:operation.scope,peers:operation.controls.peers.length,
+        viewport:{width:operation.beforeProof.viewport,height:operation.beforeProof.viewportHeight},
+      }}:{}),
+      ...(verification==="matched"?{}:{error:{
+        module:"validation",code:"VERIFY_FAILED",command:operation.command,retryable:true,
+        message:"Verification pending for "+operation.property+". "+(verification==="different"?
+          "The rebuilt value or a protected control differs.":"A fresh render could not be confirmed."),
+        nextAction:"Check the build, source and original view, then verify again without saving.",
+      }}),
     };
     return result(operation);
   }
@@ -814,10 +861,19 @@ export function commandSession({
       throw Object.assign(Error(item.blocked.code), { fault: item.blocked });
   }
   function scopedWriter(operation, plan, meta) {
+    const {start, expected, replacement} = meta.patch;
+    const candidate = {
+      ...plan, meta, project:operation.project, session:operation.session,
+      proof:operation.beforeProof,
+      spans:[{start, end:start+expected.length,expected,replacement}],
+    };
+    const grant = validationTicket(candidate, now, () => current(operation) &&
+      changes.owned(operation.command));
+
     return {
       begin(path, revision) {
         assertLive(operation);
-        if (path !== plan.path || revision !== plan.revision)
+        if (operation.transaction || path !== plan.path || revision !== plan.revision)
           fail("INVALID_PATCH");
         const reservation = changes.begin(path, revision, operation.command);
         operation.transaction = reservation.change;
@@ -831,7 +887,16 @@ export function commandSession({
           text,
           async () => {
             assertLive(operation);
-            if (guard) await guard();
+            await grant.consume(candidate, async () => {
+              if (!guard) fail("INVALID_PATCH");
+              await guard();
+              assertLive(operation);
+              const lease = changes.lease();
+              if (lease.catalog.id !== operation.project ||
+                  lease.resolve(plan.path).file !== plan.file ||
+                  sourceText(lease,plan.path)!==plan.before) fail("STALE_REVISION");
+              await verifySources(lease,meta.dependencies);
+            });
             assertLive(operation);
             operation.persistenceEntered = true;
           },
@@ -1052,8 +1117,11 @@ export function commandSession({
       operation.dependencies,
     );
     const writer = scopedWriter(operation, plan, operation.metadata);
-    const read = (instance, query) =>
-      inspect(operation.session, instance, query);
+    const read = async (instance, query) => {
+      const data = await inspect(operation.session, instance, query);
+      operation.controls = data?.controls;
+      return data;
+    };
     const request = sourceInput(proof, operation.property, operation.value);
     const ready = await visual(
       lease,
@@ -1251,6 +1319,7 @@ export function commandSession({
       operation.value,
       proof,
     );
+    operation.controls = checked.controls;
     const liveDeps = await dependencies(lease, checked.dependencies);
     if (!same(liveDeps, deps)) fail("HISTORY_CONFLICT");
     const plan = {
@@ -1565,6 +1634,11 @@ export function commandSession({
     );
     return {
       binding,
+      deps,
+      controls:data.controls,
+      modules:data.dependencies,
+      manifest:lease.catalog.manifest,
+      project:item.project,
       stamp: hash(
         canonical({
           proof,
@@ -1574,6 +1648,7 @@ export function commandSession({
           value,
           protectedControl,
           layoutKey: data.snapshot,
+          controls:data.controls,
           candidate: plan?.afterRevision,
         }),
       ),
@@ -1660,6 +1735,40 @@ export function commandSession({
   return {
     hybridCheck,
     hybridSample,
+    // Private M09 handoff. Verification receives a frozen host plan and
+    // never calls the coordinator's begin/submit or any history mutator.
+    async verifyReviewed(plan,transaction,receipt) {
+      const {proof,project,session,command,file,path,revision,afterRevision}=plan;
+      const expected={project,command,transaction,intent:"edit",before:{file,revision},
+        after:{file,revision:afterRevision}};
+      const checks=plan.intents.map(i=>({id:i.property,value:i.protect?i.initial:i.value}));
+      const report=await verifyOutcome({receipt:expected,session,checks},receipt,async item=>{
+        if(!valid(session,project)||selected()!==project||!plan.controls)return "unverified";
+        const observed=await verify(session,{
+          file,revision:afterRevision,site:plan.siteAfter,tag:proof.tag,external:false,
+          context:base,property:item.id,value:item.value,
+          ...(isGap(item.id)?{gapOwner:plan.gaps[item.id]}:{}),
+          viewport:{width:proof.viewport,height:proof.viewportHeight},
+          controls:{...plan.controls,document:proof.document,routeInstance:proof.routeInstance,
+            dependencies:plan.modules.map(m=>m.file===file?expected.after:m)},
+        });
+        return observed==="checked"?"matched":observed==="different"?"different":"unverified";
+      });
+      if(report.state==="verified") {
+        try {
+          const lease=await changes.refreshedLease();
+          if(lease.catalog.id!==project || lease.catalog.manifest!==plan.manifest ||
+             lease.resolve(path).file!==file ||
+             sourceText(lease,path)!==plan.after)fail("STALE_REVISION");
+          await verifySources(lease,plan.dependencies.map(d=>d.path===path?{path,revision:afterRevision}:d));
+          if(!valid(session,project)||selected()!==project)fail("STALE_TARGET");
+        } catch {
+          report.state="saved-unverified";
+          report.failed.push("source-or-session");
+        }
+      }
+      return report;
+    },
     request,
     reset,
     retireOwnedPreview,

@@ -539,7 +539,14 @@ function createInspection(send, live, excluded = "#root,#app", canProbe = () => 
     "cut",
   ])
     addEventListener(type, gesture, { capture: true, passive: false });
-  function inspectLayout(el,m,privateText){
+  function peerControl(node,rect,modules) {
+    const key=site(node);
+    const owners=key?modules.filter(([,mod])=>mod.sites?.includes(key)):[];
+    return {tag:node.localName,owner:owners.length===1?owners[0][0]:null,
+      ordinal:owners.length===1?owners[0][1].sites.indexOf(key):-1,
+      box:rect.slice(0,4)};
+  }
+  function inspectLayout(el,m,privateText,captureControls){
     if(appearance.isText(m.layout?.property)&&!privateText)return {error:"UNSUPPORTED"};
         if (layoutResetFailed) return { error: "RESET_FAILED" };
         if (!canProbe()) return { error: "BUSY" };
@@ -557,7 +564,7 @@ function createInspection(send, live, excluded = "#root,#app", canProbe = () => 
           location.href === locationKey && routeInstance === view.context.routeInstance &&
           innerWidth === view.context.viewport.width && innerHeight === view.context.viewport.height &&
           (!pin||currentInteraction(el)?.token===pin.token);
-        const result = layoutProbe(el, view, m.tool, m.layout, valid,pin?.kind??null);
+        const result = layoutProbe(el, view, m.tool, m.layout, valid,pin?.kind??null,captureControls);
         if (result.error === "RESET_FAILED") layoutResetFailed = true;
         return result;
         }
@@ -677,6 +684,39 @@ function createInspection(send, live, excluded = "#root,#app", canProbe = () => 
         const hits = document.querySelectorAll(
           '[data-quil-site="' + CSS.escape(check.site) + '"]',
         );
+        const controls=check.controls;
+        const success=controls?"checked":"matched";
+        if (controls) {
+          // No old-frame match, stale modules, active playback or leaked preview.
+          if (document.adoptedStyleSheets?.length || context().scenario) return {value:"different"};
+          if ((doc===controls.document && (routeInstance!==controls.routeInstance ||
+              !changed.css)) || route()!==controls.route || playback.status() ||
+              interaction.node || interaction.blocked || location.href!==locationKey ||
+              !check.viewport || innerWidth!==check.viewport.width || innerHeight!==check.viewport.height ||
+              controls.dependencies.length!==modules.size ||
+              controls.dependencies.some(({file,revision})=>{
+                const entry=modules.get(file);
+                return entry?.revision!==revision || (entry.css&&!entry.nextCss&&
+                  (!entry.style?.isConnected||entry.text!==entry.style.textContent));
+              })) return {value:"waiting"};
+          const origin=check.page ? [...hits].find(n=>n.parentElement?.children[controls.index]===n)
+            : check.external?hits[0]?.firstElementChild:hits[0];
+          if(!origin || !layoutStable(origin) || origin.parentElement?.children[controls.index]!==origin)
+            return {value:"waiting"};
+          if (!check.page && !layoutSame(controls.targetBox,layoutRect(origin)))
+            return {value:"different"};
+          const peers=[...origin.parentElement.children].filter(n=>n!==origin);
+          if(peers.length!==controls.peers.length)return {value:"different"};
+          for(const [i,peer] of peers.entries()){
+            const rect=layoutRect(peer),expected=controls.peers[i];
+            if(!rect || !layoutStable(peer))return {value:"waiting"};
+            const actual=peerControl(peer,rect,[...modules]);
+            if(actual.owner!==expected.owner || actual.ordinal!==expected.ordinal ||
+                actual.tag!==expected.tag ||
+                (!(check.page && site(peer)===check.site) && !layoutSame(actual.box,expected.box)))
+              return {value:"different"};
+          }
+        }
         if (check.page) {
           const page = check.page;
           if (check.external || !["width","height","padding","border-radius"].includes(check.property) ||
@@ -690,7 +730,7 @@ function createInspection(send, live, excluded = "#root,#app", canProbe = () => 
           const values = [...parents[0].children].filter(n => site(n) === check.site)
             .map(n => layoutPx(layoutMeasured(getComputedStyle(n),check.property)));
           return {value: values.every((v,i) => v !== null && Math.abs(v-page.values[i]) <= 0.5)
-              ? "matched" : "different"};
+              ? success : "different"};
         }
         if (hits.length !== 1) return { value: "waiting" };
         const node = check.external
@@ -753,7 +793,7 @@ function createInspection(send, live, excluded = "#root,#app", canProbe = () => 
         }finally{
           if(temporary&&!temporary.clear()){layoutResetFailed=true;restored=false;}
         }
-        return restored?{value:matches?"matched":"different"}:{error:"RESET_FAILED"};
+        return restored?{value:matches?success:"different"}:{error:"RESET_FAILED"};
       }
       case "layout-probe": return inspectLayout(el,m,false);
       case "visual-preflight": {
@@ -778,13 +818,17 @@ function createInspection(send, live, excluded = "#root,#app", canProbe = () => 
         });
         if(dependencies.some(d=>!d))return {error:"STALE_REVISION"};
         dependencies.sort((a,b)=>a.file.localeCompare(b.file));
-        const result=inspectLayout(el,{...m,tool:"assess_layout_change"},true);
+        let controls;
+        const result=inspectLayout(el,{...m,tool:"assess_layout_change"},true,(peers,boxes,targetBox)=>{
+          controls={targetBox,route:route(),index:[...el.parentElement.children].indexOf(el),
+            peers:peers.map((n,i)=>peerControl(n,boxes[i],modules))};
+        });
         if(result.error)return result;
         if(layoutFingerprint(el,identify)!==snapshot || (typed&&appearanceStamp(el,m.layout.property)!==visualStamp) || !checkInteraction()){
           layoutResetFailed=true;
           return {error:"RESET_FAILED"};
         }
-        return {value:{proof:first.value,report:result.value,snapshot:typed?JSON.stringify([snapshot,visualStamp]):snapshot,dependencies}};
+        return {value:{controls,proof:first.value,report:result.value,snapshot:typed?JSON.stringify([snapshot,visualStamp]):snapshot,dependencies}};
       }
       case "visual": {
         if(layoutResetFailed)return {error:"RESET_FAILED"};

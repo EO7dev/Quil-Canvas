@@ -308,7 +308,7 @@ function layoutSelector(node) {
   const selector=":root > "+path.join(" > ");
   return path.length && document.querySelector(selector)===node ? selector : null;
 }
-function layoutProbe(node, view, tool, query, valid, interactionPreview=null) {
+function layoutProbe(node, view, tool, query, valid, interactionPreview=null, captureControls) {
   const intent = layoutIntent(tool, query);
   if (!layoutNames.includes(tool) || !intent) return {error:"INVALID_INPUT"};
   const property=query.property, proposal=intent.proposal, value=proposal?.value;
@@ -454,6 +454,7 @@ function layoutProbe(node, view, tool, query, valid, interactionPreview=null) {
   }
   if(!restored) return {error:"RESET_FAILED"};
   if(failed||!applied||!after||actual===null){issue("unverified");return {value:report};}
+  captureControls?.(peers,after.slice(2),after[0].slice(0,4));
   result.measurement="simulated";result.measured=actual;result.appliedCss=appliedCss;
   if(gapImpact){result.gapMoved=gapImpact.moved;result.gapResized=gapImpact.resized;}
   if(gapImpact?.resized)issue("clamped");

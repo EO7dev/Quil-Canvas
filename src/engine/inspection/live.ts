@@ -285,7 +285,7 @@ export function liveInspection(
           }
           if (
             action === "render-check" &&
-            ["waiting", "matched", "inactive", "different"].includes(v)
+            ["waiting", "checked", "matched", "inactive", "different"].includes(v)
           )
             return ok(v);
           if (

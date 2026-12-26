@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { appearance } from "../src/engine/commands/appearance.mjs";
+import { projectedControls } from "./visual.mjs";
 import { commandPropertySchema,commandValueSchema,pageRenderCheck,pageProperty } from "../src/engine/commands/protocol.mjs";
 import { SIZE_PROPERTIES,isGap } from "../src/engine/commands/spacing.mjs";
 import { layoutTools, layoutReport, matchesLayout } from "./layout-tools.mjs";
@@ -121,6 +122,10 @@ const commandPreviewResult = z.discriminatedUnion("action", [
   z.strictObject({action:z.literal("cancel"),command:commandId}),
 ]);
 const commandRenderCheck = z.strictObject({
+  controls:projectedControls.extend({
+    document:commandId,routeInstance:commandId,
+    dependencies:visualPreflightSchema.shape.dependencies,
+  }).optional(),
   site:commandId,file:commandId,revision:z.string().regex(/^[a-f0-9]{64}$/),
   external:z.boolean(),tag:z.string().regex(/^[a-zA-Z][\w-]{0,63}$/),
   context:z.strictObject({kind:z.literal("base")}),property:commandProperty,
@@ -152,7 +157,7 @@ const tools = {
   command_history_target:visualPreflightSchema.shape.proof,
   command_capture:visualPreflightSchema.shape.proof,
   command_preview:commandPreviewResult,
-  command_verify:z.enum(["matched","different","inactive","waiting"]),
+  command_verify:z.enum(["checked","matched","different","inactive","waiting"]),
   visual_preflight:visualPreflightSchema,
   ...Object.fromEntries(Object.keys(layoutTools).map(name => [name, layoutReport])),
   explain_property: trace,

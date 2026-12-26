@@ -131,6 +131,7 @@ export function HybridDraft({
             action,
             draft: review?.draft,
             version: review?.version,
+            ...(action === "approve" ? { digest: review?.digest } : {}),
             ...(action === "preview" ? { property } : {}),
             ...(action === "plan" ? { kind, consent: true } : {}),
             ...(action === "share" ? { consent: true } : {}),
@@ -375,7 +376,17 @@ export function HybridDraft({
             )}
             {review.spans && (
               <>
-                <p>Review only. Branch behavior and reach are unverified.</p>
+                {review.digest ? (
+                  <p>
+                    One instance at {review.viewport?.width} ×{" "}
+                    {review.viewport?.height}. Other views are unchecked.
+                  </p>
+                ) : (
+                  <p>
+                    Review only. Branch behavior or combined layout remains
+                    unverified.
+                  </p>
+                )}
                 {review.spans.map((s) => (
                   <code
                     key={s.start}
@@ -385,6 +396,21 @@ export function HybridDraft({
                     {JSON.stringify(s.replacement)}
                   </code>
                 ))}
+                {review.phase === "validated" ? (
+                  <p role="status">
+                    Diff validated. No source saved. A new check is required
+                    after 30 seconds.
+                  </p>
+                ) : (
+                  review.digest && (
+                    <button
+                      type="button"
+                      onClick={() => void request("approve")}
+                    >
+                      Validate reviewed diff
+                    </button>
+                  )
+                )}
               </>
             )}
           </>

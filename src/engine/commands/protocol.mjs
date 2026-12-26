@@ -101,6 +101,7 @@ const editing = {
   history,
 };
 const saved = {
+  coverage:z.strictObject({scope,viewport:pageViewport,peers:z.int().min(0).max(64)}).optional(),
   property: commandPropertySchema.optional(),
   command: id,
   receipt: commandReceiptSchema,

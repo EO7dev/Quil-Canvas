@@ -588,7 +588,7 @@ export type LiveCommandResult = {history:LiveCommandHistory;property?:CommandPro
   | {state:"available";capability:string;instance:string;value:CommandValue;scopes:EditScope[];expires:number}
   | {state:"editing"|"saving"|"verifying";command:string;instance:string;sequence:number;value:CommandValue;scope:EditScope;sourcePreview?:string}
   | {state:"unchanged";command:string;reason:"cancel"|"no-op"}
-  | {state:"saved-unverified"|"verified";command:string;receipt:Receipt;check?:RenderCheck;verification:"waiting"|"matched"|"different"|"inactive"|"unverified";error?:Fault}
+  | {state:"saved-unverified"|"verified";command:string;receipt:Receipt;check?:RenderCheck;coverage?:{scope:EditScope;viewport:{width:number;height:number};peers:number};verification:"waiting"|"matched"|"different"|"inactive"|"unverified";error?:Fault}
   | {state:"rejected";command:string;error:Fault;value?:CommandValue}
   | {state:"uncertain";command:string;transaction:string;error:Fault}
   | {state:"history";active?:string;latest?:string}
@@ -768,7 +768,8 @@ export type HybridApplyOutcome =
 
 export type HybridReview = {phase:"sampled" | "discarded"} | {
   draft:string; version:string; expires:number; paired:boolean; file:string; tag:string;
-  phase:"native"|"prepared"|"queued"|"delivered"|"external-review"|"review-only";
+  phase:"native"|"prepared"|"queued"|"delivered"|"external-review"|"review-only"|"validated";
+  digest?:string; viewport?:{width:number;height:number};
   scope:EditScope; coverage:"individual simulations only";
   intents: {property:string; value:CommandValue; initial:CommandValue; route:"native"|"proposal"|"external-review"|"protected"}[];
   kind?:string; steps?:string[];

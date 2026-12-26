@@ -1,8 +1,9 @@
 // One studio, one paired stdio client. This module never receives a writer.
+import { validateSource, validationTicket } from "./validation.mjs";
+import { hash } from "../src/engine/project/disk.ts";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
-import { parse } from "@babel/parser";
-import { locate, root } from "./visual.mjs";
+import { locate, root, remapVisualSite } from "./visual.mjs";
 import { applySpans, difference } from "./transform.mjs";
 import { reject } from "./coordination.mjs";
 import { appearance } from "../src/engine/commands/appearance.mjs";
@@ -55,6 +56,11 @@ const studioInput = z.discriminatedUnion("action", [
     consent: z.literal(true),
   }),
   z.strictObject({ action: z.literal("review"), ...ref }),
+  z.strictObject({
+    action: z.literal("approve"),
+    ...ref,
+    digest: z.string().regex(/^[0-9a-f]{64}$/),
+  }),
   z.strictObject({ action: z.literal("discard"), draft: uuid }),
   z.strictObject({ action: z.literal("preview"), ...ref, property }),
 ]);
@@ -242,19 +248,177 @@ function candidate(rows, edits) {
   });
   const source = rows[0].source;
   const result = applySpans(source.text, spans);
-  parse(result, {
-    sourceType: "module",
-    plugins: ["jsx", ...(/\.tsx?$/.test(source.file) ? ["typescript"] : [])],
+  validateSource({
+    path: source.file,
+    before: source.text,
+    revision: source.revision,
+    after: result,
+    afterRevision: hash(result),
+    spans,
   });
   return spans;
 }
 
-export function hybridSession({ check, sample, valid, now = Date.now }) {
+// A matching computed value alone does not establish reach. Only evaluate
+// literal booleans or strict comparisons of literals, never app expressions.
+function provenBranch(row, span) {
+  const site = locate(row.source, row.proof.target.site);
+  if (!root(site, row.source)) return false;
+  // A JSX value passed to a helper or stored for reuse can have hidden
+  // consumers, even when only one currently mounted element is visible.
+  let parent = site.parentPath;
+  while (parent && (parent.isJSXElement() || parent.isJSXFragment()))
+    parent = parent.parentPath;
+  if (
+    !parent?.isReturnStatement() &&
+    !(
+      parent?.isCallExpression() &&
+      parent.node.callee.property?.name === "render"
+    )
+  )
+    return false;
+  const style = site.node.attributes.find((a) => a.name?.name === "style");
+  const expr = style?.value?.expression?.properties?.find(
+    (p) => p.key && cssKey(p.key.name) === row.property,
+  )?.value;
+  if (expr?.type !== "ConditionalExpression") return false;
+  let test = expr.test;
+  // A primitive const can be resolved without invoking a getter, importing
+  // a module, evaluating an expression or relying on the current pixels.
+  if (test.type === "Identifier") {
+    const binding = site.scope.getBinding(test.name);
+    if (
+      !binding?.constant ||
+      binding.kind !== "const" ||
+      !binding.path.isVariableDeclarator() ||
+      binding.path.node.id.type !== "Identifier" ||
+      binding.path.node.end > site.node.start
+    )
+      return false;
+    test = binding.path.node.init;
+    if (!test) return false;
+  }
+  let active;
+  if (test.type === "BooleanLiteral") active = test.value;
+  else if (
+    test.type === "BinaryExpression" &&
+    ["===", "!=="].includes(test.operator) &&
+    [test.left, test.right].every((n) =>
+      ["StringLiteral", "BooleanLiteral", "NumericLiteral"].includes(n.type),
+    )
+  )
+    active =
+      (test.left.value === test.right.value) === (test.operator === "===");
+  else return false;
+  const leaf = active ? expr.consequent : expr.alternate;
+  return (
+    leaf.start === span.start &&
+    leaf.end === span.end &&
+    variantSlots(row, row.property, row.value).some(
+      (s) =>
+        s.start === span.start &&
+        s.expected === span.expected &&
+        (s.replacement ?? String(row.value)) === span.replacement,
+    )
+  );
+}
+
+function reviewedPlan(d) {
+  const changes = d.rows.filter((r) => !r.protect);
+  // Until a combined simulation exists, never promote individually safe
+  // values as a batch. Unknown reach remains review-only.
+  if (
+    changes.length !== 1 ||
+    d.scope !== "instance" ||
+    d.kind ||
+    !["native", "review-only", "validated"].includes(d.phase)
+  )
+    return;
+  const row = changes[0],
+    { source, proof, plan } = row;
+  if (
+    !row.project ||
+    !row.deps ||
+    !row.controls ||
+    proof.activation ||
+    proof.activeStates.length ||
+    proof.interactionPreview ||
+    proof.external ||
+    proof.count !== 1 ||
+    proof.siblings !== 1 ||
+    !row.deps.some(
+      (x) => x.path === source.file && x.revision === source.revision,
+    )
+  )
+    return;
+  let spans = d.spans;
+  if (plan) {
+    if (
+      plan.path !== source.file ||
+      plan.before !== source.text ||
+      plan.file !== proof.target.file ||
+      plan.revision !== source.revision
+    )
+      return;
+    const patch = difference(plan.before, plan.after);
+    if (patch.expected.length > 80 || patch.replacement.length > 80) return;
+    spans = [{ ...patch, end: patch.start + patch.expected.length }];
+  } else if (spans?.length !== 1 || !provenBranch(row, spans[0])) return;
+  const after = applySpans(source.text, spans);
+  if (plan && (plan.after !== after || plan.afterRevision !== hash(after)))
+    return;
+  return {
+    project: row.project,
+    manifest: row.manifest,
+    session: d.session,
+    command: d.draft,
+    version: d.version,
+    client: d.client,
+    scope: d.scope,
+    instance: d.instance,
+    path: source.file,
+    file: proof.target.file,
+    before: source.text,
+    revision: source.revision,
+    after,
+    afterRevision: hash(after),
+    spans,
+    dependencies: row.deps,
+    controls: row.controls,
+    proof,
+    modules: row.modules,
+    siteAfter: remapVisualSite(source, proof.target.site, after),
+    gaps: Object.fromEntries(
+      d.rows
+        .filter((r) => r.proof.gapOwner)
+        .map((r) => [r.property, r.proof.gapOwner]),
+    ),
+    intents: d.rows.map(
+      ({ property, value, initial, protect, stamp, binding }) => ({
+        property,
+        value,
+        initial,
+        protect: !!protect,
+        stamp,
+        binding,
+      }),
+    ),
+  };
+}
+
+export function hybridSession({
+  check,
+  sample,
+  valid,
+  verifyReviewed,
+  now = Date.now,
+}) {
   let active,
     client,
     expiry,
     epoch = 0;
   const reset = () => {
+    active?.grant?.revoke();
     clearTimeout(expiry);
     active = undefined;
     epoch++;
@@ -296,6 +460,8 @@ export function hybridSession({ check, sample, valid, now = Date.now }) {
     }
   }
   function summary(d) {
+    const plan = reviewedPlan(d);
+    if (d.phase === "validated" && !d.grant.valid()) reject("STALE_TARGET");
     return {
       draft: d.draft,
       version: d.version,
@@ -320,7 +486,17 @@ export function hybridSession({ check, sample, valid, now = Date.now }) {
       })),
       ...(d.kind ? { kind: d.kind } : {}),
       ...(d.steps ? { steps: d.steps } : {}),
-      ...(d.spans ? { spans: d.spans } : {}),
+      ...(d.spans ? { spans: structuredClone(d.spans) } : {}),
+      ...(plan
+        ? {
+            spans: structuredClone(plan.spans),
+            digest: hash(JSON.stringify(plan)),
+            viewport: {
+              width: plan.proof.viewport,
+              height: plan.proof.viewportHeight,
+            },
+          }
+        : {}),
     };
   }
   async function prepare(session, input) {
@@ -417,6 +593,17 @@ export function hybridSession({ check, sample, valid, now = Date.now }) {
     if (input.version !== d.version) reject("STALE_TARGET");
     await inspect(d);
     guard(d);
+    if (input.action === "approve") {
+      if (d.grant) reject("STALE_TARGET");
+      const plan = reviewedPlan(d);
+      if (!plan || input.digest !== hash(JSON.stringify(plan)))
+        reject("INVALID_PATCH");
+      d.grant = validationTicket(plan, now, () => {
+        guard(d);
+        return d.phase === "validated";
+      });
+      d.phase = "validated";
+    }
     if (input.action === "plan") {
       if (!client) reject("CONNECT_REQUIRED");
       if (!["prepared", "native", "external-review"].includes(d.phase))
@@ -541,5 +728,27 @@ export function hybridSession({ check, sample, valid, now = Date.now }) {
       throw e;
     }
   }
-  return { agent, studio, reset, pair };
+  // Host-only handoff for M09. No RPC, MCP tool or studio action consumes it.
+  async function consumeValidated(session, command, version, transaction) {
+    if (!uuid.safeParse(transaction).success) reject("INVALID_INPUT");
+    const d = active;
+    if (
+      !d?.grant ||
+      d.session !== session ||
+      d.draft !== command ||
+      d.version !== version
+    )
+      reject("STALE_TARGET");
+    try {
+      const plan = await d.grant.consume(reviewedPlan(d), () => inspect(d));
+      guard(d);
+      return {
+        plan: structuredClone(plan),
+        verify: (receipt) => verifyReviewed(plan, transaction, receipt),
+      };
+    } finally {
+      if (active === d) reset();
+    }
+  }
+  return { agent, studio, reset, pair, consumeValidated };
 }

@@ -61,7 +61,18 @@ const evidence = z.strictObject({
   interactionPreview:z.strictObject({kind:z.enum(["hover","focus","focus-visible","active","disabled"]),
     token:id,file:id,revision:digest,authored:z.boolean()}).nullable().optional(),
 }).refine(v=>isGap(v.property)===!!v.gapOwner && isSpacingProperty(v.property)===!!v.spacingMode&&(appearance.isTyped(v.property)?appearance.validCommandValue(v.property,v.current):v.current.length<=64));
+// Private layout controls are never part of the agent's public layout report.
+export const projectedControls = z.strictObject({
+  route:z.string().max(2048),
+  targetBox:z.array(z.number().finite().min(-1e9).max(1e9)).length(4),
+  index:z.int().min(0).max(64),
+  peers:z.array(z.strictObject({
+    tag:z.string().max(64), owner:id.nullable(), ordinal:z.int().min(-1),
+    box:z.array(z.number().finite().min(-1e9).max(1e9)).length(4),
+  })).max(64),
+});
 export const visualPreflightSchema=z.strictObject({
+  controls:projectedControls.optional(),
   proof:evidence,
   report:layoutReport,
   snapshot:z.string().min(1).max(120000),

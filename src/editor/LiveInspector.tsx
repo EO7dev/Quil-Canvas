@@ -476,6 +476,12 @@ export function LivePadding({ padding }: { padding: LivePaddingController }) {
     <section className="live-padding" aria-label={"Live " + name + " adjustment"} data-state={result?.state ?? padding.pending ?? "unavailable"}>
       <h4>Live {name}</h4>
       {padding.status && <p role="status">{padding.status}</p>}
+      {result && "coverage" in result && result.coverage && result.check && (
+        <small>
+          {labels[result.coverage.scope]} · {result.check.tag} at {result.coverage.viewport.width} × {result.coverage.viewport.height}
+          {" · "}{result.coverage.peers} sibling controls. Other views unchecked.
+        </small>
+      )}
       {padding.available && (
         <div className="live-padding-actions">
           {padding.available.scopes.map((scope) => (
