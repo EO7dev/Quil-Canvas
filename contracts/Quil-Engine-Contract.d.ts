@@ -1,4 +1,4 @@
-/** Quil Canvas • MVP engine contract 0.12 • Live command lifecycle.
+/** Quil Canvas • MVP engine contract 0.13 • Hybrid design, existing wire 0.12.
  * Public application surface: QuilEngine. Everything else is a data type or
  * an internal port. Use runtime validation at every process boundary.
  */
@@ -714,3 +714,52 @@ export interface Promotion {
   receipt: Receipt;
   render: "unverified";
 }
+
+// 0.13 design only. Host-internal snapshots, never a browser or MCP grant.
+// Validate at runtime, freeze copies and resolve opaque references on the host.
+export interface HybridIntent {
+  readonly id: Id<"hybrid-intent">;
+  readonly target: Target;
+  readonly context: LiveContext;
+  readonly identity: Id<"identity-evidence">;
+  readonly providerRevision: Revision | null;
+  readonly scope: EditScope;
+  readonly condition: Id<"style-condition">;
+  readonly property: CommandProperty;
+  readonly value: CommandValue;
+}
+export interface HybridBatch {
+  readonly id: Id<"hybrid-batch">;
+  readonly generation: number;
+  readonly project: ProjectId;
+  readonly projectGeneration: number;
+  readonly grantGeneration: number;
+  readonly session: SessionId;
+  readonly dependencies: readonly Version[];
+  readonly intents: readonly [HybridIntent, ...HybridIntent[]];
+  readonly protectedDecisions: Id<"decision-snapshot">;
+  readonly requiredChecks: readonly [Id<"render-check">, ...Id<"render-check">[]];
+}
+export interface HybridCapabilities {
+  readonly preview: "reversible" | "unavailable";
+  readonly native: "supported" | "unsupported";
+  readonly assistance: "proposal" | "external-review" | "unavailable";
+  readonly verification: "covered" | "partial" | "unavailable";
+  readonly blockers: readonly string[];
+}
+// Correlation is necessary but insufficient. Bind client, expiry, exact work,
+// allowed file, approval and dependencies in host state. No writer capability.
+export interface HybridProposal {
+  readonly request: Id<"proposal-request">;
+  readonly batch: HybridBatch["id"];
+  readonly generation: number;
+  readonly base: Version;
+  readonly edits: readonly [Pick<Patch, "span" | "expected" | "replacement">,
+    ...Pick<Patch, "span" | "expected" | "replacement">[]];
+}
+export type HybridApplyOutcome =
+  | { readonly status: "blocked" | "cancelled" | "external-review"; readonly reason: string }
+  | { readonly status: "recovery-pending"; readonly transaction: TransactionId }
+  | { readonly status: "saved-unverified"; readonly receipt: Receipt; readonly reason: string }
+  | { readonly status: "verified"; readonly receipt: Receipt;
+      readonly evidence: Id<"hybrid-check-report">; readonly unchecked: readonly string[] };
