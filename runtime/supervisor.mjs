@@ -82,7 +82,7 @@ export function supervisor(
   registry,
   selected,
   studio,
-  { port = 0, timeout = 15000, now = Date.now } = {},
+  { port = 0, timeout, now = Date.now } = {},
 ) {
   let review,
     active,
@@ -101,6 +101,13 @@ export function supervisor(
       await a.guard?.close();
     }
   }
+  const validateConfiguration = (a) => {
+    if (a?.configuration && !a.configurationInvalid) {
+      try { a.adapter.current(a.lease, a.configuration); }
+      catch { a.configurationInvalid = true; a.info.phase = "failed"; }
+    }
+    return !a?.configurationInvalid;
+  };
   const current = (id) => {
     if (!active || active.info.session !== id)
       fault(
@@ -108,6 +115,7 @@ export function supervisor(
         "This preview session has ended.",
         "Reopen the application.",
       );
+    validateConfiguration(active);
     return active;
   };
   async function handle(...args) {
@@ -135,6 +143,7 @@ export function supervisor(
       ) {
         if (!active || active.info.project !== id)
           fault("STALE_TARGET", "No active preview for this project.");
+        validateConfiguration(active);
         return active.info;
       }
       if (action === "status" && args.length === 2) {
@@ -172,11 +181,14 @@ export function supervisor(
         );
       if (action === "review") {
         review = undefined;
-        const lease = registry.lease(id),
-          command = adapterFor(lease).inspect(lease, value, { fault, trust });
+        const lease = registry.lease(id), adapter = adapterFor(lease),
+          command = adapter.inspect(lease, value, { fault, trust });
+        let configuration;
+        try { configuration = adapter.configuration?.(lease); } catch { trust(); }
+        if (!lease.inputsCurrent()) trust();
         const grant = randomUUID(),
           c = lease.catalog;
-        review = { lease, script: value, grant, until: now() + 60000 };
+        review = { lease, script: value, grant, configuration, until: now() + 60000 };
         return {
           grant,
           script: value + " → " + command,
@@ -247,6 +259,10 @@ export function supervisor(
       const plan = adapter.plan(
         adapter.inspect(lease, script, { fault, trust }),
       );
+      const configuration = ticket.configuration;
+      if (configuration) {
+        try { adapter.current(lease, configuration); } catch { trust(); }
+      }
       const child = fork(adapter.child, [], {
         cwd: lease.root,
         detached: process.platform !== "win32",
@@ -254,10 +270,10 @@ export function supervisor(
         execArgv: [],
         env: { ...process.env, NODE_OPTIONS: "", NODE_ENV: "development" },
       });
-      const a = (active = { info, child });
+      const a = (active = { info, child, adapter, lease, configuration });
       try {
         info.origin = await new Promise((resolve, reject) => {
-          const timer = setTimeout(() => reject(Error("TIMEOUT")), timeout);
+          const timer = setTimeout(() => reject(Error("TIMEOUT")), timeout ?? (plan.bundler === "turbopack" ? 30000 : 15000));
           const fail = (reason) => {
             clearTimeout(timer);
             info.phase = "failed";
@@ -281,7 +297,7 @@ export function supervisor(
           child.on("message", (m) => {
             if (m?.error)
               return fail(
-                m.error === "PORT_BUSY" ? "PORT_BUSY" : "PREVIEW_FAILED",
+                ["PORT_BUSY","NEXT_DEPENDENCIES_UNSUPPORTED","NEXT_CONFIG_CHANGED","NEXT_CONFIG_UNSUPPORTED","NEXT_BUILD_TIMEOUT","NEXT_BUILD_FAILED"].includes(m.error) && (m.error==="PORT_BUSY"||plan.bundler) ? m.error : "PREVIEW_FAILED",
               );
             if (m?.ready && local(m.ready)) {
               clearTimeout(timer);
@@ -304,6 +320,8 @@ export function supervisor(
                 studio,
                 port: plan.port ?? port,
                 mode: plan.mode,
+                bundler: plan.bundler,
+                configuration,
                 manifest: lease.catalog.manifest,
                 workspaceRoot: lease.workspaceRoot,
               },
@@ -322,19 +340,32 @@ export function supervisor(
         return info;
       } catch (e) {
         await stop();
-        const code = [
+        const nextFailure = plan.bundler && ({
+          NEXT_DEPENDENCIES_UNSUPPORTED:"UNSUPPORTED",
+          NEXT_CONFIG_CHANGED:"TRUST_REQUIRED",
+          NEXT_CONFIG_UNSUPPORTED:"UNSUPPORTED",
+          NEXT_BUILD_TIMEOUT:"TIMEOUT",
+          NEXT_BUILD_FAILED:"PREVIEW_FAILED",
+        })[e.message];
+        const code = nextFailure || ([
           "PORT_BUSY",
           "TIMEOUT",
           "CANCELLED",
           "RUNTIME_MISSING",
         ].includes(e.message)
           ? e.message
-          : "PREVIEW_FAILED";
+          : "PREVIEW_FAILED");
         fault(
           code,
           code === "PORT_BUSY"
             ? "Preview port is occupied."
-            : e.message === "JOB_FAILED"
+            : e.message === "NEXT_DEPENDENCIES_UNSUPPORTED"
+              ? "Cannot create a bounded dependency mirror for Turbopack."
+              : e.message === "NEXT_CONFIG_CHANGED"
+                ? "Next configuration changed after approval. Review the project again."
+                : e.message === "NEXT_CONFIG_UNSUPPORTED"
+                  ? "This Next configuration or stylesheet uses unsupported compiler behavior."
+                  : e.message === "JOB_FAILED"
               ? "Could not isolate Windows child processes. Launch cancelled."
               : "Preview did not start (" + code + ").",
           "Check the project's development config and dependencies, then retry.",
@@ -353,8 +384,13 @@ export function supervisor(
         active?.info.origin &&
         active.info.project === project &&
         selected() === project
-      )
+      ) {
+        validateConfiguration(active);
         return { ...active.info };
+      }
+    },
+    configurationCurrent(project) {
+      return active?.info.project !== project || validateConfiguration(active);
     },
     get running() {
       return Boolean(active);

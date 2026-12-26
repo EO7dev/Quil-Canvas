@@ -48,7 +48,7 @@ const profiles: Partial<Record<Framework, Profile>> = {
     route: nextRoute,
     preview: { label: "Next.js 16", exampleOrigin: "http://127.0.0.1:3000" },
     warning:
-      "Live preview supports plain Next.js 16 projects. Uses a temporary development copy with webpack and indexed source only.",
+      "Live preview supports bounded Next.js 16 configurations in a temporary development copy of indexed source. Review the development compiler and configuration before starting.",
   },
   "react-vite": {
     preview: { label: "Vite", exampleOrigin: "http://127.0.0.1:5173" },

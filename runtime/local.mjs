@@ -392,8 +392,13 @@ export async function startLocal(
           args[0],
         )
       ) {
+        const stopping=args[0]==="stop"?app.snapshot(session.selected()):undefined;
         if (args[0] === "stop") await commands.reset();
         result = { ok: true, value: await app.handle(...args) };
+        // Only the supervisor's successful owned-process stop proves that
+        // its temporary document/draft no longer exists. An external server
+        // disconnect or a failed stop cannot retire this recovery gate.
+        if(stopping?.owned&&stopping.session===args[1])commands.retireOwnedPreview(stopping.session);
       }
       else if (app.running && ["choose", "select", "close"].includes(args[0]))
         result = {

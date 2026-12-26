@@ -47,10 +47,17 @@ jobs:
         id: next
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: |
-          npm install --no-save --package-lock=false --ignore-scripts --no-audit --no-fund next@16
+          npm install --no-save --package-lock=false --ignore-scripts --no-audit --no-fund next@16.5.3 @tailwindcss/postcss@4.3.5
           node -p 'require("next/package.json").version'
           node -p 'require("react/package.json").version'
-      - if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.next.outcome == 'success' }}
+      - name: Install isolated Next TypeScript fixture dependencies
+        id: next_ts
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.next.outcome == 'success' }}
+        run: |
+          fixture_dir=$(mktemp -d "$RUNNER_TEMP/quil-next-ts.XXXXXX")
+          npm install --prefix "$fixture_dir" --no-save --package-lock=false --ignore-scripts --no-audit --no-fund next@16.5.3 react@19.3.1 react-dom@19.3.1 typescript@6.0.3 @types/react@19.3.4 @types/node@24.19.5 @types/react-dom@19.3.0 tailwindcss@4.3.5 @tailwindcss/postcss@4.3.5
+          echo "QUIL_NEXT_TS_MODULES=$fixture_dir/node_modules" >> "$GITHUB_ENV"
+      - if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.next.outcome == 'success' && steps.next_ts.outcome == 'success' }}
         run: npm run check:next
   performance:
     runs-on: ubuntu-latest
