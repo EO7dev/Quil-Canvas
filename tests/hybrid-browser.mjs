@@ -128,18 +128,21 @@ test(
   },
 );
 
-for (const commit of [false, true])
+for (const commit of [false, true, "studio", "lost", "readback"])
   test(
-    commit
+    commit==="readback" ? "Public Hybrid Apply blocks writes after unavailable readback" :
+    typeof commit==="string" ? "Public Hybrid Apply via "+commit+" retains history" : commit
       ? "M10 host-only reviewed Apply and offline undo/redo preserve protected height"
-      : "M08 studio reviews a static active branch, validates it once and exposes no writer",
+      : "M08 studio reviews a static active branch, validates it once without writing",
     { timeout: 90000 },
     async (t) => {
       const f = await fixture(t);
       const code =
         'import React from "react";import {createRoot} from "react-dom/client";const regular=true;createRoot(document.getElementById("root")).render(<main><article style={{width:regular?180:90,height:64}}>Order</article><aside>Control</aside></main>)';
       await f.write("main.jsx", code);
-      const app = await studio(t, f.root, { hybrid: true });
+      const app = await studio(t, f.root, { hybrid: true, transactionCheckpoint(phase){
+        if(commit==="readback"&&phase==="readback")throw Error("unreadable");
+      } });
       const { page, live, runtime, frame } = app;
       await app.button("Review dev").waitFor();
       await runtime.agent("connect");
@@ -226,11 +229,60 @@ for (const commit of [false, true])
             { action, command, session, headers },
           );
         assert.equal((await rpc("undo")).error.code, "BUSY");
-        const change = await runtime.persistReviewed(session, {
-          draft: approved.draft,
-          version: approved.version,
-        });
-        assert.ok(change.receipt, JSON.stringify(change));
+        if(commit===true){
+          const change=await runtime.persistReviewed(session,{draft:approved.draft,version:approved.version});
+          assert.ok(change.receipt,JSON.stringify(change));
+        } else {
+          const apply=(data,version="0.12",key=headers.authorization)=>page.evaluate(async ({session,data,version,key})=>{
+            const res=await fetch("/rpc",{method:"POST",headers:{"Content-Type":"application/json",
+              "X-Quil-Version":version,Authorization:key},
+              body:JSON.stringify(["hybrid_apply",session,JSON.stringify(data)])});
+            return res.ok?res.json():res.status;
+          },{session,data,version,key});
+          const ref={draft:approved.draft,version:approved.version,digest:approved.digest,confirm:true,protocol:"reviewed-apply-v1"};
+          for(const bad of [{...ref,path:"other.jsx"},{...ref,confirm:false},{...ref,digest:"f".repeat(64)},{...ref,version:crypto.randomUUID()}]){
+            assert.equal((await apply(bad)).ok,false);
+          }
+          assert.equal(await apply(ref,"0.11"),400);
+          assert.equal(await apply(ref,"0.12","Bearer invalid"),401);
+          assert.equal(await readFile(join(f.root,"main.jsx"),"utf8"),code);
+          let writes=0;
+          const isApply=r=>r.method()==="POST"&&r.postDataJSON()?.[0]==="hybrid_apply";
+          page.on("request",r=>{if(isApply(r))writes++});
+          const completed=Promise.withResolvers();
+          if(commit==="lost"){
+            await page.route("**/rpc",async route=>{
+              if(!isApply(route.request()))return route.continue();
+              const response=await route.fetch();
+              completed.resolve(await response.json());
+              await route.abort();
+            });
+          }else page.waitForResponse(r=>isApply(r.request())).then(r=>r.json()).then(completed.resolve);
+          await click("Apply reviewed change");
+          const saved=await completed.promise;
+          assert.ok(saved.ok,JSON.stringify(saved));
+          assert.equal(saved.value.command,approved.draft);
+          if(commit==="readback"){
+            assert.equal(saved.value.state,"uncertain");
+            assert.equal(saved.value.error.code,"RECOVERY_REQUIRED");
+            assert.deepEqual(saved.value.history,{undo:0,redo:0});
+            await live.getByRole("button",{name:"Check width status"}).waitFor();
+            assert.equal(writes,1);
+            assert.equal((await rpc("status",ref.draft)).value.transaction,saved.value.transaction);
+            assert.equal((await apply(ref)).value.transaction,saved.value.transaction);
+            assert.equal(await readFile(join(f.root,"main.jsx"),"utf8"),code.replace("?180","?204"));
+            return;
+          }
+          assert.equal(saved.value.receipt.intent,"edit");
+          assert.deepEqual(saved.value.history,{undo:1,redo:0,undoProperty:"width"});
+          await live.getByRole("button",{name:"Undo width adjustment",exact:true}).waitFor();
+          assert.equal(writes,1);
+          if(commit==="lost")await page.unroute("**/rpc");
+          const repeat=await apply(ref);
+          assert.equal(repeat.value.receipt.transaction,saved.value.receipt.transaction);
+          assert.deepEqual(repeat.value.history,saved.value.history);
+          assert.equal((await apply({...ref,digest:"f".repeat(64)})).error.code,"ID_REUSED");
+        }
         await runtime.agent("disconnect");
         const read = () => readFile(join(f.root, "main.jsx"), "utf8");
         const edited = code.replace("?180", "?204");
