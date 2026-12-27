@@ -23,10 +23,12 @@ See [M09 local results, supported scope and platform limits](M09-Verification.md
 
 ## M10 · Reconcile history and protected decisions
 
-- [ ] Keep preview undo separate. One confirmed native gesture or one confirmed single-file Apply creates one history entry, including saved-unverified. Use transaction identity for deduplication. Reconstruct the exact inverse from confirmed bytes and replacement lengths. Restore prior protected-decision metadata only for the corresponding confirmed revision.
-- [ ] Undo and redo use the same M08 and M09 path with fresh checks. Replay stored bytes without asking an agent to regenerate. Test mixed properties, text of different lengths, absent declarations, state pins, explicit overrides, older receipts and agent disconnect after save.
-- [ ] Simulate crash between receipt and history publication, repeated recovery and a lost undo response. Reconcile once. Failed or ambiguous writes never advance stacks. A confirmed but unverified reversal moves once and retains its warning. A new confirmed edit clears the redo branch.
-- [ ] Edit the same file externally between Apply and undo. Refuse stale replay, preserve external changes and offer comparison. External feature reviews create no Quil undo entries. An unrelated draft must survive a rejected operation without silent rebasing.
+See [M10 local evidence](M10-Verification.md) for the qualified host path. These checks apply to one reviewed change and supported native gestures. Wider release qualification is separate.
+
+- [x] Keep preview undo separate. One confirmed native gesture or one confirmed single-file Apply creates one history entry, including saved-unverified. Use transaction identity for deduplication. Reconstruct the exact inverse from confirmed bytes and replacement lengths. Restore prior protected-decision metadata only for the corresponding confirmed revision.
+- [x] Undo and redo use the same M08 and M09 path with fresh checks. Replay stored bytes without asking an agent to regenerate. Test mixed properties, text of different lengths, absent declarations, state pins, explicit overrides, older receipts and agent disconnect after save.
+- [x] Simulate crash between receipt and history publication, repeated recovery and a lost undo response. Reconcile once. Failed or ambiguous writes never advance stacks. A confirmed but unverified reversal moves once and retains its warning. A new confirmed edit clears the redo branch.
+- [x] Edit the same file externally between Apply and undo. Refuse stale replay, preserve external changes and offer comparison. External feature reviews create no Quil undo entries. An unrelated draft must survive a rejected operation without silent rebasing.
 
 ## Evidence for release
 

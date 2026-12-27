@@ -1,5 +1,6 @@
 // Host-owned live gestures. The browser owns only a temporary stylesheet;
 // the existing coordinator remains the sole source writer and recovery log.
+import { provenBranch } from "./hybrid.mjs";
 import { validationTicket, verifyOutcome } from "./validation.mjs";
 import { randomUUID } from "node:crypto";
 import { appearance } from "../src/engine/commands/appearance.mjs";
@@ -103,7 +104,8 @@ function fault(error, command) {
       "The command could not be completed.",
     nextAction:
       source?.nextAction ??
-      (code === "DISK_FULL" ? "Free disk space, then recheck the retained draft." :
+      (code === "HISTORY_CONFLICT" ? "Compare the current file with the saved revision before retrying history." :
+       code === "DISK_FULL" ? "Free disk space, then recheck the retained draft." :
        code === "PERMISSION_DENIED" ? "Restore file access and review the draft again." :
        code === "RECOVERY_REQUIRED"
         ? "Inspect the source and recover the workspace before making another change."
@@ -196,6 +198,7 @@ export function commandSession({
     projects = new Map(),
     loading = new Map(),
     failedLoads = new Set();
+  const reviewing=new Map();
   let active,
     closed = false;
   const selected = () =>
@@ -279,7 +282,62 @@ export function commandSession({
       }} : {}),
     };
   }
-  function replay(workspace, event) {
+  // The applied stack is the source of protected decisions. Popping an edit
+  // restores the previous revision's controls, never those of a later branch.
+  function protectedAt(item, path, revision, site, carried = []) {
+    const last = item.undo.findLast((e) => e.path === path);
+    const prior = last?.reviewed?.intents.filter((i) => i.protect) ?? [];
+    if (!prior.length) return;
+    if (
+      last.after !== revision ||
+      last.reviewed.siteAfter !== site ||
+      prior.some(
+        (p) =>
+          !carried.some(
+            (c) =>
+              c.protect && c.property === p.property && c.initial === p.initial,
+          ),
+      )
+    )
+      fail("HISTORY_CONFLICT");
+  }
+  async function checkProtected(op, proof) {
+    for (const control of op.guards ?? []) {
+      const { proof: p, value } = proofValue(
+        await capture(op.session, op.instance, control.property),
+        op.instance,
+        control.property,
+      );
+      assertLive(op);
+      if (
+        value !== control.initial ||
+        p.activeStates.length ||
+        p.external ||
+        !same(p.target, proof.target) ||
+        !same(p.parent, proof.parent) ||
+        [
+          "document",
+          "routeInstance",
+          "viewport",
+          "viewportHeight",
+          "generation",
+          "epoch",
+          "state",
+          "layout",
+          "index",
+          "siblings",
+          "count",
+          "parentCount",
+          "tag",
+        ].some((k) => p[k] !== proof[k])
+      )
+        fail("HISTORY_CONFLICT");
+    }
+  }
+  function peek(item, direction) {
+    return (direction === "undo" ? item.undo : item.redo).at(-1);
+  }
+  function record(workspace, event) {
     const metadata = event.liveCommand;
     if (workspace.events.has(event.change)) return;
     if (event.outcome !== "saved") {
@@ -288,6 +346,13 @@ export function commandSession({
     }
     if (metadata.intent === "edit") {
       if (metadata.entry !== metadata.command) fail("RECOVERY_REQUIRED");
+      protectedAt(
+        workspace,
+        event.path,
+        event.before,
+        metadata.binding.siteBefore,
+        event.reviewed?.intents,
+      );
       workspace.undo.push(event);
       workspace.redo.length = 0;
     } else {
@@ -308,22 +373,102 @@ export function commandSession({
         event.after !== (undo ? original.before : original.after) ||
         !same(patch, metadata.patch) ||
         metadata.scope !== m.scope ||
+        metadata.binding.owner !== m.binding.owner ||
+        metadata.binding.siteBefore !==
+          (undo ? m.binding.siteAfter : m.binding.siteBefore) ||
+        metadata.binding.siteAfter !==
+          (undo ? m.binding.siteBefore : m.binding.siteAfter) ||
+        ["index", "count", "siblings", "parentCount", "tag", "external"].some(
+          (k) => metadata.binding[k] !== m.binding[k],
+        ) ||
+        !same(
+          metadata.dependencies,
+          m.dependencies.map((d) =>
+            d.path === event.path ? { ...d, revision: event.before } : d,
+          ),
+        ) ||
         propertyOf(metadata) !== propertyOf(m) ||
-        !same(metadata.binding.gapOwner??null,m.binding.gapOwner??null) ||
-        !same(metadata.binding.page??null,m.binding.page ? {
-          before:undo?m.binding.page.after:m.binding.page.before,
-          after:undo?m.binding.page.before:m.binding.page.after,
-          viewport:m.binding.page.viewport,
-        }:null) ||
+        !same(metadata.binding.gapOwner ?? null, m.binding.gapOwner ?? null) ||
+        !same(
+          metadata.binding.page ?? null,
+          m.binding.page
+            ? {
+                before: undo ? m.binding.page.after : m.binding.page.before,
+                after: undo ? m.binding.page.before : m.binding.page.after,
+                viewport: m.binding.page.viewport,
+              }
+            : null,
+        ) ||
         metadata.valueBefore !== (undo ? m.valueAfter : m.valueBefore) ||
         metadata.valueAfter !== (undo ? m.valueBefore : m.valueAfter)
       )
         fail("RECOVERY_REQUIRED");
+      event.guards = original.reviewed?.intents.filter((i) => i.protect);
       from.pop();
       to.push(original);
     }
     workspace.events.add(event.change);
     workspace.latest = metadata.command;
+    workspace.lastTransaction = event.change;
+  }
+  function reconcile(item, event, lease, live = false) {
+    if (item.events.has(event.change)) return;
+    const project = item.project;
+    const m = event.liveCommand;
+    if (
+      (live ? m.ordinal !== item.ordinal : m.ordinal <= item.ordinal) ||
+      item.operations.has(m.command)
+    )
+      fail("RECOVERY_REQUIRED");
+    item.ordinal = m.ordinal;
+    const operation = {
+      command: m.command,
+      signature: m.signature,
+      workspace: item,
+      project,
+      sequence: m.sequence,
+      value: m.valueAfter,
+      scope: m.scope,
+      metadata: m,
+      transaction: event.change,
+      path: event.path,
+      intent: m.intent,
+      property: propertyOf(m),
+      recovered: true,
+      reviewed: event.reviewed,
+      updates: new Map([[m.sequence, m.valueAfter]]),
+    };
+    if (event.outcome === "saved") {
+      record(item, event);
+      operation.guards = event.guards;
+      operation.receipt = receiptFor(item, event, lease);
+      operation.check = checkFor(m, operation.receipt);
+      operation.result = {
+        state: "saved-unverified",
+        command: m.command,
+        receipt: operation.receipt,
+        ...(operation.check ? { check: operation.check } : {}),
+        verification: "unverified",
+      };
+    } else if (event.outcome === "unchanged") {
+      record(item, event);
+      operation.result = {
+        state: "rejected",
+        command: m.command,
+        value: m.valueAfter,
+        error: fault({ reason: "WRITE_FAILED" }, m.command),
+      };
+    } else {
+      item.blocked = fault({ reason: "RECOVERY_REQUIRED" }, m.command);
+      operation.result = {
+        state: "uncertain",
+        command: m.command,
+        transaction: event.change,
+        error: item.blocked,
+      };
+      item.outstanding = m.command;
+    }
+    item.operations.set(m.command, operation);
   }
   async function workspace() {
     const project = selected();
@@ -337,7 +482,7 @@ export function commandSession({
       const key = hash(lease.root);
       if (workspaces.has(key)) {
         const existing = workspaces.get(key);
-        if (active?.workspace === existing) fail("BUSY");
+        if (active?.workspace === existing||reviewing.has(existing)) fail("BUSY");
         existing.project = project;
         // Closing and rediscovering a root renews opaque catalog/file IDs.
         // Bind recovery reads to this lease while retaining command and
@@ -345,6 +490,7 @@ export function commandSession({
         for (const operation of existing.operations.values()) {
           operation.project = project;
           operation.recovered = true;
+          operation.recheck=undefined;
           if (operation.receipt) {
             let file = operation.receipt.after.file;
             try {
@@ -392,58 +538,7 @@ export function commandSession({
       const ordered = [...events].sort(
         (a, b) => a.liveCommand.ordinal - b.liveCommand.ordinal,
       );
-      for (const event of ordered) {
-        const m = event.liveCommand;
-        if (m.ordinal <= item.ordinal || item.operations.has(m.command))
-          fail("RECOVERY_REQUIRED");
-        item.ordinal = m.ordinal;
-        const operation = {
-          command: m.command,
-          signature: m.signature,
-          workspace: item,
-          project,
-          sequence: m.sequence,
-          value: m.valueAfter,
-          scope: m.scope,
-          metadata: m,
-          transaction: event.change,
-          path: event.path,
-          intent: m.intent,
-          property: propertyOf(m),
-          recovered: true,
-          updates: new Map([[m.sequence, m.valueAfter]]),
-        };
-        if (event.outcome === "saved") {
-          replay(item, event);
-          operation.receipt = receiptFor(item, event, lease);
-          operation.check = checkFor(m, operation.receipt);
-          operation.result = {
-            state: "saved-unverified",
-            command: m.command,
-            receipt: operation.receipt,
-            ...(operation.check ? { check: operation.check } : {}),
-            verification: "unverified",
-          };
-        } else if (event.outcome === "unchanged") {
-          replay(item, event);
-          operation.result = {
-            state: "rejected",
-            command: m.command,
-            value: m.valueAfter,
-            error: fault({ reason: "WRITE_FAILED" }, m.command),
-          };
-        } else {
-          item.blocked = fault({ reason: "RECOVERY_REQUIRED" }, m.command);
-          operation.result = {
-            state: "uncertain",
-            command: m.command,
-            transaction: event.change,
-            error: item.blocked,
-          };
-          item.outstanding = m.command;
-        }
-        item.operations.set(m.command, operation);
-      }
+      for (const event of ordered) reconcile(item,event,lease);
       workspaces.set(key, item);
       projects.set(project, item);
       return item;
@@ -613,7 +708,7 @@ export function commandSession({
     operation.savedAt = now();
     operation.check = checkFor(operation.metadata, receipt);
     try {
-      replay(operation.workspace, event);
+      record(operation.workspace, event);
     } catch (error) {
       operation.recordingFailed = true;
       operation.workspace.blocked = fault(
@@ -624,7 +719,6 @@ export function commandSession({
         "Restart the local host to replay its durable journal before making another change.";
       operation.workspace.outstanding = operation.command;
     }
-    operation.workspace.latest = operation.command;
     operation.result = {
       state: "saved-unverified",
       command: operation.command,
@@ -639,6 +733,14 @@ export function commandSession({
   async function verifySaved(operation, session) {
     if (!operation.receipt) return result(operation);
     if (operation.recordingFailed) return result(operation);
+    if(operation.reviewed){
+      const observed=operation.recheck&&session===operation.originalSession&&valid(session,operation.project)
+        ? await operation.recheck().catch(()=>undefined):undefined;
+      const verified=observed?.state==="verified"&&!closed&&!operation.cancelled&&valid(session,operation.project);
+      operation.result={...operation.result,state:verified?"verified":"saved-unverified",
+        verification:verified?"matched":"unverified"};
+      return result(operation);
+    }
     let verification = "unverified";
     if (operation.check && !closed && valid(session, operation.project)) {
       if (operation.instance) editing(operation, "verifying");
@@ -671,7 +773,9 @@ export function commandSession({
           const report = await verifyOutcome({
             session,receipt:{...expected,project:operation.project,command:operation.command,
               transaction:operation.transaction,intent:operation.intent},
-            checks:[{id:check.property,check}],
+            checks:[{id:check.property,check},...(operation.guards??[]).map(control=>({
+              id:control.property,check:{...check,property:control.property,value:control.initial}
+            }))],
           }, expected, async ({check}) => {
             let status;
             try { status = await verify(session,check); }
@@ -683,7 +787,9 @@ export function commandSession({
             if (status==="checked") return "matched";
             return status==="matched" ? "unverified" : status;
           },deadline-performance.now());
-          verification = report.observations[0]?.status ?? "unverified";
+          verification = !operation.guards?.length ? (report.observations[0]?.status??"unverified") :
+            report.state==="verified" ? "matched" : report.failed.length ? "different" :
+            report.observations.some(o=>o.status==="waiting") ? "waiting" : "unverified";
           if (verification === "matched") {
             const lease = await changes.refreshedLease();
             if (
@@ -788,6 +894,9 @@ export function commandSession({
         }
       }
     }
+    if(error?.reason==="RECOVERY_REQUIRED"&&!operation.workspace.blocked){
+      operation.workspace.blocked=fault(error,operation.command);
+    }
     const clean = await cleanup(operation);
     if (!clean) {
       operation.workspace.blocked = fault(
@@ -857,10 +966,10 @@ export function commandSession({
       throwFault("ID_REUSED", input.command);
     return operation;
   }
-  function mayStart(item, session) {
+  function mayStart(item, session, inspectOnly=false) {
     if (closed || !valid(session, item.project) || selected() !== item.project)
       fail("STALE_TARGET");
-    if (active) fail("BUSY");
+    if (active || (!inspectOnly && reviewing.has(item))) fail("BUSY");
     if (item.blocked)
       throw Object.assign(Error(item.blocked.code), { fault: item.blocked });
   }
@@ -909,7 +1018,7 @@ export function commandSession({
           },
           meta,
           operation.command,
-          {candidate,snapshot},
+          {candidate,snapshot,previous:operation.workspace.lastTransaction},
         );
         if (
           !commandReceiptSchema.safeParse(saved.receipt).success ||
@@ -1117,6 +1226,7 @@ export function commandSession({
       sourceInput(proof, operation.property, operation.value),
     ).get(operation.scope);
     if (!plan || !same(plan, operation.plan)) fail("STALE_REVISION");
+    protectedAt(operation.workspace,plan.path,plan.revision,proof.target.site);
     operation.metadata = metadata(
       operation,
       lease,
@@ -1154,10 +1264,26 @@ export function commandSession({
     return verifySaved(operation, operation.session);
   }
   async function historyWrite(operation) {
+    // A watcher can retire an index during asynchronous render inspection.
+    // Retry evidence collection once, never an issued reservation or write.
+    try {
+      return await inspectHistory(operation);
+    } catch (error) {
+      const original = operation.original;
+      if (!original?.reviewed || operation.transaction || operation.persistenceEntered ||
+          error?.fault?.code !== "STALE_REVISION" || operation.historyLease?.valid() !== false)
+        throw error;
+      assertLive(operation);
+      if (peek(operation.workspace, operation.intent) !== original)
+        fail("HISTORY_CONFLICT");
+      return await inspectHistory(operation);
+    } finally {
+      delete operation.historyLease;
+    }
+  }
+  async function inspectHistory(operation) {
     const undo = operation.intent === "undo";
-    const original = (
-      undo ? operation.workspace.undo : operation.workspace.redo
-    ).at(-1);
+    const original = peek(operation.workspace,operation.intent);
     if (!original) fail("HISTORY_EMPTY");
     operation.original = original;
     const m = original.liveCommand,
@@ -1170,6 +1296,7 @@ export function commandSession({
     operation.initial = undo ? m.valueAfter : m.valueBefore;
     operation.value = undo ? m.valueBefore : m.valueAfter;
     const lease = await changes.refreshedLease();
+    operation.historyLease = lease;
     const expected = undo ? original.after : original.before;
     const targetRevision = undo ? original.before : original.after;
     const deps = m.dependencies.map((d) => ({
@@ -1319,7 +1446,56 @@ export function commandSession({
     // Revalidate the existing source strategy. History restores the exact old
     // bytes, including removing a caller override introduced by the edit.
     // A regenerated inverse would incorrectly retain that override.
-    visualSourcePlan(lease, sourceInput(proof, operation.property, operation.initial));
+    const reviewed = original.reviewed;
+    if (reviewed) {
+      if (
+        proof.activeStates.length ||
+        proof.external ||
+        proof.viewport !== reviewed.snapshot.viewport.width ||
+        proof.viewportHeight !== reviewed.snapshot.viewport.height ||
+        lease.catalog.manifest !== original.manifest
+      )
+        fail("HISTORY_CONFLICT");
+      operation.guards = reviewed.intents.filter((i) => i.protect);
+      await checkProtected(operation, proof);
+      // Re-prove the exact forward edit from the original source. A conditional
+      // leaf never becomes a general-purpose replacement or an agent request.
+      const source = {
+        file: original.path,
+        text: undo ? after : before,
+        revision: original.before,
+      };
+      const row = {
+        source,
+        property: operation.property,
+        initial: m.valueBefore,
+        value: m.valueAfter,
+        proof: {
+          ...proof,
+          target: {
+            ...proof.target,
+            site: reviewed.siteBefore,
+            revision: original.before,
+          },
+        },
+      };
+      const span = {
+        ...reviewed.patch,
+        end: reviewed.patch.start + reviewed.patch.expected.length,
+      };
+      if (!provenBranch(row, span)) {
+        const direct = visualSourcePlan(
+          lease,
+          sourceInput(proof, operation.property, operation.value),
+        ).get(m.scope);
+        if (!direct || direct.path !== original.path || direct.after !== after)
+          fail("HISTORY_CONFLICT");
+      }
+    } else
+      visualSourcePlan(
+        lease,
+        sourceInput(proof, operation.property, operation.initial),
+      );
     const checked = await assessment(
       operation.session,
       operation.instance,
@@ -1327,6 +1503,8 @@ export function commandSession({
       operation.value,
       proof,
     );
+    if(reviewed&&(!checked.controls||checked.controls.route!==reviewed.snapshot.controls.route||
+      checked.controls.index!==reviewed.snapshot.controls.index))fail("HISTORY_CONFLICT");
     operation.controls = checked.controls;
     const liveDeps = await dependencies(lease, checked.dependencies);
     if (!same(liveDeps, deps)) fail("HISTORY_CONFLICT");
@@ -1360,6 +1538,7 @@ export function commandSession({
         proof,
       );
       if (!same(fresh, checked)) fail("STALE_TARGET");
+      await checkProtected(operation,proof);
     });
     return verifySaved(operation, operation.session);
   }
@@ -1392,6 +1571,7 @@ export function commandSession({
         demote(old, session);
         return old.work ?? result(old);
       }
+      if(reviewing.has(item))throwFault("BUSY",input.command);
       const operation = newOperation(item, session, input);
       try {
         mayStart(item, session);
@@ -1526,7 +1706,7 @@ export function commandSession({
   }
   const blocked = (item) => !!(item?.blocked || item?.outstanding);
   function busy() {
-    if (closed || active) return true;
+    if (closed || active || reviewing.size) return true;
     const project = selected();
     if (!project) return false;
     if (loading.has(project) || failedLoads.has(project)) return true;
@@ -1541,7 +1721,7 @@ export function commandSession({
     }
   }
   async function mutationBlocked() {
-    if (closed || active) return true;
+    if (closed || active || reviewing.size) return true;
     if (!selected()) return false;
     // Legacy/MCP mutation routes await this gate on first use, including
     // after host restart. It does not require a running preview, and leaves
@@ -1557,7 +1737,7 @@ export function commandSession({
   // browser-supplied proof. Only the source planner can report a missing adapter.
   async function hybridCheck(session, instance, property, value, scope) {
     const item = await workspace();
-    mayStart(item, session);
+    mayStart(item, session,true);
     const lease = await changes.refreshedLease();
     const { proof, value: initial } = proofValue(
       await capture(session, instance, property),
@@ -1605,7 +1785,7 @@ export function commandSession({
     }
     if (!lease.inputsCurrent() || hash(source.text) !== source.revision)
       fail("STALE_REVISION");
-    mayStart(item, session);
+    mayStart(item, session,true);
     const {
       document,
       generation,
@@ -1746,10 +1926,64 @@ export function commandSession({
     async persistReviewed(command,version,prepare) {
       const item=await workspace();
       if(closed||item.blocked||item.outstanding)fail("RECOVERY_REQUIRED");
+      const inflight=reviewing.get(item);
+      if(inflight){
+        if(inflight.command!==command)fail("BUSY");
+        if(inflight.version!==version)fail("ID_REUSED");
+        return inflight.work;
+      }
       if(active)fail("BUSY");
-      const result=await changes.persistReviewed(command,version,prepare);
-      if(result.state==="uncertain")item.blocked=fault({reason:"RECOVERY_REQUIRED"},command);
-      return result;
+      const work=Promise.resolve().then(async()=>{
+        let plan,recheck;
+        const saved=await changes.persistReviewed(command,version,()=>{
+          if(item.operations.has(command))fail("ID_REUSED");
+          if(item.operations.size>=4096)fail("BUSY");
+          const prepared=prepare();
+          plan=prepared.plan;
+          recheck=prepared.verify;
+          return {...prepared,previous:item.lastTransaction,history:lease=>{
+            protectedAt(item,plan.path,plan.revision,plan.proof.target.site,plan.intents);
+            const change=plan.intents.find(i=>!i.protect);
+            const op={command,workspace:item,sequence:1,intent:"edit",scope:plan.scope,
+              property:change.property,initial:change.initial,value:change.value,
+              signature:hash(canonical({action:"reviewed",command,version}))};
+            return metadata(op,lease,plan.proof,{...plan,owner:plan.path,
+              tag:plan.proof.tag,external:false,siteBefore:plan.proof.target.site},plan.dependencies);
+          }};
+        });
+        if(saved.state==="uncertain"){
+          item.blocked=fault({reason:"RECOVERY_REQUIRED"},command);
+          item.outstanding=command;
+        }
+        if(saved.receipt&&!item.events.has(saved.receipt.transaction)){
+          try{
+            const event=await changes.outcome(saved.receipt.transaction);
+            // Pre-M10 reviewed receipts have no durable command ordinal.
+            // A duplicate can read its receipt, never invent a stack position.
+            if(!plan&&event?.version===3&&!event.liveCommand&&event.outcome==="saved"&&
+               event.reviewed?.command===command&&event.reviewed.version===version)return saved;
+            if(!plan||event?.outcome!=="saved"||event.reviewed?.command!==command||
+                event.reviewed.version!==version||event.before!==plan.revision||event.after!==plan.afterRevision||
+                event.change!==saved.receipt.transaction||!same(receiptFor(item,event,changes.lease()),saved.receipt))
+              fail("RECOVERY_REQUIRED");
+            reconcile(item,event,changes.lease(),true);
+            const op=item.operations.get(command);
+            op.session=op.originalSession=plan.session;
+            op.recheck=()=>recheck(saved.receipt.transaction,saved.receipt);
+            if(saved.state==="verified")Object.assign(op.result,{state:"verified",verification:"matched"});
+          }catch{
+            item.blocked=fault({reason:"RECOVERY_REQUIRED"},command);
+            item.outstanding=command;
+            return {state:"saved-unverified",receipt:saved.receipt,error:item.blocked};
+          }
+        }
+        return saved;
+      }).catch(error=>{
+        if(error?.reason==="RECOVERY_REQUIRED")item.blocked=fault(error,command);
+        throw error;
+      }).finally(()=>reviewing.delete(item));
+      reviewing.set(item,{command,version,work});
+      return work;
     },
     // Private M09 handoff. Verification receives a frozen host plan and
     // never calls the coordinator's begin/submit or any history mutator.

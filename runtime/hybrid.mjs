@@ -261,7 +261,7 @@ function candidate(rows, edits) {
 
 // A matching computed value alone does not establish reach. Only evaluate
 // literal booleans or strict comparisons of literals, never app expressions.
-function provenBranch(row, span) {
+export function provenBranch(row, span) {
   const site = locate(row.source, row.proof.target.site);
   if (!root(site, row.source)) return false;
   // A JSX value passed to a helper or stored for reuse can have hidden
@@ -785,5 +785,5 @@ export function hybridSession({
       if (consumed && active === d) reset();
     }
   }
-  return { agent, studio, reset, pair, consumeValidated, persist };
+  return { agent, studio, reset, pair, consumeValidated, persist, hasDraft:()=>!!active };
 }

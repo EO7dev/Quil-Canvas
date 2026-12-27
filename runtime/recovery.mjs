@@ -1,4 +1,6 @@
 // Private coordinator storage. Source bytes and inverse inputs never cross RPC.
+import { appearance } from "../src/engine/commands/appearance.mjs";
+import { isDeepStrictEqual } from "node:util";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import {
@@ -97,7 +99,7 @@ export const reviewedSchema = z
 
 const max = 32 * 1024 * 1024;
 const record = z.strictObject({
-  version: z.union([z.literal(2), z.literal(3)]),
+  version: z.union([z.literal(2), z.literal(3), z.literal(4)]),
   claim: identity.optional(),
   confirmed: z.literal(true).optional(),
   root: digest,
@@ -227,9 +229,38 @@ function parseEntry(text, root) {
       e.workspace !== rootKey(root) ||
       hash(e.original) !== e.before ||
       hash(e.candidate) !== e.after ||
-      (e.liveCommand && e.reviewed)
+      (e.version < 4 && e.liveCommand && e.reviewed) ||
+      (e.version === 4 && (!e.liveCommand || !e.reviewed))
     )
       failed();
+    if (e.version === 4) {
+      const m = e.liveCommand,
+        r = e.reviewed,
+        b = m.binding;
+      const changed = r.intents.find((i) => !i.protect);
+      if (
+        m.intent !== "edit" ||
+        m.entry !== r.command ||
+        m.command !== r.command ||
+        m.scope !== r.scope ||
+        m.property !== changed.property ||
+        m.valueBefore !== changed.initial ||
+        m.valueAfter !== changed.value ||
+        b.owner !== e.path ||
+        b.siteBefore !== r.siteBefore ||
+        b.siteAfter !== r.siteAfter ||
+        b.tag !== r.tag ||
+        b.external ||
+        b.count !== 1 ||
+        b.siblings !== 1 ||
+        !b.verifiable || m.sequence!==1 ||
+        r.intents.some(i=>!appearance.validCommandValue(i.property,i.initial)) ||
+        m.signature!==hash(JSON.stringify({action:"reviewed",command:r.command,version:r.version})) ||
+        !isDeepStrictEqual(m.dependencies, r.dependencies) ||
+        applyReplacement(e.original, r.patch) !== e.candidate
+      )
+        failed();
+    }
     const meta = e.liveCommand ?? e.reviewed;
     if (meta && applyReplacement(e.original, meta.patch) !== e.candidate)
       failed();
@@ -367,16 +398,45 @@ export function journal(root, state) {
     )
       failed();
   }
-  function start(entry) {
+  function start(entry, previous) {
     ensure();
     if (
       exists(pending) ||
       readdirSync(dir).filter((n) => n.endsWith(".json")).length >= 4096
     )
       failed();
+    // Two hosts can load the same history and later observe identical source
+    // bytes after an edit/undo cycle. Do not fork the durable command stream.
+    let count;
+    if (entry.liveCommand) {
+      let latest;
+      count=scan((event) => {
+        const m = event.liveCommand;
+        if (!m) return;
+        if (
+          m.ordinal >= entry.liveCommand.ordinal ||
+          m.command === entry.liveCommand.command
+        )
+          failed("RECOVERY_REQUIRED");
+        if (
+          event.outcome === "saved" &&
+          (!latest || m.ordinal > latest.liveCommand.ordinal)
+        )
+          latest = event;
+      });
+      if (latest?.change !== previous) failed("RECOVERY_REQUIRED");
+    }
     const data = encode(entry);
     flushDir(state);
     create(pending, data);
+    // A competing host may have published between the scan and exclusive
+    // creation. We own only this untouched pending record, never its receipt.
+    if(count!==undefined&&readdirSync(dir).filter(n=>n.endsWith(".json")).length!==count+1){
+      match(entry);
+      unlinkSync(pending);
+      flushDir(dir);
+      failed();
+    }
     flushDir(dir);
   }
   function update(entry, armed) {
@@ -559,7 +619,7 @@ export function journal(root, state) {
       dirname(join(root, entry.path)),
       ".quil-" + entry.change + ".tmp",
     );
-    if (entry.version === 3) {
+    if (entry.version >= 3) {
       if (rootKey(root) !== entry.workspace) failed();
       reconcileClaim(entry, file, aborted);
     }
@@ -594,7 +654,7 @@ export function journal(root, state) {
       unlinkSync(file);
     }
     if (!outcome) failed();
-    if (entry.version === 3) finishClaim(entry, outcome);
+    if (entry.version >= 3) finishClaim(entry, outcome);
     flushDir(dirname(disk.file));
     match(entry);
     if (
@@ -674,7 +734,7 @@ export function journal(root, state) {
     recover(claimOnly = false) {
       if (!exists(pending)) return;
       const entry = load(pending);
-      if (claimOnly && (entry.version !== 3 || !entry.claim)) return;
+      if (claimOnly && (!(entry.version >= 3) || !entry.claim)) return;
       try {
         process.kill(entry.pid, 0);
         failed("BUSY");
