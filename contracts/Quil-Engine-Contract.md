@@ -2,7 +2,7 @@
 
 **Version 0.13 · Hybrid editing design · existing wire 0.12 · 26 December 2026**
 
-See [hybrid architecture](../docs/Hybrid-Editing.md) and [M08–M10 acceptance](../docs/Hybrid-Acceptance.md). This revision specifies a planned opt-in workflow. Existing clients, commands and journals retain their current behavior. It builds on 0.12.6, including the bounded Next compiler and configuration rules below.
+See [hybrid architecture](../docs/Hybrid-Editing.md) and [M08–M10 acceptance](../docs/Hybrid-Acceptance.md). This revision specifies the opt-in workflow and its planned extensions. Existing clients, commands and journals retain their current behavior. It builds on 0.12.6, including the bounded Next compiler and configuration rules below.
 
 **Product promise.** Refine a real application visually. Use native editing where supported and review an agent proposal for unfamiliar source patterns. Preview locally when safe. Save once per native gesture or explicit single-file draft Apply. Verify the rebuilt result independently.
 
@@ -299,6 +299,14 @@ Undo and redo propose new revision-checked transactions through the same validat
 ## 3A. Hybrid editing · 0.13
 
 These rules take precedence for negotiated hybrid drafts only. Section 4 remains the direct native flow. The planned internal declarations are additive. Do not enable a new transport, public operation or journal format until runtime schemas, version negotiation, migration and corresponding failure tests ship together. Unknown capabilities fail closed. Legacy clients retain supported native behavior.
+
+### Reviewed studio Apply
+
+Only a 0.12 studio paired with a hybrid host advertising both `hybrid: "proposal-only-v1"` and `hybridApply: "reviewed-apply-v1"` may use the additional RPC. The existing proposal protocol and MCP tool set grant no apply authority. A 0.11 pairing cannot upgrade by changing the request header.
+
+After separate validation and explicit confirmation, send `["hybrid_apply", session, JSON.stringify({protocol:"reviewed-apply-v1", draft, version, digest, confirm:true})]`. Reject extra fields. The host matches the active one-use approval, recomputes the SHA-256 plan digest and rechecks authority through replacement. Never accept a client path, source, ticket or replacement. Eligibility requires an owned instrumented React/Vite session and one base instance change to width, height, padding or border radius. The same property set bounds protected intents.
+
+Use the draft UUID as the command ID. Read status after a lost reply. Identical completed deliveries in the same session return current command status. Conflicting identities cannot authorize a new write. Preserve saved-unverified and uncertain outcomes. The existing transaction and history formats apply unchanged. See [local coverage and limits](../docs/Hybrid-Apply-Verification.md).
 
 ### M01–M05 · Evidence and authority
 
