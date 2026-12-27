@@ -86,6 +86,7 @@ export async function startLocal(
     token,
     deadline = now() + 5 * minute;
   let closing, timer, host, origin, healthCheck, pendingRead;
+  const historyReads = new Set();
   let agent,
     commands,
     app,
@@ -267,8 +268,18 @@ export async function startLocal(
         } else if (closing) stale();
         if (["undo","redo"].includes(input.action) && drafts?.hasDraft()) busy();
         if (["begin","commit"].includes(input.action)) drafts?.reset();
-        const value = await commands.request(args[1], input);
-        return send(200, {ok:true,value});
+        const history = ["undo", "redo"].includes(input.action)
+          ? Promise.withResolvers() : undefined;
+        if (history) historyReads.add(history.promise);
+        try {
+          const value = await commands.request(args[1], input);
+          return send(200, {ok:true,value});
+        } finally {
+          if (history) {
+            historyReads.delete(history.promise);
+            history.resolve();
+          }
+        }
       } catch (error) {
         return send(200, {ok:false,error:error.fault ?? {
           module:"commands",code:error.reason ?? "INVALID_INPUT",
@@ -331,6 +342,17 @@ export async function startLocal(
       } finally {
         pending = false;
       }
+    }
+    // An unsolicited studio rescan retires the active lease even when the
+    // source did not change. Defer only that read. Watcher invalidation and
+    // disk rechecks still run, and inspection and cancellation stay available.
+    if (args[0] === "rescan" && historyReads.size) {
+      await Promise.all([...historyReads]);
+      if (closing || now() >= deadline) return send(401);
+      if (historyReads.size) return send(200, {ok:false, error:{
+        module:"project", code:"BUSY", message:"History is still updating.",
+        nextAction:"Refresh the project after the command finishes.",retryable:true,
+      }});
     }
     if (healthCheck && ["stop", "visual", "authorize_case"].includes(args[0])) {
       await healthCheck.promise;
