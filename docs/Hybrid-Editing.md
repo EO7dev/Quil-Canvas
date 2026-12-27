@@ -19,7 +19,7 @@ Build with Node 24 and the locked dependencies. In your MCP client, configure on
 - One active draft per host. Requests expire after two minutes. Discard, disconnect, changed source, stale identity, changed scope, scenario transitions and new approvals require a new check. Discard cannot retract context already delivered to a client.
 - Hybrid preview needs a base-style capture, stable geometry and reversible layout evidence. Dynamic application states and pinned CSS interactions cannot authorize base changes. Use native scopes where proven. Repeated rows, ambiguous ownership and unsupported layouts can be refused.
 - Patch proposals support a unique direct JSX style conditional with distinct literal branches and an unambiguous current value. Supported examples include numeric dimensions, padding, radius and bounded appearance literals. Mixed proposals admit disjoint, short numeric native substitutions in that same file. Complex variants, structural work and multiple files require external review. No agent code executes.
-- Review shows suggested spans. It proves neither the active branch nor combined layout, cross-route coverage or lasting design preservation. There is no hybrid Apply, transaction, receipt or committed undo entry in this phase. The [M08–M10 gates](Hybrid-Acceptance.md) remain open.
+- Review shows suggested spans. It proves neither the active branch nor combined layout, cross-route coverage or lasting design preservation. The studio and MCP client remain proposal-only. The [M10 host path](M10-Verification.md) supports one approved change with protected controls and durable undo/redo. The [M08–M10 gates](Hybrid-Acceptance.md) remain open.
 
 ### Local checks
 
