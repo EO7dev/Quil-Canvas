@@ -52,7 +52,7 @@ test(
       "decline_draft",
     ])
       assert.ok(names.includes("quil." + name));
-    for (const name of ["begin_change", "submit_patch"])
+    for (const name of ["begin_change", "submit_patch", "apply_draft", "hybrid_apply", "persist_reviewed"])
       assert.ok(!names.includes("quil." + name));
     const tool = async (name, args = {}) => {
       const res = await client.callTool({
@@ -81,6 +81,9 @@ test(
     const paired = await rpc(["pair"]);
     token = paired.token;
     assert.equal(paired.hybrid, "proposal-only-v1");
+    assert.equal(paired.hybridApply, "reviewed-apply-v1");
+    assert.equal(await rpc(["hybrid_apply","session","{}"],"0.11"),400);
+    assert.equal((await rpc(["hybrid_apply","session","{}"])).error.code,"INVALID_INPUT");
     const [{ id }] = (await rpc(["choose"])).value;
     assert.ok((await rpc(["select", id, "npm"])).ok);
     assert.equal((await tool("connect")).hybrid, "proposal-only-v1");
@@ -304,4 +307,23 @@ test("conditional appearance spans reject ambiguous, indirect and unowned leaves
     'all:"unset",color:dark?"#123":"#fff"',
   ])
     assert.deepEqual(slots(input), []);
+});
+
+test("Legacy pairing and ordinary studio sessions cannot upgrade to Hybrid Apply",async t=>{
+  for(const hybrid of [true,false]){
+    const f=await fixture(t);
+    const runtime=await startLocal(f.root,{hybrid});
+    try{
+      const {origin,hash}=new URL(runtime.url);
+      const post=(args,key,version="0.12")=>fetch(origin+"/rpc",{
+        method:"POST",headers:{Origin:origin,"Content-Type":"application/json",
+        Authorization:"Bearer "+key,"X-Quil-Version":version},body:JSON.stringify(args)
+      });
+      const pair=await post(["pair"],hash.split(".").at(-1),hybrid?"0.11":"0.12");
+      assert.equal(pair.status,200);
+      const {token,hybridApply}=await pair.json();
+      assert.equal(hybridApply,undefined);
+      assert.equal((await post(["hybrid_apply","session","{}"],token)).status,400);
+    }finally{await runtime.stop()}
+  }
 });

@@ -622,6 +622,7 @@ export type CommandPreviewResult =
   | {action:"cancel";command:string};
 export type StudioRequest =
   | ["hybrid", SessionId, string]
+  | ["hybrid_apply", SessionId, string]
   | ["command", SessionId, string]
   | ["visual", SessionId, string]
   | ["mapping", SessionId, string]
@@ -683,6 +684,7 @@ export interface InspectionQuery {
   instance?: string;
 }
 export interface StudioRuntime {
+  hybridApply?(session:SessionId,ref:{draft:string;version:string;digest:string}):Task<LiveCommandResult>;
   hybrid?(session:SessionId,payload:string):Task<HybridReview>;
   command?(session:SessionId,payload:string):Task<LiveCommandResult>;
   visual?(session:SessionId,payload:string):Task<VisualResult>;

@@ -2077,7 +2077,7 @@ async function approved09(t,assisted=true){
   const review=await studio({...ref,action:"review"});
   assert.ok(review.digest);
   assert.equal((await studio({...ref,action:"approve",digest:review.digest})).phase,"validated");
-  return {f,h,ref,source,studio,save:()=>h.persist("session",ref)};
+  return {f,h,ref,source,studio,digest:review.digest,save:()=>h.persist("session",ref)};
 }
 test("M09 assisted and native grants share one reservation and one durable outcome across duplicate delivery and restart",async t=>{
   for(const assisted of [true,false]){
@@ -2468,6 +2468,33 @@ test("M10 index retirement during reviewed history rechecks evidence before rese
       assert.equal(await f.read(),source);
       assert.deepEqual(result.history,{undo:0,redo:1});
       assert.equal(writes,1);
+    }
+  }
+});
+
+test("Public Hybrid Apply binds confirmation to the validated session and revokes stale approvals",async t=>{
+  for(const mode of ["disconnect","expiry","discard","dependency","native","assisted"]){
+    const {f,h,ref,source,studio,digest}=await approved09(t,mode!=="native");
+    const input={...ref,digest,confirm:true,protocol:"reviewed-apply-v1"};
+    await assert.rejects(h.apply("other",input),/STALE_TARGET/);
+    await assert.rejects(h.apply("session",{...input,replacement:"99"}),/INVALID_INPUT/);
+    await assert.rejects(h.apply("session",{...input,digest:"0".repeat(64)}),/INVALID_PATCH/);
+    assert.equal(await f.read(),source);
+    if(mode==="disconnect")h.pair(false);
+    if(mode==="expiry")f.hooks.time=30001;
+    if(mode==="discard")await studio({action:"discard",draft:ref.draft});
+    if(mode==="dependency")f.hooks.checkpoint=(point,root)=>{
+      if(point==="replace")writeFileSync(join(root,"app.css"),"body{margin:42px}");
+    };
+    if(mode==="native"||mode==="assisted"){
+      const saved=await h.apply("session",input);
+      assert.ok(saved.receipt);
+      await assert.rejects(h.apply("session",input),/STALE_TARGET/);
+      assert.equal(f.saved.length,1);
+    }else{
+      await assert.rejects(h.apply("session",input),/STALE_TARGET|STALE_REVISION/);
+      assert.equal(await f.read(),source);
+      assert.equal(f.saved.length,0);
     }
   }
 });

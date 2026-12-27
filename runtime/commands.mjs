@@ -1593,6 +1593,7 @@ export function commandSession({
     if (!operation) throwFault("STALE_TARGET", input.command);
     demote(operation, session);
     if (input.action === "status") return result(operation);
+    if (operation.recordingFailed) return result(operation);
     if (input.action === "cancel") {
       operation.cancelled = true;
       if (operation.work) await operation.work;
@@ -1951,9 +1952,18 @@ export function commandSession({
               tag:plan.proof.tag,external:false,siteBefore:plan.proof.target.site},plan.dependencies);
           }};
         });
+        // Retain status even when M09 could not read back the replacement
+        // or the durable receipt could not be added to history in memory.
+        const rememberBlocked = result => {
+          if(!plan || item.operations.has(command))return;
+          const property=plan.intents.find(i=>!i.protect).property;
+          item.operations.set(command,{command,workspace:item,project:item.project,
+            property,session:plan.session,recordingFailed:true,result});
+        };
         if(saved.state==="uncertain"){
           item.blocked=fault({reason:"RECOVERY_REQUIRED"},command);
           item.outstanding=command;
+          rememberBlocked({...saved,error:item.blocked});
         }
         if(saved.receipt&&!item.events.has(saved.receipt.transaction)){
           try{
@@ -1974,6 +1984,8 @@ export function commandSession({
           }catch{
             item.blocked=fault({reason:"RECOVERY_REQUIRED"},command);
             item.outstanding=command;
+            rememberBlocked({state:"saved-unverified",command,receipt:saved.receipt,
+              verification:"unverified",error:item.blocked});
             return {state:"saved-unverified",receipt:saved.receipt,error:item.blocked};
           }
         }
