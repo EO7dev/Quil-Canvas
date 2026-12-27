@@ -10,19 +10,53 @@
 | Private pilot | D02 and D03, then D04 using the same candidate | A real HTTPS session with one supported browser, one real agent and one supported OS. Record exact versions and limitations |
 | Wider release | D05 on every advertised platform, D06 with a limited test audience | Clean installs, compatible updates, recovery drill and a signed-off release record |
 
-Build D01 and D02 in parallel once the studio protocol is fixed. D04 and D05 can start with a local package. Repeat pairing on the actual deployed origin before qualifying a platform. Keep the last working studio version available until old connectors have been tested with its replacement.
+**Current scope** — Stop at D01 for the demo. D02–D06 are future release plans. The demo uses the existing local connector and a trusted project. It does not require production hosting, public npm distribution or live Claude Code qualification.
 
-## D01 · Production editor UI/UX
+## D01 · Interactive editor demo
 
-**Owner** — Editor engineering and product design.
+**Decision record** — The behavior below is the baseline for design discussions. The editor layout and controls are undecided. These are design requirements, not a claim that every behavior is implemented. Agree on the interface together before implementation.
 
-1. Start in Preview with interactive navigation, connection status and a single Design toggle. Surface missing Node, blocked scripts, unavailable app, indexing and reconnect states with a next action.
-2. In Design, keep the route list visible and searchable. Open one route at a time with a fixed grid grouped by state and viewport. Add state filters and a temporary comparison from another route. Preserve selection, scroll and zoom when safe. Keep offscreen frames virtualised.
-3. Select an element directly in its artboard. Show its source and available operations in a contextual inspector. Preview drag and keyboard changes, commit once and cancel with Escape. Show state ownership before commit. Require explicit approval for shared changes. Offer an agent request to separate a shared binding if a user needs a state-only edit.
-4. Distinguish preview, saving, saved, visually verified, conflict and recovery. Keep unsaved intent visible after stale evidence. Never retry an uncertain write automatically. Include undo, redo, keyboard navigation, visible focus, reduced motion and readable contrast.
-5. Add a collapsible agent panel for connection, current selection, scoped requests, review and external updates. Preserve editing when the agent disconnects.
+### Agreed experience
 
-**Acceptance** — Test discovery, compare, isolated save, shared refusal, agent edit, conflict, recovery and undo. Record time to first edit, dropped frames and peak live frame count on a large project at desktop widths. With five pilot participants, target four completing the first edit and undo unaided. Treat this as a proposed usability target.
+1. **Two modes.** Preview lets someone use the running application at full size. Design lets them edit and compare live application views. Preserve the route and visible experience when switching where the runtime permits it.
+2. **Direct designer navigation.** Make the route list visible and searchable. A designer can jump directly from Payments to Settings without following the application's customer journey. Require concrete, authorised values for dynamic routes. Respect authentication and existing access restrictions.
+3. **Route-owned artboards.** Opening a route reveals its artboards, with available state and viewport filters. Quil controls their grouping and order. Designers do not manually rearrange artboards. Allow temporary comparison across routes while preserving each view's original route group.
+4. **Interactive artboards.** Each artboard represents a live app viewport. A designer can operate a dropdown, tab, accordion, modal, drawer or card stack directly inside it. They can then select and edit the exposed content in the same view. Distinguish interacting with the app, selecting an element and panning the canvas. A selection gesture must never also trigger the app action.
+5. **Transient UI in context.** Opening a dropdown or details overlay does not automatically create another artboard. Keep the surrounding page, backdrop and scroll context intact where possible. Allow different mounted views to show different local states. Shared services, browser storage and source code may still affect multiple views.
+6. **Precise, reversible editing.** Surface the selected element's source, available operations and affected scope. Preview changes before committing once. Support cancellation, undo and redo. Only offer an isolated edit when source evidence supports it. Require deliberate approval for shared changes. If isolation is unavailable, offer a scoped request to separate the binding.
+7. **Agent assistance.** Demonstrate a selection-aware request, review and an observed source update using the available integration. Keep manual editing usable when the agent disconnects. Clearly identify any simulated step. Real Claude Code qualification belongs to D04.
+
+### Interaction walkthrough
+
+Open Payments in Design. Operate the Details action inside an artboard. A card stack opens over the page. Switch to selecting elements and choose a heading inside the stack without firing its click handler. Adjust spacing, review scope, commit and verify the result. Compare with Default, then jump directly to another route. Repeat with a dropdown that closes on blur to exercise the fallback.
+
+### Failure and performance rules
+
+- Keep a bounded number of live frames. Prioritise the active edit. Virtualise distant views and distinguish unloaded or stale views from interactive ones. Never evict an unresolved draft silently.
+- Preserve transient state where possible. If focus loss, navigation, reload or eviction removes the target, stop the edit, explain what changed and offer a way to reopen or reselect it. Never apply to a replacement element by position.
+- Use verified states and reviewed fixtures. Never replay arbitrary clicks, payments, submissions or other mutations to reconstruct a view. Do not assume arbitrary React state can be recovered.
+- Distinguish saving, source saved, visually verified, conflict and recovery. Retain unsaved intent where safe. Reconcile uncertain writes before retrying. Explain missing dependencies, blocked scripts, indexing and disconnection with a next action.
+- Include keyboard access, visible focus, readable contrast and reduced motion. Measure time to first edit, dropped frames and peak mounted frames on a representative desktop project.
+
+### Open decisions for co-design
+
+| Topic | Still undecided |
+| --- | --- |
+| Workspace | Initial mode, editor layout, visual hierarchy, placement of every UI element, and which elements remain visible |
+| Controls | Buttons, labels, icons, menus, gestures, keyboard shortcuts and how to switch between interaction and selection |
+| Navigation | Whether an in-artboard link follows a new route, stays locked or opens another view |
+| Comparison | Tabs, pinned routes, temporary groups, zoom behavior and how designers return to a previous view |
+| Transient views | Whether to remember, duplicate or pin an overlay and how to expose supported states |
+| Editing and AI | Where property controls, source scope, history, agent requests and review appear |
+
+Existing prototype controls and earlier suggestions are examples only. Resolve each decision through discussion before treating it as a requirement.
+
+### Demo acceptance
+
+- Open a real React app and reach a distant route directly. Filter states and compare two routes without changing their canonical grouping.
+- Operate a dropdown and a details overlay in place. Edit a supported target and demonstrate the safe fallback when a transient target disappears.
+- Show a manual adjustment, an isolated state edit with Default unchanged, refusal of a shared edit, an agent-assisted change, undo and reload.
+- Exercise a conflict and a disconnected agent. Confirm that no unintended action, duplicate write or silent loss of an active draft occurs.
 
 ## D02 · Hosted frontend
 
