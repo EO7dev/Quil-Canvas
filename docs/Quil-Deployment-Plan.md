@@ -14,7 +14,22 @@
 
 ## D01 · Interactive editor demo
 
-**Decision record** — The behavior below is the baseline for design discussions. The editor layout and controls are undecided. These are design requirements, not a claim that every behavior is implemented. Agree on the interface together before implementation.
+**Decision record** — The workspace structure and behavior below are agreed for D01. Detailed controls and visual styling remain open for co-design. This plan describes the intended demo experience.
+
+### Agreed editor layout
+
+| Region | Placement and behavior |
+| --- | --- |
+| Top bar | Persistent across Design and Preview. Place the Quil menu, project switcher and current project on the left, the Design and Preview switch in the centre, and connection status, agent access, settings and profile on the right. |
+| Left sidebar | Collapsible navigation with Pages and Layers tabs. Pages lists searchable routes, states nested under each route and comparison controls. Layers shows the active artboard's component hierarchy and the selection's ancestors. |
+| Canvas | Fill the space between the panels. Support continuous zoom, pan, direct manipulation, contextual handles and in-place editing on interactive artboards. Return space to the canvas when panels collapse. |
+| Right sidebar | Dock the properties inspector to the right edge. Keep it in a predictable position across selections. Allow individual sections and the whole sidebar to collapse. |
+| Floating toolbar | Centre it near the bottom of the canvas. Reserve it for frequent canvas actions such as selecting, interacting and panning. Keep project navigation and property controls in their assigned regions. |
+| Agent workspace | Open on demand from the top bar. A bottom drawer is the leading proposal. Its placement remains open. |
+
+**Global navigation.** The Quil menu gives access to All projects, Recent projects, Connect a project, Project settings, Account settings, Keyboard shortcuts and Help. Keep these destinations distinct from routes inside the imported app. Keep the menu accessible when both sidebars are collapsed. Protect pending edits before leaving a project.
+
+**Inspector behavior.** Keep applicable groups in a consistent order across selections. Use dimensions, layout, spacing, appearance, typography, effects, interactions, edit scope and source as the starting order. Expose only supported operations. Clear stale values when the selection changes. Keep the panel anchored when nothing is selected.
 
 ### Agreed experience
 
@@ -42,17 +57,19 @@ Open Payments in Design. Operate the Details action inside an artboard. A card s
 
 | Topic | Still undecided |
 | --- | --- |
-| Workspace | Initial mode, editor layout, visual hierarchy, placement of every UI element, and which elements remain visible |
+| Workspace | Initial mode, panel widths, default collapse states, visual styling and small-screen behavior |
 | Controls | Buttons, labels, icons, menus, gestures, keyboard shortcuts and how to switch between interaction and selection |
 | Navigation | Whether an in-artboard link follows a new route, stays locked or opens another view |
 | Comparison | Tabs, pinned routes, temporary groups, zoom behavior and how designers return to a previous view |
 | Transient views | Whether to remember, duplicate or pin an overlay and how to expose supported states |
-| Editing and AI | Where property controls, source scope, history, agent requests and review appear |
+| Editing and AI | Detailed property controls, empty inspector content, history access and agent workspace placement, including bottom drawer versus side panel |
 
-Existing prototype controls and earlier suggestions are examples only. Resolve each decision through discussion before treating it as a requirement.
+Resolve the remaining decisions through discussion before implementation.
 
 ### Demo acceptance
 
+- Collapse both sidebars, reach All projects and Project settings from the top bar and return to the editor. Verify that pending edits are protected.
+- Switch between Pages and Layers. Select text and then a container. Confirm that the inspector stays on the right, updates its controls and clears stale values. Check that the floating toolbar leaves selected content reachable.
 - Open a real React app and reach a distant route directly. Filter states and compare two routes without changing their canonical grouping.
 - Operate a dropdown and a details overlay in place. Edit a supported target and demonstrate the safe fallback when a transient target disappears.
 - Show a manual adjustment, an isolated state edit with Default unchanged, refusal of a shared edit, an agent-assisted change, undo and reload.
