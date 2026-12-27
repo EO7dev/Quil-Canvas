@@ -117,7 +117,7 @@ function catalog(value: Catalog, id: string) {
 }
 export async function connectLocal(): Promise<StudioProjects | undefined> {
   if (!location.hash.startsWith("#quil=")) return;
-  const link = /^#quil=(\d{1,5})\.([a-f0-9]{64})$/.exec(location.hash);
+  const link = /^#quil=(\d{1,5})\.([a-f0-9]{64})(&connect=1)?$/.exec(location.hash);
   history.replaceState(null, "", location.pathname + location.search);
   if (
     !link ||
@@ -126,6 +126,20 @@ export async function connectLocal(): Promise<StudioProjects | undefined> {
     !Number(link[1])
   )
     throw Error(restart);
+  // Some embedded browsers expose a denied permission but still send the
+  // request. Respect an explicit refusal before transmitting the pairing secret.
+  if (location.protocol === "https:" && navigator.permissions) {
+    for (const name of ["loopback-network", "local-network-access"]) {
+      let permission: PermissionStatus;
+      try {
+        permission = await navigator.permissions.query({name: name as PermissionName});
+      } catch {
+        continue; // Unsupported permission name. The browser still enforces fetch.
+      }
+      if (permission.state === "denied") throw Error(restart);
+      break;
+    }
+  }
   const url = "http://127.0.0.1:" + link[1] + "/rpc";
   let credential = link[2],
     expired = false;
@@ -148,7 +162,11 @@ export async function connectLocal(): Promise<StudioProjects | undefined> {
     if (!response.ok) throw Error(expired ? restart : interrupted);
     return response.json();
   }
-  const paired = await call(["pair"]);
+  const paired = await call(link[3] ? ["pair", "connect-v1"] : ["pair"]);
+  if (link[3] && (paired?.connector?.protocol !== "connect-v1" ||
+      typeof paired.connector.version !== "string" ||
+      !/^1\.\d+\.\d+$/.test(paired.connector.version)))
+    throw Error("Incompatible Quil Connect. Restart with a supported version.");
   if (typeof paired?.token !== "string" || !/^[a-f0-9]{64}$/.test(paired.token))
     throw Error(restart);
   credential = paired.token;
@@ -219,7 +237,7 @@ export async function connectLocal(): Promise<StudioProjects | undefined> {
         )
           return result;
         if (
-          args[0] === "authorize_case" &&
+          (args[0] === "authorize_case" || args[0] === "authorize_artboard") &&
           typeof v === "string" &&
           /^[a-f0-9]{64}$/.test(v)
         )
@@ -342,7 +360,9 @@ export async function connectLocal(): Promise<StudioProjects | undefined> {
         })]),
       }:{}),
       command: (session, payload) => request(["command", session, payload]),
-      authorizeCase: (session, id) => request(["authorize_case", session, id]),
+      authorizeCase: (session, id, target) => target === "artboard"
+        ? request(["authorize_artboard", session, id])
+        : request(["authorize_case", session, id]),
       visual: (session, payload) => request(["visual", session, payload]),
       mapping: (session, payload) => request(["mapping", session, payload]),
       inspection: (session, payload) =>

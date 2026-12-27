@@ -1,3 +1,5 @@
+import { lstat, realpath } from "node:fs/promises";
+import { join } from "node:path";
 import { fileRoute } from "./frameworks.ts";
 import { nextConfigStamp } from "./next-inputs.ts";
 import type {
@@ -14,7 +16,38 @@ import { authored, hash, id, limit, source, stale, walk } from "./disk.ts";
 export const buildFile =
   /^(?:index\.html|(?:tsconfig|jsconfig)(?:\.[\w-]+)?\.json|(?:vite|next|postcss|tailwind)\.config\.(?:[cm]?[jt]s|json))$/;
 export type Entry = { id: FileId; revision: Revision; facts: FileFacts };
+// These stamps accelerate catalog discovery only. Never use them to authorize
+// a preview, mapping, file read, source mutation or history replay.
+type Stamp = { key: string; length: number };
+async function stamp(root: string, name: string) {
+  const path = join(root, name);
+  const st = await lstat(path, { bigint: true }).catch(() => stale(name));
+  if (
+    !st.isFile() ||
+    st.nlink !== 1n ||
+    !st.ino ||
+    !st.ctimeNs ||
+    !st.mtimeNs ||
+    (await realpath(path).catch(() => stale(name))) !== path
+  )
+    return;
+  return [
+    st.dev,
+    st.ino,
+    st.size,
+    st.mode,
+    st.uid,
+    st.gid,
+    st.mtimeNs,
+    st.ctimeNs,
+  ].join(":");
+}
 export type Snapshot = {
+  stamps: Map<string, Stamp>;
+  byId: Map<FileId, string>;
+  reread: number;
+  reconciled: number;
+  passes: number;
   catalog: Catalog;
   entries: Map<string, Entry>;
   reverse: Map<string, Set<string>>;
@@ -28,44 +61,89 @@ export async function index(
   previous: Snapshot | undefined,
   extra: PageDefinition[],
   check: () => void,
+  refresh?: ReadonlySet<string> | null,
 ): Promise<Snapshot> {
   const { project, root } = candidate;
-  const nextStamp = project.framework === "next" ? nextConfigStamp(root.path) : undefined;
+  const nextStamp =
+    project.framework === "next" ? nextConfigStamp(root.path) : undefined;
   const entries = new Map<string, Entry>(),
     reverse = new Map<string, Set<string>>(),
     changed = new Set<string>();
   const inputs: Record<string, string> = {};
+  const stamps = new Map<string, Stamp>(),
+    byId = new Map<FileId, string>();
+  const now = performance.now();
+  const reuse =
+    previous &&
+    refresh !== null &&
+    previous.passes < 15 &&
+    now - previous.reconciled < 60_000
+      ? previous
+      : undefined;
+  const reconciled = reuse?.reconciled ?? now;
+  const passes = reuse ? reuse.passes + 1 : 0;
   let parsed = 0,
+    reread = 0,
     size = 0;
+  const paths: string[] = [];
+  // Reconcile directory membership even if a watcher dropped a rename.
   await walk(
     root,
     async (name) => {
       if (buildFile.test(name)) {
         inputs[name] = (await source(root, name)).revision;
-        return;
+      } else if (authored.test(name) && !/\.(generated|min|d)\./i.test(name)) {
+        if (paths.length >= 10000) limit("source files");
+        paths.push(name);
       }
-      if (!authored.test(name) || /\.(generated|min|d)\./i.test(name)) return;
-      if (entries.size >= 10000) limit("source files");
-      const input = await source(root, name);
-      check();
-      size += input.text.length;
-      if (size > 32 * 1024 * 1024) limit("source text");
-      const old = previous?.entries.get(name);
-      if (old?.revision === input.revision) {
-        entries.set(name, old);
-        return;
-      }
-      parsed++;
-      changed.add(name);
-      const file = old?.id ?? id<"file">();
-      entries.set(name, {
-        id: file,
-        revision: input.revision,
-        facts: analyze(name, file, input.text),
-      });
     },
     check,
   );
+  async function load(name: string) {
+    check();
+    const key = await stamp(root.path, name);
+    const old = previous?.entries.get(name),
+      cached = reuse?.stamps.get(name);
+    if (old && key && cached?.key === key && !refresh?.has(name))
+      return { name, entry: old, stamp: cached, length: cached.length };
+    const input = await source(root, name);
+    check();
+    reread++;
+    const length = input.text.length;
+    const entry = old?.revision === input.revision ? old : undefined;
+    return {
+      name,
+      entry,
+      input,
+      length,
+      stamp: key ? { key, length } : undefined,
+    };
+  }
+  // Limit outstanding file descriptors and preserve traversal order, including
+  // record IDs, diagnostics and the aggregate source text bound.
+  for (let i = 0; i < paths.length; i += 8) {
+    const batch = await Promise.allSettled(paths.slice(i, i + 8).map(load));
+    check();
+    for (const result of batch) {
+      if (result.status === "rejected") throw result.reason;
+      const { name, entry, input, length, stamp: token } = result.value;
+      size += length;
+      if (size > 32 * 1024 * 1024) limit("source text");
+      if (token) stamps.set(name, token);
+      const file = entry?.id ?? previous?.entries.get(name)?.id ?? id<"file">();
+      byId.set(file, name);
+      if (entry) entries.set(name, entry);
+      else {
+        parsed++;
+        changed.add(name);
+        entries.set(name, {
+          id: file,
+          revision: input!.revision,
+          facts: analyze(name, file, input!.text),
+        });
+      }
+    }
+  }
   for (const name of previous?.entries.keys() ?? [])
     if (!entries.has(name)) changed.add(name);
   const files = new Set(entries.keys()),
@@ -192,5 +270,18 @@ export async function index(
   };
   if (nextStamp !== undefined && nextConfigStamp(root.path) !== nextStamp)
     stale("Next configuration");
-  return { catalog, entries, reverse, changed, parsed, inputs, nextStamp };
+  return {
+    stamps,
+    byId,
+    reread,
+    reconciled,
+    passes,
+    catalog,
+    entries,
+    reverse,
+    changed,
+    parsed,
+    inputs,
+    nextStamp,
+  };
 }

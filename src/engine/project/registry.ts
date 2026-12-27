@@ -43,6 +43,7 @@ type Session = {
   dirty: boolean;
   epoch: number;
   snapshot?: Snapshot;
+  refresh?: Set<string> | null;
   manager?: Manager;
   manual: PageDefinition[];
   listeners: Set<Notify>;
@@ -87,7 +88,8 @@ function notify(s: Session, event: Version | "rescan") {
     }
   }
 }
-function invalidate(s: Session) {
+function invalidate(s: Session, reconcile = true) {
+  if (reconcile) s.refresh = null;
   if (s.closed) return;
   s.epoch++;
   s.dirty = true;
@@ -128,9 +130,11 @@ function start(s: Session, watch: typeof observe) {
         if (name && !safe(name) && event !== "rename") return;
         const entry = name && s.snapshot?.entries.get(name);
         if (!name || !entry || event === "rename") {
-          invalidate(s);
+          if (name && entry) s.refresh?.add(name);
+          invalidate(s, !name);
           return;
         }
+        s.refresh?.add(name);
         const epoch = ++s.epoch;
         s.dirty = true;
         source(s.candidate.root, name).then(
@@ -224,11 +228,12 @@ export function createRegistry(watch = observe) {
           (w) => !manager || !w.startsWith("Conflicting"),
         ),
       };
-      const next = await index(latest, s.snapshot, s.manual, check);
+      const next = await index(latest, s.snapshot, s.manual, check, s.refresh);
       check();
       start(s, watch);
       s.candidate = latest;
       s.snapshot = next;
+      s.refresh = new Set();
       s.manager = manager;
       s.selected = true;
       s.dirty = false;
@@ -412,6 +417,7 @@ export function createRegistry(watch = observe) {
           0,
         ),
         parsed: current?.parsed,
+        reread: current?.reread,
         changed: [...(current?.changed ?? [])],
       };
     },
@@ -424,7 +430,7 @@ export function createRegistry(watch = observe) {
       s.writes.add(pending);
       return pending.finally(() => {
         s.writes.delete(pending);
-        invalidate(s);
+        invalidate(s, false);
       });
     },
     lease(project: ProjectId) {
@@ -486,11 +492,17 @@ export function createRegistry(watch = observe) {
           return false;
         }
       }
+      // Pointer updates need the generation and a handful of IDs. Materialize
+      // isolated public collections only if a caller actually requests them.
+      let names: string[] | undefined;
+      let catalog: Snapshot["catalog"] | undefined;
       return {
         root: s.candidate.root.path,
         workspaceRoot: s.candidate.folder.path,
-        authored: [...current.entries.keys()],
-        catalog: structuredClone(current.catalog),
+        projectId: current.catalog.id,
+        generation: current.catalog.generation,
+        get authored() { return names ??= [...current.entries.keys()]; },
+        get catalog() { return catalog ??= structuredClone(current.catalog); },
         valid,
         inputsCurrent,
         allowsInput(name: string) {
@@ -511,6 +523,10 @@ export function createRegistry(watch = observe) {
           const input = await source(s.candidate.root, name);
           if (!valid() || input.revision !== entry.revision)
             stale("component definition");
+        },
+        pathFor(file: FileId) {
+          if (!valid()) stale("project lease");
+          return current.byId.get(file);
         },
         resolve(name: string) {
           if (!valid()) stale("project lease");

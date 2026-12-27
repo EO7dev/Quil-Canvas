@@ -296,6 +296,12 @@ Undo and redo propose new revision-checked transactions through the same validat
 
 **Acceptance.** Undo restores exact source, including whitespace and line endings. Redo reproduces the change. An external file edit causes HISTORY_CONFLICT and leaves both file and cursor untouched. Replaying recovery twice does not duplicate history.
 
+## Quil Connect · connect-v1
+
+[The npm connector](../docs/Connect-Plan.md) negotiates wire 0.12 and uses the fragment suffix `&connect=1`. Its only pairing tuple is `["pair","connect-v1"]`. The authenticated response includes `connector: {protocol:"connect-v1", version:"1.0.0"}` for the first build. Accept only compatible stable 1.x.y versions. Unknown protocols, expired sessions, replayed secrets and origin mismatches cannot grant authority. Existing non-connector hosts retain their original pairing tuple and version support. The connector does not change the journal or command formats.
+
+The CLI pins an authorised root and owns the studio session. A separate optional stdio client uses the same proposal-only tool table as hybrid MCP. A disconnected agent has no right to stop the studio. File changes from external editors or agents flow through the existing watcher, revision checks, evidence invalidation and explicit recovery. Neither project readiness hints nor a version check grants permission to run scripts, update source or replace a running engine.
+
 ## 3A. Hybrid editing · 0.13
 
 These rules take precedence for negotiated hybrid drafts only. Section 4 remains the direct native flow. The planned internal declarations are additive. Do not enable a new transport, public operation or journal format until runtime schemas, version negotiation, migration and corresponding failure tests ship together. Unknown capabilities fail closed. Legacy clients retain supported native behavior.

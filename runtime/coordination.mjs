@@ -28,6 +28,7 @@ export function coordinator(
     configurationCurrent = () => true,
   } = {},
 ) {
+  const receipts = {};
   const held = new Map(),
     conflicts = [];
   let owner,
@@ -36,7 +37,7 @@ export function coordinator(
     entering = new Map();
   function available(l) {
     if (inflight.has(l.catalog.id)) reject("BUSY");
-    const log = journal(l.root, state);
+    const log = journal(l.root, state, receipts);
     if (log.busy()) log.recover();
   }
   function reset() {
@@ -230,7 +231,7 @@ export function coordinator(
           selected() !== project
         )
           reject("STALE_REVISION");
-        const log = journal(l.root, state);
+        const log = journal(l.root, state, receipts);
         if (log.busy()) reject("RECOVERY_REQUIRED");
         const recheck = () => {
           if (
@@ -421,7 +422,7 @@ export function coordinator(
       .then(async () => {
         if (!project || project !== selected()) reject("STALE_TARGET");
         const l = await refreshedLease();
-        const log = journal(l.root, state);
+        const log = journal(l.root, state, receipts);
         const lookup = () => {
           const prior = log.reviewed(command);
           if (!prior) return;
@@ -527,15 +528,15 @@ export function coordinator(
     project: selected,
 
     pending() {
-      return journal(lease().root, state).busy();
+      return journal(lease().root, state, receipts).busy();
     },
     async events() {
       const l = await refreshedLease();
-      return journal(l.root, state).entries();
+      return journal(l.root, state, receipts).entries();
     },
     async outcome(change) {
       const l = await refreshedLease();
-      return journal(l.root, state).outcome(change);
+      return journal(l.root, state, receipts).outcome(change);
     },
     cancel(change) {
       const pending = entering.get(change);
@@ -543,6 +544,6 @@ export function coordinator(
       return held.delete(change) || !!pending;
     },
     conflicts,
-    recover: () => journal(lease().root, state).recover(),
+    recover: () => journal(lease().root, state, receipts).recover(),
   };
 }

@@ -72,6 +72,7 @@ export const commandRequestSchema = z.discriminatedUnion("action", [
     command: id,
     capability: id,
     scope,
+    sharedState: z.string().min(1).max(64).optional(),
   }),
   z.strictObject({
     action: z.literal("update"),
@@ -239,6 +240,10 @@ export const commandJournalSchema = z.strictObject({
     tag: z.string().min(1).max(64),
     external: z.boolean(),
     verifiable: z.boolean(),
+    scenario: z.strictObject({
+      id: z.string().regex(/^[A-Za-z][A-Za-z0-9._-]{0,63}$/),
+      version: digest,
+    }).optional(),
     parent: z
       .strictObject({
         path: z.string().min(1).max(1024),
@@ -264,6 +269,7 @@ export const commandJournalSchema = z.strictObject({
     .max(512)
     .refine((items) => new Set(items.map((d) => d.path)).size === items.length),
 }).refine(v=>isGap(v.property)===!!v.binding.gapOwner&&appearance.validCommandValue(v.property,v.valueBefore)&&appearance.validCommandValue(v.property,v.valueAfter) &&
+  (!v.binding.scenario || (!v.binding.verifiable && !v.binding.page)) &&
   (!v.binding.page || (v.scope==="page" && pageProperty(v.property) && !v.binding.external &&
     v.binding.parent && v.binding.parentCount===1 && v.binding.verifiable &&
     v.binding.page.before.length===v.binding.siblings && v.binding.page.after.length===v.binding.siblings &&

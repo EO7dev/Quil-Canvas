@@ -48,6 +48,12 @@ const sameFrame = (a: Frame, b: Frame) =>
   a.generation === b.generation &&
   a.viewport === b.viewport;
 
+// One in-memory handoff for a framework reload of the primary iframe.
+export type ReloadSlot = {
+  pending?: { session: string; origin: string; route: string; expires: number;
+    fields: string[][]; scroll: number[] };
+};
+
 // The parent transfers a fresh private port directly to the intended WindowProxy
 // with an exact targetOrigin. No ambient window message can acknowledge a draft.
 export function connectFrame(
@@ -55,6 +61,7 @@ export function connectFrame(
   target: Window,
   notify: (view: View) => void,
   select: (s: Selection) => void = () => {},
+  continuity?: ReloadSlot,
 ) {
   const { port1: port, port2 } = new MessageChannel(),
     challenge = uid();
@@ -168,6 +175,12 @@ export function connectFrame(
         m.session !== server.session
       )
         return;
+      const prior = continuity?.pending;
+      if (continuity) delete continuity.pending;
+      if (prior && m.reloaded === true && prior.session === server.session &&
+          prior.origin === server.origin && prior.expires > performance.now())
+        port.postMessage({ kind: "restore-fields", doc: m.doc, route: prior.route,
+          fields: prior.fields, scroll: prior.scroll });
       inspection.enable(m.inspection === true, m.commandPreview === "padding-v1",
         m.commandHistoryTarget === "padding-v1");
       frame = {
@@ -180,6 +193,20 @@ export function connectFrame(
       return;
     }
     if (m.doc !== frame.document) return;
+    if (continuity && m.kind === "leaving") {
+      delete continuity.pending;
+      if (!view || view.route !== m.route || !Array.isArray(m.fields) ||
+          m.fields.length > 32 || !m.fields.every((row: unknown) =>
+            Array.isArray(row) && row.length === 3 &&
+            row.every(x => typeof x === "string" && x.length <= 2048)) ||
+          !Array.isArray(m.scroll) || m.scroll.length !== 2 || !m.scroll.every(Number.isFinite)) return;
+      const saved = continuity.pending = {session: server.session, origin: server.origin,
+        route: view.route, expires: performance.now()+30000, fields: m.fields, scroll: m.scroll};
+      window.setTimeout(() => {
+        if (continuity.pending === saved) delete continuity.pending;
+      }, 30000);
+      return;
+    }
     if (m.kind === "selection" || m.kind === "inspected") {
       inspection.receive(m);
       return;
@@ -229,6 +256,7 @@ export function connectFrame(
   target.postMessage(
     {
       kind: "quil-connect",
+      ...(continuity ? { continuity: true } : {}),
       bridge: server.bridge,
       project: server.project,
       session: server.session,

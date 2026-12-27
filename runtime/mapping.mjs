@@ -141,7 +141,7 @@ export function mappingSession(now = Date.now) {
         ))
     )
       refuse("UNVERIFIED", "The scenario is no longer verified.");
-    const names = new Map(
+    const names = lease.pathFor ? { get: lease.pathFor } : new Map(
       lease.authored.map((name) => [lease.resolve(name).file, name]),
     );
     if (
