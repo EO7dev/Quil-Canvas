@@ -2444,3 +2444,30 @@ test("M10 older reviewed receipts are readable without inventing history and inc
     assert.equal(await f.read(),bytes);
   }
 });
+
+test("M10 index retirement during reviewed history rechecks evidence before reservation only", async t => {
+  for (const drift of [false,true]) {
+    const {f,save,source}=await approved09(t);
+    await save();
+    const edited=await f.read();
+    let captures=0, writes=0;
+    f.hooks.checkpoint=phase=>{if(phase==="replace")writes++};
+    f.hooks.capture=async()=>{
+      if(++captures!==1)return;
+      if(drift)await writeFile(join(f.root,"main.jsx"),edited+"// external");
+      assert.ok((await f.registry.port.rescan(f.id)).ok);
+    };
+    const result=await f.request({action:"undo",command:uuid()});
+    if(drift){
+      assert.equal(result.error.code,"HISTORY_CONFLICT",JSON.stringify(result));
+      assert.equal(await f.read(),edited+"// external");
+      assert.deepEqual(result.history,{undo:1,redo:0});
+      assert.equal(writes,0);
+    }else{
+      assert.ok(result.receipt,JSON.stringify(result));
+      assert.equal(await f.read(),source);
+      assert.deepEqual(result.history,{undo:0,redo:1});
+      assert.equal(writes,1);
+    }
+  }
+});

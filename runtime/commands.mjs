@@ -1264,6 +1264,24 @@ export function commandSession({
     return verifySaved(operation, operation.session);
   }
   async function historyWrite(operation) {
+    // A watcher can retire an index during asynchronous render inspection.
+    // Retry evidence collection once, never an issued reservation or write.
+    try {
+      return await inspectHistory(operation);
+    } catch (error) {
+      const original = operation.original;
+      if (!original?.reviewed || operation.transaction || operation.persistenceEntered ||
+          error?.fault?.code !== "STALE_REVISION" || operation.historyLease?.valid() !== false)
+        throw error;
+      assertLive(operation);
+      if (peek(operation.workspace, operation.intent) !== original)
+        fail("HISTORY_CONFLICT");
+      return await inspectHistory(operation);
+    } finally {
+      delete operation.historyLease;
+    }
+  }
+  async function inspectHistory(operation) {
     const undo = operation.intent === "undo";
     const original = peek(operation.workspace,operation.intent);
     if (!original) fail("HISTORY_EMPTY");
@@ -1278,6 +1296,7 @@ export function commandSession({
     operation.initial = undo ? m.valueAfter : m.valueBefore;
     operation.value = undo ? m.valueBefore : m.valueAfter;
     const lease = await changes.refreshedLease();
+    operation.historyLease = lease;
     const expected = undo ? original.after : original.before;
     const targetRevision = undo ? original.before : original.after;
     const deps = m.dependencies.map((d) => ({
