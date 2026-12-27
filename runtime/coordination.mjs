@@ -282,7 +282,7 @@ export function coordinator(
         }
         const stage = join(dirname(original.file), ".quil-" + change + ".tmp");
         const entry = {
-          version: 3,
+          version: reviewed ? 4 : 3,
           root: hash(l.root),
           workspace: item.workspace,
           project,
@@ -299,12 +299,12 @@ export function coordinator(
           target: original.identity,
           ...(dependencies.length ? { dependencies } : {}),
           ...(liveCommand ? { liveCommand } : {}),
-          ...(reviewed ? { reviewed } : {}),
+          ...(reviewed ? { reviewed, liveCommand: options.history } : {}),
           ...(snapshot ? { snapshot } : {}),
         };
         checkpoint("journal");
         recheck();
-        log.start(entry);
+        log.start(entry, options.previous);
         let replaced = false;
         try {
           checkpoint("journaled");
@@ -449,9 +449,9 @@ export function coordinator(
             return lookup() ?? reject("RECOVERY_REQUIRED");
           }
         }
-        const previous = lookup();
-        if (previous) return previous;
-        const { plan, consume, verify } = prepare();
+        const delivered = lookup();
+        if (delivered) return delivered;
+        const { plan, consume, verify, history, previous } = prepare();
         if (
           plan.project !== project ||
           plan.command !== command ||
@@ -476,7 +476,7 @@ export function coordinator(
               consume,
               undefined,
               command,
-              { reviewed, candidate: plan },
+              { reviewed, candidate: plan, history: history(l), previous },
             );
           } catch (error) {
             let known;

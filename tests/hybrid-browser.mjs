@@ -128,66 +128,157 @@ test(
   },
 );
 
-test(
-  "M08 studio reviews a static active branch, validates it once and exposes no writer",
-  { timeout: 90000 },
-  async (t) => {
-    const f = await fixture(t);
-    const code =
-      'import React from "react";import {createRoot} from "react-dom/client";const regular=true;createRoot(document.getElementById("root")).render(<main><article style={{width:regular?180:90,height:64}}>Order</article><aside>Control</aside></main>)';
-    await f.write("main.jsx", code);
-    const app = await studio(t, f.root, { hybrid: true });
-    const { page, live, runtime, frame } = app;
-    await app.button("Review dev").waitFor();
-    await runtime.agent("connect");
-    await app.launch();
-    const click = (name) =>
-      live.getByRole("button", { name, exact: true }).click();
-    await click("Edit");
-    await frame.locator("article").click();
-    await live.getByText("Hybrid draft", { exact: true }).click();
-    const run = async (name) => {
-      const reply = page.waitForResponse(
-        (r) =>
-          r.request().method() === "POST" &&
-          r.request().postDataJSON()?.[0] === "hybrid",
+for (const commit of [false, true])
+  test(
+    commit
+      ? "M10 host-only reviewed Apply and offline undo/redo preserve protected height"
+      : "M08 studio reviews a static active branch, validates it once and exposes no writer",
+    { timeout: 90000 },
+    async (t) => {
+      const f = await fixture(t);
+      const code =
+        'import React from "react";import {createRoot} from "react-dom/client";const regular=true;createRoot(document.getElementById("root")).render(<main><article style={{width:regular?180:90,height:64}}>Order</article><aside>Control</aside></main>)';
+      await f.write("main.jsx", code);
+      const app = await studio(t, f.root, { hybrid: true });
+      const { page, live, runtime, frame } = app;
+      await app.button("Review dev").waitFor();
+      await runtime.agent("connect");
+      await app.launch();
+      const click = (name) =>
+        live.getByRole("button", { name, exact: true }).click();
+      await click("Edit");
+      await frame.locator("article").click();
+      await live.getByText("Hybrid draft", { exact: true }).click();
+      let request;
+      const run = async (name) => {
+        const reply = page.waitForResponse(
+          (r) =>
+            r.request().method() === "POST" &&
+            r.request().postDataJSON()?.[0] === "hybrid",
+        );
+        await click(name);
+        const response = await reply;
+        request = response.request();
+        const result = await response.json();
+        assert.ok(result.ok, JSON.stringify(result));
+        return result.value;
+      };
+      await live.getByLabel("Draft property").selectOption("height");
+      await click("Protect current value");
+      await live.getByLabel("Draft property").selectOption("width");
+      await live.getByLabel("Draft value").fill("204");
+      await click("Add to draft");
+      assert.equal((await run("Check draft")).phase, "prepared");
+      await run("Share draft with agent");
+      const task = await runtime.agent("take_draft");
+      assert.deepEqual(task.protectedValues, [
+        { property: "height", value: 64 },
+      ]);
+      const result = await runtime.agent("propose_draft", {
+        request: task.request,
+        version: task.version,
+        edits: [
+          {
+            property: "width",
+            ...task.intents[0].slots[0],
+            replacement: "204",
+          },
+        ],
+      });
+      assert.deepEqual(result, { status: "review-only" });
+      const proposal = await run("Refresh proposal");
+      assert.equal(proposal.spans[0].expected, "180");
+      assert.match(proposal.digest, /^[0-9a-f]{64}$/);
+      const approved = await run("Validate reviewed diff");
+      assert.equal(approved.phase, "validated");
+      assert.ok(!("ticket" in approved));
+      assert.equal(
+        await frame
+          .locator("article")
+          .evaluate((el) => getComputedStyle(el).width),
+        "180px",
       );
-      await click(name);
-      const result = await (await reply).json();
-      assert.ok(result.ok, JSON.stringify(result));
-      return result.value;
-    };
-    await live.getByLabel("Draft property").selectOption("height");
-    await click("Protect current value");
-    await live.getByLabel("Draft property").selectOption("width");
-    await live.getByLabel("Draft value").fill("204");
-    await click("Add to draft");
-    assert.equal((await run("Check draft")).phase, "prepared");
-    await run("Share draft with agent");
-    const task = await runtime.agent("take_draft");
-    assert.deepEqual(task.protectedValues, [{ property: "height", value: 64 }]);
-    const result = await runtime.agent("propose_draft", {
-      request: task.request,
-      version: task.version,
-      edits: [
-        { property: "width", ...task.intents[0].slots[0], replacement: "204" },
-      ],
-    });
-    assert.deepEqual(result, { status: "review-only" });
-    const proposal = await run("Refresh proposal");
-    assert.equal(proposal.spans[0].expected, "180");
-    assert.match(proposal.digest, /^[0-9a-f]{64}$/);
-    const approved = await run("Validate reviewed diff");
-    assert.equal(approved.phase, "validated");
-    assert.ok(!("ticket" in approved));
-    assert.equal(
-      await frame
-        .locator("article")
-        .evaluate((el) => getComputedStyle(el).width),
-      "180px",
-    );
-    assert.equal(await readFile(join(f.root, "main.jsx"), "utf8"), code);
-    await run("Discard draft");
-    assert.deepEqual(app.errors, []);
-  },
-);
+      assert.equal(await readFile(join(f.root, "main.jsx"), "utf8"), code);
+      if (commit) {
+        const session = request.postDataJSON()[1],
+          headers = request.headers();
+        const rpc = async (action, command = crypto.randomUUID()) =>
+          page.evaluate(
+            async ({ action, command, session, headers }) => {
+              return (
+                await fetch("/rpc", {
+                  method: "POST",
+                  headers: {
+                    "Content-Type": "application/json",
+                    "X-Quil-Version": headers["x-quil-version"],
+                    Authorization: headers.authorization,
+                  },
+                  body: JSON.stringify([
+                    "command",
+                    session,
+                    JSON.stringify(
+                      action === "history" ? { action } : { action, command },
+                    ),
+                  ]),
+                })
+              ).json();
+            },
+            { action, command, session, headers },
+          );
+        assert.equal((await rpc("undo")).error.code, "BUSY");
+        const change = await runtime.persistReviewed(session, {
+          draft: approved.draft,
+          version: approved.version,
+        });
+        assert.ok(change.receipt, JSON.stringify(change));
+        await runtime.agent("disconnect");
+        const read = () => readFile(join(f.root, "main.jsx"), "utf8");
+        const edited = code.replace("?180", "?204");
+        assert.equal(await read(), edited);
+        const rendered = async (width) => {
+          const node = frame.locator("article");
+          for (let i = 0; i < 80; i++) {
+            const size = await node.evaluate((el) => [
+              el.offsetWidth,
+              el.offsetHeight,
+            ]);
+            if (size[0] === width && size[1] === 64) return;
+            await new Promise((r) => setTimeout(r, 100));
+          }
+          assert.fail("Expected width " + width + " and protected height 64");
+        };
+        await rendered(204);
+        for (const action of ["undo", "redo"]) {
+          await live.getByText("Live", { exact: true }).waitFor();
+          const edit = live.getByRole("button", { name: "Edit", exact: true });
+          if (await edit.count()) await edit.click();
+          await frame.locator("article").click();
+          await live.getByLabel("Size property").waitFor();
+          await page.mouse.move(1, 1);
+          const id = crypto.randomUUID(),
+            result = await rpc(action, id);
+          assert.ok(result.value?.receipt, JSON.stringify(result));
+          assert.equal(result.value.receipt.intent, action);
+          assert.deepEqual(
+            result.value.history,
+            action === "undo"
+              ? { undo: 0, redo: 1, redoProperty: "width" }
+              : { undo: 1, redo: 0, undoProperty: "width" },
+          );
+          assert.equal(
+            (await rpc(action, id)).value.receipt.transaction,
+            result.value.receipt.transaction,
+          );
+          assert.equal(await read(), action === "undo" ? code : edited);
+          await rendered(action === "undo" ? 180 : 204);
+          console.log(
+            "M10 browser",
+            action,
+            result.value.state,
+            result.value.history,
+          );
+        }
+      } else await run("Discard draft");
+      assert.deepEqual(app.errors, []);
+    },
+  );

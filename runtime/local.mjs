@@ -265,7 +265,8 @@ export async function startLocal(
           }
           if (!current()) stale();
         } else if (closing) stale();
-        if (["begin","undo","redo","commit"].includes(input.action)) drafts?.reset();
+        if (["undo","redo"].includes(input.action) && drafts?.hasDraft()) busy();
+        if (["begin","commit"].includes(input.action)) drafts?.reset();
         const value = await commands.request(args[1], input);
         return send(200, {ok:true,value});
       } catch (error) {
@@ -580,6 +581,8 @@ export async function startLocal(
     });
   }, 5000);
   return {
+    // Trusted host only. Neither RPC nor the agent dispatch table exposes Apply.
+    ...(drafts ? { persistReviewed: drafts.persist } : {}),
     async agent(name, args = {}) {
       if (name==="disconnect") drafts?.pair(false);
       if (healthCheck) await healthCheck.promise;

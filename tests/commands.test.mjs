@@ -100,7 +100,7 @@ async function fixture(t, options = {}) {
     draft;
   const saved = [],
     restorations = [];
-  async function proof() {
+  async function proof(property) {
     const lease = await changes.refreshedLease();
     const ownerPath = kind === "shared" ? "Card.jsx" : "main.jsx";
     const text = await readFile(join(root, ownerPath), "utf8");
@@ -135,7 +135,7 @@ async function fixture(t, options = {}) {
               first?.match(/padding=\{(\d+)\}/)?.[1] ??
                 text.match(/padding\s*=\s*(\d+)/)[1],
             )
-          : Number(text.match(/padding\s*:\s*(\d+)/)[1]);
+          : Number((text.match(/padding:16===16\?(\d+):/) ?? text.match(/padding\s*:\s*(\d+)/))[1]);
     return {
       compiled: null,
       external: false,
@@ -165,12 +165,13 @@ async function fixture(t, options = {}) {
       viewportHeight: 720,
       activeStates: [],
       interactionPreview: null,
+      ...(options.multi&&property==="width"?{property,current:(hooks.width??200)+"px",specified:(hooks.width??200)+"px"}:{}),
       ...hooks.proof,
     };
   }
   async function inspect(session, selectedInstance, query) {
     if (hooks.inspect) await hooks.inspect(query);
-    const p = await proof(),
+    const p = await proof(query.property),
       lease = await changes.refreshedLease();
     const report = {
       instance: p.instance,
@@ -208,6 +209,10 @@ async function fixture(t, options = {}) {
       },
       sourceEditable: false,
       coverage: "mounted-only",
+      ...(options.multi&&query.property==="width"?{
+        constraints:[{property:"width",min:0,max:1000,measured:200,basis:"bounded",issues:[]}],
+        proposal:{property:"width",value:query.value,strategy:"fixed"}
+      }:{}),
       ...hooks.report,
     };
     return {
@@ -227,12 +232,12 @@ async function fixture(t, options = {}) {
       hooks.live &&
       session === (hooks.session ?? "session") &&
       project === selected,
-    async capture() {
+    async capture(session,id,property) {
       if (hooks.capture) {
         const captured = await hooks.capture();
         if (captured !== undefined) return captured;
       }
-      return proof();
+      return proof(property);
     },
     async selection() {
       if (hooks.selection) await hooks.selection();
@@ -2139,5 +2144,303 @@ test("M09 lost reply after replacement or publication reconciles once and never 
     assert.equal(result.state,"saved-unverified");
     assert.equal(await f.read(),source.replace("?16","?22"));
     assert.deepEqual((await save()).receipt,result.receipt);
+  }
+});
+
+test("M10 reviewed history survives disconnect, duplicate receipts and two fresh restarts", async (t) => {
+  for (const assisted of [true, false]) {
+    const { f, h, save, source, ref } = await approved09(t, assisted);
+    const state = async (undo, redo) =>
+      assert.deepEqual((await f.request({ action: "history" })).history, {
+        undo,
+        redo,
+      });
+    const first = await save(),
+      after = await f.read();
+    assert.equal(first.state, "saved-unverified");
+    assert.deepEqual((await save()).receipt, first.receipt);
+    await state(1, 0);
+    h.pair(false);
+    const undo = { action: "undo", command: uuid() };
+    f.hooks.checkpoint = (point) => {
+      if (point === "published") throw Error("lost undo reply");
+    };
+    f.hooks.verification = "different";
+    const undone = await f.request(undo);
+    assert.equal(undone.state, "saved-unverified", JSON.stringify(undone));
+    assert.equal(undone.receipt.intent, "undo");
+    assert.equal(await f.read(), source);
+    await state(0, 1);
+    f.hooks.checkpoint = undefined;
+    for (let i = 0; i < 2; i++) {
+      await f.restart(true);
+      await state(0, 1);
+      assert.equal(
+        (await f.request(undo)).receipt.transaction,
+        undone.receipt.transaction,
+      );
+      assert.equal(
+        (await f.request({ action: "status", command: ref.draft })).receipt
+          .transaction,
+        first.receipt.transaction,
+      );
+    }
+    f.hooks.verification = "matched";
+    const redo = await f.request({ action: "redo", command: uuid() });
+    assert.equal(redo.state, "verified", JSON.stringify(redo));
+    assert.equal(await f.read(), after);
+    await state(1, 0);
+    assert.equal((await f.changes.events()).length, 3);
+  }
+});
+
+test("M10 stale undo and redo compare exact source and keep the cursor through rejection", async (t) => {
+  const { f, save, source } = await approved09(t);
+  await save();
+  const edited = await f.read();
+  for (const action of ["undo", "redo"]) {
+    const current = await f.read(),
+      external = current + "// user edit\r\n";
+    const history = (await f.request({ action: "history" })).history;
+    await writeFile(join(f.root, "main.jsx"), external);
+    const stale = await f.request({ action, command: uuid() });
+    assert.equal(stale.error.code, "HISTORY_CONFLICT");
+    assert.match(stale.error.nextAction, /Compare/);
+    assert.deepEqual(stale.history, history);
+    assert.equal(await f.read(), external);
+    await writeFile(join(f.root, "main.jsx"), current);
+    for (const proof of [{ viewport: 999 }, { activeStates: ["hover"] }]) {
+      f.hooks.proof = proof;
+      const denied = await f.request({ action, command: uuid() });
+      assert.equal(denied.state, "rejected");
+      assert.deepEqual(denied.history, history);
+      assert.equal(await f.read(), current);
+    }
+    f.hooks.proof = {};
+    f.hooks.checkpoint = (point) => {
+      if (point === "replace") throw Object.assign(Error(), { code: "ENOSPC" });
+    };
+    const failed = await f.request({ action, command: uuid() });
+    assert.equal(failed.error.code, "DISK_FULL");
+    assert.deepEqual(failed.history, history);
+    assert.equal(await f.read(), current);
+    f.hooks.checkpoint = undefined;
+    assert.ok((await f.request({ action, command: uuid() })).receipt);
+    assert.equal(await f.read(), action === "undo" ? source : edited);
+  }
+  await f.restart(true);
+  assert.deepEqual((await f.request({ action: "history" })).history, {
+    undo: 1,
+    redo: 0,
+  });
+});
+
+test("M10 post-save publication failure blocks writes and reconstructs one reviewed receipt", async (t) => {
+  const { f, save, ref } = await approved09(t);
+  const outcome = f.changes.outcome;
+  f.changes.outcome = async () => {
+    throw Error("history unavailable");
+  };
+  const saved = await save();
+  f.changes.outcome = outcome;
+  assert.equal(saved.state, "saved-unverified");
+  assert.equal(saved.error.code, "RECOVERY_REQUIRED");
+  assert.ok(saved.receipt);
+  assert.ok(await f.commands.mutationBlocked());
+  assert.equal(
+    (await f.request({ action: "undo", command: uuid() })).error.code,
+    "RECOVERY_REQUIRED",
+  );
+  for (let i = 0; i < 2; i++) {
+    await f.restart(true);
+    const result = await f.request({ action: "status", command: ref.draft });
+    assert.equal(result.receipt.transaction, saved.receipt.transaction);
+    assert.deepEqual(result.history, { undo: 1, redo: 0 });
+  }
+});
+
+test("M10 a reviewed branch and native history share a cursor, preserving unrelated drafts and clearing redo only on save", async (t) => {
+  const { f, save, source } = await approved09(t, false);
+  await save();
+  const { command } = await f.begin();
+  await f.request({ action: "update", command, sequence: 1, value: 31 });
+  const refused = await f.request({ action: "undo", command: uuid() });
+  assert.equal(refused.error.code, "BUSY");
+  assert.equal(f.draft.value, 31);
+  await f.request({ action: "cancel", command });
+  assert.deepEqual(
+    (await f.request({ action: "undo", command: uuid() })).history,
+    { undo: 0, redo: 1 },
+  );
+  assert.equal(await f.read(), source);
+  const saved = await f.edit(27);
+  assert.deepEqual(saved.result.history, { undo: 1, redo: 0 });
+  await f.restart(true);
+  assert.equal(
+    (await f.request({ action: "redo", command: uuid() })).error.code,
+    "HISTORY_EMPTY",
+  );
+  assert.ok((await f.request({ action: "undo", command: uuid() })).receipt);
+  assert.equal(await f.read(), source);
+});
+
+test("M10 protected controls are revision-bound and checked again before and after reversal", async (t) => {
+  const { f, h, studio, prepare } = await hybridFixture(t, {
+    source: literal,
+    multi: true,
+  });
+  async function apply(value, protect) {
+    const { draft, version } = protect
+      ? await studio({
+          action: "prepare",
+          instance: f.instance,
+          scope: "instance",
+          intents: [
+            { property: "padding", value },
+            { property: "width", protect: true },
+          ],
+        })
+      : await prepare(value);
+    const ref = { draft, version };
+    const { digest } = await studio({ ...ref, action: "review" });
+    await studio({ ...ref, action: "approve", digest });
+    return h.persist("session", ref);
+  }
+  const first = await apply(22, true);
+  assert.ok(first.receipt);
+  await assert.rejects(apply(23, false), /HISTORY_CONFLICT/);
+  assert.ok((await apply(24, true)).receipt);
+  await f.restart(true);
+  f.hooks.width = 199;
+  const rejected = await f.request({ action: "undo", command: uuid() });
+  assert.equal(
+    rejected.error.code,
+    "HISTORY_CONFLICT",
+    JSON.stringify(rejected),
+  );
+  assert.deepEqual(rejected.history, { undo: 2, redo: 0 });
+  f.hooks.width = 200;
+  f.hooks.verify = (check) => {
+    f.hooks.verification = check.property === "width" ? "different" : "matched";
+  };
+  const undo = await f.request({ action: "undo", command: uuid() });
+  assert.equal(undo.state, "saved-unverified", JSON.stringify(undo));
+  assert.equal(undo.verification, "different");
+  assert.deepEqual(undo.history, { undo: 1, redo: 1 });
+  assert.equal(await f.read(), literal.replace("padding:16", "padding:22"));
+  await f.restart(true);
+  const op = await f.begin();
+  await f.request({
+    action: "update",
+    command: op.command,
+    sequence: 1,
+    value: 26,
+  });
+  const blocked = await f.request({
+    action: "commit",
+    command: op.command,
+    sequence: 1,
+  });
+  assert.equal(blocked.error.code, "HISTORY_CONFLICT");
+  assert.deepEqual(blocked.history, { undo: 1, redo: 1 });
+  assert.ok((await f.request({ action: "undo", command: uuid() })).receipt);
+  assert.equal(await f.read(), literal);
+  assert.deepEqual((await f.edit(25)).result.history, { undo: 1, redo: 0 });
+});
+
+test("M10 an interrupted undo stays pending until dead-writer recovery and never replaces a third revision", async (t) => {
+  for (const external of [false, true]) {
+    const { f, save, source } = await approved09(t);
+    await save();
+    const input = { action: "undo", command: uuid() };
+    f.hooks.checkpoint = (point) => {
+      if (point === "readback") throw Error("unreadable");
+    };
+    const result = await f.request(input);
+    assert.equal(result.state, "uncertain", JSON.stringify(result));
+    assert.deepEqual(result.history, { undo: 1, redo: 0 });
+    assert.ok(await f.commands.mutationBlocked());
+    assert.equal(await f.read(), source);
+    const path = join(f.state, hash(f.root), "pending.json");
+    const record = JSON.parse(await readFile(path, "utf8"));
+    assert.equal(record.change, result.transaction);
+    record.pid = 2147483647;
+    await writeFile(path, JSON.stringify(record));
+    const bytes = external ? source + "// third version" : source;
+    if (external) await writeFile(join(f.root, "main.jsx"), bytes);
+    for (let i = 0; i < 2; i++) {
+      await f.restart(true);
+      const recovered = await f.request(input);
+      assert.equal(
+        recovered.state,
+        external ? "uncertain" : "saved-unverified",
+      );
+      assert.deepEqual(
+        recovered.history,
+        external ? { undo: 1, redo: 0 } : { undo: 0, redo: 1 },
+      );
+      assert.equal(await f.read(), bytes);
+      assert.equal(await f.commands.mutationBlocked(), external);
+      if (!external)
+        assert.equal(recovered.receipt.transaction, result.transaction);
+    }
+  }
+});
+
+test("M10 a missing prior receipt blocks a new write even with exact source bytes", async (t) => {
+  const { f, save } = await approved09(t, false);
+  const first = await save(),
+    bytes = await f.read();
+  const path = join(
+    f.state,
+    hash(f.root),
+    first.receipt.transaction + "-saved.json",
+  );
+  const b = await f.begin();
+  await f.request({
+    action: "update",
+    command: b.command,
+    sequence: 1,
+    value: 23,
+  });
+  await rename(path, path + ".missing");
+  const result = await f.request({
+    action: "commit",
+    command: b.command,
+    sequence: 1,
+  });
+  assert.equal(result.error.code, "RECOVERY_REQUIRED", JSON.stringify(result));
+  assert.deepEqual(result.history, { undo: 1, redo: 0 });
+  assert.equal(await f.read(), bytes);
+  await rename(path + ".missing", path);
+  await f.restart(true);
+  assert.deepEqual((await f.request({ action: "history" })).history, {
+    undo: 1,
+    redo: 0,
+  });
+});
+
+test("M10 older reviewed receipts are readable without inventing history and inconsistent version 4 pairs block recovery",async t=>{
+  for(const legacy of [true,false]){
+    const {f,save}=await approved09(t);
+    const saved=await save(),bytes=await f.read();
+    const file=join(f.state,hash(f.root),saved.receipt.transaction+"-saved.json");
+    const record=JSON.parse(await readFile(file,"utf8"));
+    assert.equal(record.version,4);
+    if(legacy){record.version=3;delete record.liveCommand}
+    else record.liveCommand.binding.siteAfter=uuid();
+    const {pid,checksum,...data}=record;
+    record.checksum=hash(JSON.stringify(data));
+    await writeFile(file,JSON.stringify(record));
+    await f.restart(true);
+    if(legacy){
+      assert.deepEqual((await save()).receipt,saved.receipt);
+      assert.equal((await f.request({action:"undo",command:uuid()})).error.code,"HISTORY_EMPTY");
+      assert.equal(await f.commands.mutationBlocked(),false);
+    }else{
+      assert.equal(await f.commands.mutationBlocked(),true);
+      await assert.rejects(f.request({action:"history"}),/RECOVERY_REQUIRED/);
+    }
+    assert.equal(await f.read(),bytes);
   }
 });
