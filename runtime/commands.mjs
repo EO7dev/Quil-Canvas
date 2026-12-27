@@ -126,18 +126,19 @@ function fail(code) {
 function throwFault(code, command) {
   throw Object.assign(Error(code), { fault: fault({ reason: code }, command) });
 }
-function proofValue(input, instance, property = "padding") {
+function proofValue(input, instance, property = "padding", allowScenario = false) {
   const parsed = visualPreflightSchema.shape.proof.safeParse(input);
   if (!parsed.success || parsed.data.instance !== instance ||
       !matchesCommandProperty(parsed.data, property)) fail("UNVERIFIED");
   const proof = parsed.data;
+  if (proof.activation && (!allowScenario || proof.activation.activation < 1))
+    fail("UNSUPPORTED");
   if(isSpacingProperty(property)&&(proof.spacingMode!=="horizontal-ltr"||(isGap(property)&&!proof.gapOwner)))fail("UNVERIFIED");
   if(appearance.isTyped(property)){
-    if(proof.activation||proof.interactionPreview||!appearance.validCommandValue(property,proof.current))fail("UNSUPPORTED");
+    if(proof.interactionPreview||!appearance.validCommandValue(property,proof.current))fail("UNSUPPORTED");
     return {proof,value:proof.current};
   }
   if (
-    proof.activation ||
     proof.interactionPreview ||
     !/^(?:0|[1-9]\d*)px$/.test(proof.current)
   )
@@ -191,6 +192,7 @@ export function commandSession({
   valid,
   requireControls = false,
   cases = () => [],
+  authorizeCase,
   now = Date.now,
 }) {
   const capabilities = new Map(),
@@ -373,6 +375,7 @@ export function commandSession({
         event.after !== (undo ? original.before : original.after) ||
         !same(patch, metadata.patch) ||
         metadata.scope !== m.scope ||
+        !same(metadata.binding.scenario, m.binding.scenario) ||
         metadata.binding.owner !== m.binding.owner ||
         metadata.binding.siteBefore !==
           (undo ? m.binding.siteAfter : m.binding.siteBefore) ||
@@ -556,7 +559,7 @@ export function commandSession({
     }
   }
   async function dependencies(lease, list) {
-    const names = new Map(
+    const names = lease.pathFor ? { get: lease.pathFor } : new Map(
       lease.authored.map((name) => [lease.resolve(name).file, name]),
     );
     const result = [];
@@ -564,19 +567,39 @@ export function commandSession({
       const path = names.get(item.file);
       if (!path || lease.resolve(path).revision !== item.revision)
         fail("STALE_REVISION");
-      await lease.verifyFile(path);
       result.push({ path, revision: item.revision });
     }
-    if (!lease.inputsCurrent()) fail("STALE_REVISION");
+    await verifySources(lease, result);
     return result.sort((a, b) => a.path.localeCompare(b.path));
   }
   async function verifySources(lease, list) {
+    const paths = new Set();
     for (const item of list) {
       if (lease.resolve(item.path).revision !== item.revision)
         fail("STALE_REVISION");
-      await lease.verifyFile(item.path);
+      paths.add(item.path);
+    }
+    // Keep fresh byte checks on every update. Drain the batch before
+    // propagating failure so no verification outlives the operation.
+    const unique = [...paths];
+    for (let i = 0; i < unique.length; i += 8) {
+      const results = await Promise.allSettled(
+        unique.slice(i, i + 8).map(async path => lease.verifyFile(path)),
+      );
+      for (const r of results) if (r.status === "rejected") throw r.reason;
     }
     if (!lease.inputsCurrent()) fail("STALE_REVISION");
+  }
+  // A guest activation alone never grants source access. Reopen the registry
+  // and verify its declared files independently of the mounted module list.
+  async function checkCase(proof, route) {
+    const activation = proof.activation;
+    if (!activation) return;
+    if (!authorizeCase || !route) fail("UNSUPPORTED");
+    const current = await authorizeCase(activation.id);
+    if (!current?.kind || current.stale || current.id !== activation.id ||
+        current.version !== activation.version || current.route !== route)
+      fail("STALE_TARGET");
   }
   async function assessment(session, instance, property, value, expected) {
     const parsed = visualPreflightSchema.safeParse(
@@ -593,6 +616,7 @@ export function commandSession({
       fail("UNVERIFIED");
     const data = parsed.data;
     if (expected && !same(data.proof, expected)) fail("STALE_TARGET");
+    await checkCase(data.proof, data.controls?.route);
     const refusal = layoutWriteRefusal(
       data.report,
       data.proof,
@@ -638,6 +662,7 @@ export function commandSession({
     }
     return {
       owner: plan.owner,
+      ...(proof.activation ? { scenario: { id: proof.activation.id, version: proof.activation.version } } : {}),
       siteBefore: plan.siteBefore,
       siteAfter: plan.siteAfter,
       tag: plan.tag,
@@ -1011,6 +1036,7 @@ export function commandSession({
                   lease.resolve(plan.path).file !== plan.file ||
                   sourceText(lease,plan.path)!==plan.before) fail("STALE_REVISION");
               await verifySources(lease,meta.dependencies);
+              await checkCase(candidate.proof, operation.controls?.route);
             });
             assertLive(operation);
             operation.persistenceEntered = true;
@@ -1051,6 +1077,7 @@ export function commandSession({
       await capture(session, input.instance, input.property),
       input.instance,
       input.property,
+      !!authorizeCase,
     );
     const checked = await assessment(
       session,
@@ -1080,6 +1107,7 @@ export function commandSession({
       property: input.property,
       value,
       options,
+      route: checked.controls?.route,
       dependencies: deps,
       generation: lease.catalog.generation,
     });
@@ -1102,6 +1130,7 @@ export function commandSession({
       cap.expires <= now() ||
       cap.project !== operation.project ||
       cap.session !== operation.session ||
+      input.sharedState !== (input.scope === "global" ? cap.proof.activation?.id : undefined) ||
       !cap.options.has(input.scope)
     )
       fail("STALE_TARGET");
@@ -1112,11 +1141,13 @@ export function commandSession({
     operation.scope = input.scope;
     operation.proof = cap.proof;
     operation.dependencies = cap.dependencies;
+    operation.route = cap.route;
     operation.generation = cap.generation;
     operation.plan = cap.options.get(input.scope);
     const lease = await changes.refreshedLease();
     if (lease.catalog.generation !== cap.generation) fail("STALE_REVISION");
     await verifySources(lease, cap.dependencies);
+    await checkCase(cap.proof, cap.route);
     assertLive(operation);
     operation.draft = true;
     const reply = await preview(operation.session, {
@@ -1125,7 +1156,7 @@ export function commandSession({
       instance: operation.instance,
       property: operation.property,
     });
-    const { proof, value } = proofValue(reply?.proof, operation.instance, operation.property);
+    const { proof, value } = proofValue(reply?.proof, operation.instance, operation.property, !!authorizeCase);
     if (
       (reply.property ?? "padding") !== operation.property ||
       reply.action !== "begin" ||
@@ -1150,9 +1181,11 @@ export function commandSession({
       fail("STALE_TARGET");
     if (input.sequence === operation.sequence) return result(operation);
     const lease = await changes.refreshedLease();
-    if (lease.catalog.generation !== operation.generation)
+    if ((lease.generation ?? lease.catalog.generation) !== operation.generation)
       fail("STALE_REVISION");
     await verifySources(lease, operation.dependencies);
+    await checkCase(operation.proof, operation.route);
+    assertLive(operation);
     const plan = visualSourcePlan(
       lease,
       sourceInput(operation.proof, operation.property, input.value),
@@ -1196,7 +1229,7 @@ export function commandSession({
       command: operation.command,
       sequence: operation.sequence,
     });
-    const { proof, value } = proofValue(reply?.proof, operation.instance, operation.property);
+    const { proof, value } = proofValue(reply?.proof, operation.instance, operation.property, !!authorizeCase);
     if (
       reply.action !== "finish" ||
       reply.command !== operation.command ||
@@ -1218,9 +1251,11 @@ export function commandSession({
       return result(operation);
     }
     const lease = await changes.refreshedLease();
-    if (lease.catalog.generation !== operation.generation)
+    if ((lease.generation ?? lease.catalog.generation) !== operation.generation)
       fail("STALE_REVISION");
     await verifySources(lease, operation.dependencies);
+    await checkCase(operation.proof, operation.route);
+    assertLive(operation);
     const plan = visualSourcePlan(
       lease,
       sourceInput(proof, operation.property, operation.value),
@@ -1255,7 +1290,7 @@ export function commandSession({
     await visual(
       lease,
       operation.session,
-      { ...request, commit: { ticket: ready.ticket, scope: operation.scope } },
+      { ...request, commit: { ticket: ready.ticket, scope: operation.scope, ...(proof.activation && operation.scope==="global" ? {sharedState:proof.activation.id} : {}) } },
       cases(),
       writer,
       read,
@@ -1400,6 +1435,7 @@ export function commandSession({
           await capture(operation.session, operation.instance, operation.property),
           operation.instance,
           operation.property,
+          !!b.scenario,
         ));
       } catch (error) {
         if (transient(error) && (await waitForOwnRender())) continue;
@@ -1420,6 +1456,7 @@ export function commandSession({
       assertLive(operation);
       if (restored && !same(restored.proof, proof)) fail("STALE_TARGET");
       if (
+        same(b.scenario, proof.activation ? {id:proof.activation.id,version:proof.activation.version} : undefined) &&
         value === history.value &&
         same(proof.target, history.target) &&
         same(proof.parent, history.parent) &&

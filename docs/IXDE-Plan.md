@@ -12,6 +12,10 @@ Designers craft how the real software looks, feels and responds. Engineers own b
 
 **Competitive baseline:** code-backed generation, visual changes, existing design-system reuse and agent collaboration are already advertised by [Onlook](https://onlook.ai/) and [Figma Make](https://www.figma.com/make/); [Storybook](https://storybook.js.org/docs/writing-tests/interaction-testing/) already supports reproducible component interaction tests. These are public product descriptions, not independently verified competitive benchmarks. Quil's proposed wedge is the combination of precise edits, designable real states and transitions, and safe review in one workflow. Validate willingness to switch and pay; do not infer it from feature comparisons.
 
+## Local connector delivery
+
+Use [Quil Connect C01–C09](Connect-Plan.md) for npm distribution. The centrally deployed editor pairs to a user-started, project-scoped process. Project inspection and editing remain usable without an agent. Claude Code can join the same process via an optional project-local MCP registration. Agent-created files remain external changes. Native installers, automatic binary updates and agent-driven installation are deferred.
+
 ## 1A. Hybrid delivery decision
 
 Use [hybrid editing](Hybrid-Editing.md) across the existing ten modules. Quil owns reversible visual drafts, scope, protected decisions, review and measured outcomes. Prefer direct native edits. A connected coding agent can propose a change for unfamiliar patterns or prepare larger features in a separately reviewed workspace. Show what can be previewed, how it will be applied and what can be checked. Do not promise that every selectable element can be changed.

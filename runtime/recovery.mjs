@@ -329,7 +329,8 @@ export function recoverBeforeDiscovery(
     return { outcome: error.reason === "BUSY" ? "busy" : "uncertain" };
   }
 }
-export function journal(root, state) {
+const receiptCaches = new WeakMap();
+export function journal(root, state, owner = {}) {
   const dir = join(state, hash(root));
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const stat = lstatSync(dir, { bigint: true });
@@ -360,17 +361,45 @@ export function journal(root, state) {
     )
       failed();
   }
-  function load(file) {
+  let cache = receiptCaches.get(owner);
+  if (!cache || cache.root !== root || cache.dir !== dir) {
+    cache = { root, dir, records: new Map(), bytes: 0 };
+    receiptCaches.set(owner, cache);
+  }
+  function load(file, completed = false) {
     try {
       ensure();
       const data = read(file, max, "RECOVERY_REQUIRED");
-      const e = parseEntry(data.bytes.toString("utf8"), root);
+      // Always re-open and hash the actual file. Only reuse successful
+      // decoding of identical completed receipts, never a pending recovery.
+      const cached = completed && cache.records.get(file);
+      const hit = cached && cached.revision === data.revision;
+      if (hit && cached.summary.version && cached.summary.workspace !== rootKey(root)) failed();
+      const e = hit ? structuredClone(cached.summary)
+        : parseEntry(data.bytes.toString("utf8"), root);
       if (
         e.version &&
         process.platform !== "win32" &&
         (data.identity.mode & 63 || data.identity.uid !== process.getuid())
       )
         failed();
+      if (completed && !hit) {
+        const summary = withoutSource(e);
+        const size = Buffer.byteLength(JSON.stringify(summary));
+        if (cached) {
+          cache.bytes -= cached.size;
+          cache.records.delete(file);
+        }
+        if (size <= 8 * 1024 * 1024) {
+          while (cache.bytes + size > 8 * 1024 * 1024 || cache.records.size >= 4096) {
+            const first = cache.records.keys().next().value;
+            cache.bytes -= cache.records.get(first).size;
+            cache.records.delete(first);
+          }
+          cache.records.set(file, {revision: data.revision, summary: structuredClone(summary), size});
+          cache.bytes += size;
+        }
+      }
       return e;
     } catch {
       failed();
@@ -675,7 +704,7 @@ export function journal(root, state) {
     const seen = new Set();
     for (const name of names) {
       if (!/^[0-9a-f-]{36}-(saved|unchanged)\.json$/.test(name)) failed();
-      const e = load(join(dir, name)),
+      const e = load(join(dir, name), true),
         outcome = name.endsWith("-saved.json") ? "saved" : "unchanged";
       if (
         name !== e.change + "-" + outcome + ".json" ||

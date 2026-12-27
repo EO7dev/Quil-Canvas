@@ -61,7 +61,7 @@ export function openSources(
     );
   }
   if (lease && (!lease.valid() || lease.root !== directory)) return outside();
-  const project = lease?.catalog.id ?? (randomUUID() as ProjectId);
+  const project = lease?.projectId ?? lease?.catalog.id ?? (randomUUID() as ProjectId);
   function load(name: string, build = false): Source {
     if (
       !name ||

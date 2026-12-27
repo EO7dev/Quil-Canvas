@@ -303,7 +303,7 @@ function createCommandPreview(inspection, live) {
     if (!selector) return fail("UNSUPPORTED");
     const proof = inspection.commandProof(payload.instance, property);
     if (proof.error) return proof;
-    if (proof.value.activation || proof.value.interactionPreview)
+    if (proof.value.interactionPreview)
       return fail("UNSUPPORTED");
     const text=appearance.isText(property)?base.visual:null;
     if(appearance.isText(property)&&(!text||text.textNode.parentNode!==node||text.value!==base.value))return fail("UNVERIFIED");

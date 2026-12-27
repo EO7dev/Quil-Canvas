@@ -1,3 +1,4 @@
+import { traverseFast } from "@babel/types";
 // A plan targets one authored JSX slot. Scope narrowing requires a concrete
 // render path. Never persist a DOM position, generated CSS class or route guess.
 import { modulePatch } from "./module-edit.mjs";
@@ -167,7 +168,7 @@ const request = z.strictObject({
   value: commandValueSchema.optional(),
   strategy: z.enum(["fixed","relative","fill","hug","auto"]).optional(),
   commit: z
-    .strictObject({ ticket: id, scope: z.enum(["instance", "page", "global"]) })
+    .strictObject({ ticket: id, scope: z.enum(["instance", "page", "global"]), sharedState:z.string().min(1).max(64).optional() })
     .optional(),
 });
 const stale = () =>
@@ -183,14 +184,41 @@ function ast(source) {
     plugins: ["jsx", ...(/\.tsx?$/.test(source.file) ? ["typescript"] : [])],
   });
 }
+// Read-only NodePaths for recently inspected revisions. A revision alone
+// cannot establish that the caller supplied the corresponding source.
+const lookups = new Map();
+let retained = 0;
 export function locate(source, site) {
+  const key = JSON.stringify([source.file, source.revision]);
+  const prior = lookups.get(key);
+  if (prior && prior.text === source.text) {
+    lookups.delete(key);
+    lookups.set(key, prior);
+    return prior.paths.get(site) ?? stale();
+  }
   let found;
+  const paths = new Map();
   walk(ast(source), {
     JSXOpeningElement(path) {
-      if (marker(source, path.node.start) === site) found = path;
+      const id = marker(source, path.node.start);
+      if (id === site) found = path;
+      if (paths.size <= 5000) paths.set(id, path);
     },
   });
   if (!found) stale();
+  if (paths.size <= 5000 && source.text.length <= 131072) {
+    if (prior) {
+      lookups.delete(key);
+      retained -= prior.text.length;
+    }
+    lookups.set(key, { text: source.text, paths });
+    retained += source.text.length;
+    while (retained > 196608 || lookups.size > 4) {
+      const oldest = lookups.keys().next().value;
+      retained -= lookups.get(oldest).text.length;
+      lookups.delete(oldest);
+    }
+  }
   return found;
 }
 const attr = (node, name) => node.attributes.find((a) => a.name?.name === name);
@@ -578,7 +606,25 @@ function externalCall(path, sheet) {
 // value. Preserve native JSXText syntax, including the original entity bytes
 // on cancellation/no-op and exact inverses. No prop, class or nested markup
 // is modified. Reject generated/conditional/repeated target syntax.
-function literalTextChild(path,source) {
+// A registered fixture alone says nothing about ownership. Narrow only
+// direct JSX returned by an exact discriminator guard in this function.
+function stateBranch(path, id) {
+  if (!id) return false;
+  let node = path.parentPath;
+  while (node?.isJSXElement()) node = node.parentPath;
+  if (!node?.isReturnStatement()) return false;
+  if (node.parentPath.isBlockStatement()) node = node.parentPath;
+  const guard = node.parentPath;
+  if (!guard?.isIfStatement() || node.key !== "consequent") return false;
+  const test = guard.node.test;
+  if (test.type !== "BinaryExpression" || test.operator !== "===" ||
+      test.left.type !== "Identifier" || test.right.type !== "StringLiteral" ||
+      test.right.value !== id) return false;
+  const binding = guard.scope.getBinding(test.left.name);
+  return binding?.kind === "param" && binding.constant &&
+    binding.scope.path === guard.getFunctionParent();
+}
+function literalTextChild(path,source,scenario) {
   if(!path||!path.isJSXOpeningElement()||!safe(path.node)||!appearance.textTag(path.node.name.name))return null;
   const element=path.parentPath;
   if(!element.isJSXElement()||element.node.children.length!==1)return null;
@@ -595,6 +641,7 @@ function literalTextChild(path,source) {
     if(fn.node.async||fn.node.generator||!direct&&!variable)return null;
   }
   for(let p=element;p&&p!==fn;p=p.parentPath){
+    if(p.isIfStatement()&&stateBranch(path,scenario)&&p===element.findParent(x=>x.isIfStatement()))continue;
     if(p.isJSXExpressionContainer()||p.isConditionalExpression()||p.isLogicalExpression()||p.isLoop()||p.isIfStatement()||p.isSwitchStatement()||p.isTryStatement())return null;
     if(p.isJSXElement()){
       const opening=p.node.openingElement;
@@ -611,8 +658,8 @@ function choices(lease, project, proof, property, value, context, intent, unchan
   if(!fixed&&proof.external&&!proof.styles.sheet)unsupported();
   const key = fields[property];
   const visual=appearance.isAppearance(property),textEdit=appearance.isText(property);
-  if(textEdit&&(context.kind!=="base"||proof.activation||proof.interactionPreview||proof.external||proof.count!==1||!matchesCommandProperty(proof,property)||!appearance.validText(proof.current)))unsupported();
-  if(visual&&(proof.external||context.kind!=="base"||proof.activation||proof.interactionPreview||!matchesCommandProperty(proof,property)||!appearance.validAppearance(property,proof.current)))unsupported();
+  if(textEdit&&(context.kind!=="base"||proof.interactionPreview||proof.external||proof.count!==1||!matchesCommandProperty(proof,property)||!appearance.validText(proof.current)))unsupported();
+  if(visual&&(proof.external||context.kind!=="base"||proof.interactionPreview||!matchesCommandProperty(proof,property)||!appearance.validAppearance(property,proof.current)))unsupported();
   const [owner, parent = owner] = project.sources;
   const anchor = locate(owner, proof.target.site);
   if (
@@ -648,7 +695,7 @@ function choices(lease, project, proof, property, value, context, intent, unchan
     }));
     const text = applySpans(source.text,spans);
     if (text === source.text && !unchanged) return;
-    if (!source.file.endsWith(".css")) ast({ ...source, text });
+    const parsed = (source.file.endsWith(".css") || (textEdit && source === owner)) ? undefined : ast({ ...source, text });
     // All supported rewrites preserve JSX opening order. Recompute the
     // marker against the new revision before saving. No DOM index is reused.
     let site = proof.target.site;
@@ -659,14 +706,37 @@ function choices(lease, project, proof, property, value, context, intent, unchan
         .filter((p) => p.end <= start)
         .reduce((n, p) => n + p.replacement.length - (p.end - p.start), 0);
       site = marker(next, start + offset);
-      const located=locate(next, site);
-      if(textEdit&&literalTextChild(located,next)?.child.value!==value)refuse("INVALID_PATCH","The proposed text did not parse as the exact literal copy.");
+      // The new marker is derived from this exact offset. Avoid building
+      // scopes and hashing every JSX site for each transient pointer value.
+      if (textEdit) {
+        if (literalTextChild(locate(next, site),next,proof.activation?.id)?.child.value !== value)
+          refuse("INVALID_PATCH","The proposed text did not parse as the exact literal copy.");
+      } else {
+        let opening;
+        traverseFast(parsed, node => {
+          if (node.type === "JSXOpeningElement" && node.start === start + offset)
+            opening = node;
+        });
+        if (!opening) stale();
+      }
+    }
+    if (proof.activation) {
+      const isolated = source === owner && proof.count === 1 && !proof.external &&
+        !proof.compiled && !proof.styles.sheet && !pageIndices &&
+        stateBranch(path, proof.activation.id) &&
+        spans.every(s=>s.start>=path.node.start && s.end<=path.parentPath.node.end);
+      // Never offer an instance/page edit as isolated based on DOM counts.
+      if (isolated) scope = "instance";
+      else if (scope !== "global") {
+        if (scope !== "instance" || !root(path,owner) || source !== owner || options.has("global")) return;
+        scope = "global";
+      }
     }
     options.set(scope, { source, text, site, pageIndices });
   }
   if(textEdit){
     if(path.node.name.name!==proof.tag||proof.siblings!==1)return options;
-    const literal=literalTextChild(path,owner);
+    const literal=literalTextChild(path,owner,proof.activation?.id);
     if(!literal||literal.child.value!==proof.current)return options;
     const replacement=value===proof.current?literal.raw:appearance.escapeText(value);
     if(replacement===null)return options;
@@ -865,7 +935,7 @@ export function visualSourcePlan(lease, input) {
   if (proof.property !== undefined && proof.property !== property) stale();
   const intent = sizingIntent(property, value, strategy);
   if (!intent) refuse("INVALID_INPUT", "Choose a supported size.");
-  const names = new Map(lease.authored.map((name) => [lease.resolve(name).file, name]));
+  const names = lease.pathFor ? { get: lease.pathFor } : new Map(lease.authored.map((name) => [lease.resolve(name).file, name]));
   const refs = [proof.target, proof.parent, proof.styles.sheet, proof.compiled]
     .filter((item) => item?.file);
   const files = [];
@@ -970,7 +1040,7 @@ export function visualSession(now) {
       )
     )
       stale();
-    const names = new Map(
+    const names = lease.pathFor ? { get: lease.pathFor } : new Map(
       lease.authored.map((n) => [lease.resolve(n).file, n]),
     );
     const files = [
@@ -1044,6 +1114,7 @@ export function visualSession(now) {
           scopes:[...options.keys()], until: now() + 30000 });
         return { status: "ready", ticket, scopes: [...options.keys()],layoutPreview:assessment.report };
       }
+      if (commit.sharedState !== (commit.scope==="global" ? proof.activation?.id : undefined)) unsupported();
       const patch = options.get(commit.scope);
       if (!patch||!grant.scopes.includes(commit.scope)) unsupported();
       const { source, text } = patch;

@@ -47,6 +47,7 @@ export async function startLocal(
   folder,
   {
     studio,
+    connector,
     now = Date.now,
     registry = createRegistry(),
     writes = false,
@@ -63,8 +64,9 @@ export async function startLocal(
   if (hybrid && writes) throw Error("Hybrid proposals require a read-only agent");
   const map = mappingSession(now);
   const visual = visualSession(now);
-  const pinned = await authorize(folder);
-  const html = await readFile(new URL("../dist/index.html", import.meta.url));
+  const pinned = connector?.root ?? await authorize(folder);
+  if (connector) await checkRoot(pinned);
+  const html = studio ? undefined : await readFile(new URL("../dist/index.html", import.meta.url));
   let cursor = 0,
     project = null;
 
@@ -105,7 +107,7 @@ export async function startLocal(
         } finally {
           token = undefined;
           agent?.reset();
-          await app.close().finally(() => session.close());
+          await app.close().finally(() => session.close()).finally(() => connector?.closed());
         }
       })();
     }
@@ -140,6 +142,7 @@ export async function startLocal(
       return send(400);
     const args = await body(req);
     if (!args) return send(400);
+    if (connector && h["x-quil-version"] !== "0.12") return send(400);
     if (args[0]==="hybrid" && (!hybrid || h["x-quil-version"]!=="0.12" || args.length!==3 ||
       typeof args[1]!=="string" || typeof args[2]!=="string")) return send(400);
     if (args[0] === "command" && h["x-quil-version"] !== "0.12") return send(400);
@@ -149,7 +152,7 @@ export async function startLocal(
     if (closing && args[0] !== "inspection") return send(401);
     if (args[0] === "pair") {
       if (
-        args.length !== 1 ||
+        (connector ? args.length !== 2 || args[1] !== "connect-v1" : args.length !== 1) ||
         !pairing ||
         h.authorization !== "Bearer " + pairing
       )
@@ -158,7 +161,7 @@ export async function startLocal(
       pairing = undefined;
       deadline = now() + 15 * minute;
       applyEnabled = hybrid && h["x-quil-version"] === "0.12";
-      return send(200, {token, ...(applyEnabled ?
+      return send(200, {token, ...(connector ? {connector: {protocol:"connect-v1", version:connector.version}} : {}), ...(applyEnabled ?
         {hybrid:"proposal-only-v1",hybridApply:"reviewed-apply-v1"} : {})});
     }
     if (!token || h.authorization !== "Bearer " + token) return send(401);
@@ -413,12 +416,16 @@ export async function startLocal(
         nextAction:"Refresh the project after the command finishes.",retryable:true,
       }});
     }
-    if (healthCheck && ["stop", "visual", "authorize_case"].includes(args[0])) {
+    if (healthCheck && ["stop", "visual", "authorize_case", "authorize_artboard"].includes(args[0])) {
       await healthCheck.promise;
       if (closing || now() >= deadline) return send(401);
     }
+    // A comparison board reads a permit for its private guest. Loading it
+    // must never revoke a draft or authorize a change in the primary frame.
+    const boardRead = args[0] === "authorize_artboard";
+    if (boardRead && (h["x-quil-version"] !== "0.12" || args.length !== 3)) return send(400);
     if (["visual","authorize_case","stop"].includes(args[0])) drafts?.reset();
-    const commandBlocked = ["visual", "authorize_case"].includes(args[0]) &&
+    const commandBlocked = ["visual", "authorize_case", "authorize_artboard"].includes(args[0]) &&
       await commands.mutationBlocked();
     if (closing) return send(401);
     if (pending || commandBlocked)
@@ -477,6 +484,13 @@ export async function startLocal(
               };
               if(!valid())throw Object.assign(Error(),{reason:"STALE_TARGET"});
               const evidence=await agent.inspections.ask(args[1],"visual_preflight",instance,undefined,undefined,layout);
+              if (evidence?.proof?.activation) {
+                const activation = evidence.proof.activation;
+                const record = await agent.authorizeCase(activation.id);
+                if (!record?.kind || record.stale || record.id !== activation.id ||
+                    record.version !== activation.version || record.route !== evidence.controls?.route)
+                  throw Object.assign(Error(),{reason:"STALE_TARGET"});
+              }
               if(!valid())throw Object.assign(Error(),{reason:"STALE_TARGET"});
               return evidence;
             },
@@ -502,7 +516,7 @@ export async function startLocal(
         }
       } else if (
         args.length === 3 &&
-        args[0] === "authorize_case" &&
+        (args[0] === "authorize_case" || boardRead) &&
         typeof args[2] === "string"
       ) {
         const current = app.snapshot(session.selected());
@@ -647,7 +661,7 @@ export async function startLocal(
   };
   commands = commandSession({
     requireControls:true,
-    changes:agent.changes,visual,now,cases:()=>agent.cases(),
+    changes:agent.changes,visual,now,cases:()=>agent.cases(),authorizeCase:id=>agent.authorizeCase(id),
     valid:validCommand,
     selection:runtime=>query(runtime,"get_selection"),
     capture:(runtime,instance,property)=>query(runtime,"command_capture",instance,property?{property}:undefined),
@@ -695,7 +709,7 @@ export async function startLocal(
         pending = false;
       }
     },
-    url: origin + "/#quil=" + port + "." + pairing,
+    url: origin + "/#quil=" + port + "." + pairing + (connector ? "&connect=1" : ""),
     async stop() {
       try { await close(); }
       finally {
@@ -703,6 +717,7 @@ export async function startLocal(
         server.closeAllConnections();
         await stopped;
       }
+      return {ok:true};
     },
   };
 }

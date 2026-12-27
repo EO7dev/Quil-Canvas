@@ -574,11 +574,11 @@ export interface RenderCheck {
 }
 export type VisualResult = {status:"ready";ticket:string;scopes:EditScope[];assessment?:LayoutAssessment;layoutPreview:LayoutProbeReport}|{status:"saved";undo:string;check?:RenderCheck}|{status:"undone"};
 export type StyleContext = {kind:"base"|"hover"|"focus"|"focus-visible"|"active"|"disabled"} | {kind:"media";edge:"min"|"max";px:number};
-export type VisualRequest = {context?:StyleContext;instance:string;property:SizeProperty;value?:number;strategy?:SizingStrategy;commit?:{ticket:string;scope:EditScope}};
+export type VisualRequest = {context?:StyleContext;instance:string;property:SizeProperty;value?:number;strategy?:SizingStrategy;commit?:{ticket:string;scope:EditScope;sharedState?:string}};
 // M06 imported-app adapter. Values are intent; only the host resolves source.
 export type LiveCommandRequest =
   | {action:"capabilities";instance:string;property:CommandProperty;context?:{kind:"base"}}
-  | {action:"begin";command:string;capability:string;scope:EditScope}
+  | {action:"begin";command:string;capability:string;scope:EditScope;sharedState?:string}
   | {action:"update";command:string;sequence:number;value:CommandValue}
   | {action:"commit";command:string;sequence:number}
   | {action:"cancel"|"status"|"verifyAgain"|"undo"|"redo";command:string}
@@ -627,12 +627,14 @@ export type StudioRequest =
   | ["visual", SessionId, string]
   | ["mapping", SessionId, string]
   | ["authorize_case", SessionId, string]
+  | ["authorize_artboard", SessionId, string]
   | ["inspection", SessionId, string]
   | ["evidence", SessionId, string]
   | ["frame", SessionId, string]
   | ["review", ProjectId, string] | ["launch", ProjectId, Id<"launch-grant">]
   | ["attach", ProjectId, string] | ["recover", ProjectId] | ["status", SessionId] | ["stop", SessionId]
-  | ["pair"] | ["changes"] | ["choose"] | ["close"]
+  | ["pair"]
+  | ["pair", "connect-v1"] | ["changes"] | ["choose"] | ["close"]
   | ["select", ProjectId, Manager | null] | ["rescan", ProjectId];
 export interface StudioChange {
   readonly preview: ProjectId | null;
@@ -689,7 +691,7 @@ export interface StudioRuntime {
   command?(session:SessionId,payload:string):Task<LiveCommandResult>;
   visual?(session:SessionId,payload:string):Task<VisualResult>;
   mapping?(session:SessionId,payload:string):Task<MappingTrace>;
-  authorizeCase?(session: SessionId, id: string): Task<string>;
+  authorizeCase?(session: SessionId, id: string, target?: "artboard"): Task<string>;
   inspection?(session: SessionId, payload: string): Task<InspectionQuery | null>;
   evidence?(session: SessionId, value: string): Task<void>;
   report?(session: SessionId, state: string): Task<void>;

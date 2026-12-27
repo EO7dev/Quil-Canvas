@@ -155,7 +155,7 @@ function ChangeSize({
           kind === "media" ? { kind, edge, px: Number(limit) } : { kind },
         value: numeric?Number(draft):undefined,
         strategy: dimension&&strategy!=="existing"?strategy:undefined,
-        commit: scope && plan ? { scope, ticket: plan.ticket } : undefined,
+        commit: scope && plan ? { scope, ticket: plan.ticket, ...(scope==="global" && value.context.scenario ? {sharedState:value.context.scenario} : {}) } : undefined,
       });
       if (result.ok && result.value.status === "ready") setPlan(result.value);
       else {
@@ -168,6 +168,7 @@ function ChangeSize({
   }
   return (
     <section className="visual-size" aria-label="Change size">
+      {value.context.scenario && <small>Only this state edits a guarded branch. Shared edits can affect other states and routes.</small>}
       <div>
         <select
           aria-label="Size property"
@@ -321,9 +322,9 @@ function ChangeSize({
               <button
                 key={s}
                 disabled={busy || saving || mismatch}
-                onClick={() => void run(s)}
+                onClick={() => { if (allowScope(value.context.scenario,s)) void run(s); }}
               >
-                {labels[s]}
+                {value.context.scenario ? stateLabel(s) : labels[s]}
               </button>
             ))}
           {plan.layoutPreview?.assessment && (
@@ -465,7 +466,14 @@ function PaddingScrubber({ padding, axis = "x", scale = 1, style, canvas = false
   );
 }
 
-export function LivePadding({ padding }: { padding: LivePaddingController }) {
+function stateLabel(scope: EditScope) {
+  return scope === "instance" ? "Only this state" : "Edit shared source";
+}
+function allowScope(scenario: unknown, scope: EditScope) {
+  return !scenario || scope === "instance" ||
+    window.confirm("This source is shared. Editing it can change Default and other states or routes. Continue with a shared edit?");
+}
+export function LivePadding({ padding, scenario }: { padding: LivePaddingController; scenario?: string | null }) {
   if (!padding.visible) return null;
   const result = padding.result;
   const persisting = padding.recoverable || ["commit", "undo", "redo"].includes(padding.pending ?? "");
@@ -485,13 +493,13 @@ export function LivePadding({ padding }: { padding: LivePaddingController }) {
       {padding.available && (
         <div className="live-padding-actions">
           {padding.available.scopes.map((scope) => (
-            <button key={scope} disabled={!!padding.pending} onClick={() => void padding.begin(scope)}>{labels[scope]}</button>
+            <button key={scope} disabled={!!padding.pending} onClick={() => { if(allowScope(scenario,scope)) void padding.begin(scope, scope==="global" && scenario ? scenario : undefined); }}>{scenario ? stateLabel(scope) : labels[scope]}</button>
           ))}
         </div>
       )}
       {result?.state === "editing" && (
         <>
-          <small>Applies to {labels[result.scope].toLowerCase()}.</small>
+          <small>Applies to {(scenario ? stateLabel(result.scope) : labels[result.scope]).toLowerCase()}.</small>
           <label className="live-padding-value">
             {capital}
             <input
@@ -653,7 +661,7 @@ export function Inspector({
     <aside className="inspect-panel" aria-label="Properties">
       <h3>Properties</h3>
       {hybrid}
-      <LivePadding padding={padding} />
+      <LivePadding padding={padding} scenario={value?.context.scenario} />
       {!value ? (
         <p>
           {lost

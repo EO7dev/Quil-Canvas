@@ -1,3 +1,4 @@
+import { Artboards, type Board, type BoardEditor } from "./Artboards";
 import { HybridDraft } from "./HybridDraft";
 import { Inspector, LivePadding, Outlines } from "./LiveInspector";
 import { emptySelection } from "../engine/inspection/live";
@@ -14,7 +15,7 @@ import type {
   StudioRuntime,
   Catalog,
 } from "../../contracts/Quil-Engine-Contract";
-import { connectFrame, localRoute, type View } from "../engine/runtime/frame";
+import { connectFrame, type ReloadSlot, localRoute, type View } from "../engine/runtime/frame";
 import { useLivePadding, sizingName, type LivePaddingController } from "./useLivePadding";
 
 export function LivePreview({
@@ -36,15 +37,29 @@ export function LivePreview({
 }) {
   const dialog = useRef<HTMLDialogElement>(null),
     frame = useRef<HTMLIFrameElement>(null);
+  const [boards, setBoards] = useState(false);
+  type Link=ReturnType<typeof connectFrame>;
+  const boardMode=useRef(false);
+  const activeBoard=useRef<{link:Link;board:Board}|null>(null);
+  const [boardSelection,selectBoard]=useState(emptySelection);
+  const [boardError,boardFail]=useState("");
+  const [picking,setPicking]=useState(false);
+  const pickGeneration=useRef(0);
+  // No implicit fallback to the preview while comparing boards. In-flight
+  // replies are also checked against the frame that originally received them.
+  const targetLink=()=>boardMode.current?activeBoard.current?.link??null:bridge.current;
+  const targetRoute=()=>boardMode.current?activeBoard.current?.board.route:lastRoute.current;
   const observed = useRef("unavailable");
   const failedOwnedSession = useRef<string | undefined>(undefined);
+  const continuity = useRef<ReloadSlot>({});
   const bridge = useRef<ReturnType<typeof connectFrame> | null>(null);
   const paddingCurrent = useRef<LivePaddingController | null>(null);
   const historyRestoreGuard = useRef((command: string) =>
     paddingCurrent.current?.canRestoreHistory(command) ?? false);
-  const [selection, setSelection] = useState(emptySelection),
+  const [primarySelection, setSelection] = useState(emptySelection),
     [zoom, setZoom] = useState(1),
     [switching, setSwitching] = useState(false);
+  const selection=boards?boardSelection:primarySelection;
   const [cases, setCases] = useState<RegisteredCase[]>([]),
     [play, setPlay] = useState("idle"),
     [motion, setMotion] = useState("running");
@@ -89,6 +104,7 @@ export function LivePreview({
   const [lastEdit, setLastEdit] = useState<{
     message: string;
     undo?: string;
+    owner?:WeakRef<Link>;
     check?: RenderCheck;
     route?: string;
   }>();
@@ -100,11 +116,12 @@ export function LivePreview({
     const until = Date.now() + 6000;
     const { check, route } = lastEdit;
     async function verify() {
-      const active = bridge.current;
-      const result = await active?.inspection.verifyRender(check!);
+      const active = targetLink();
+      const result = lastEdit?.owner && lastEdit.owner.deref()!==active ? undefined :
+        await active?.inspection.verifyRender(check!);
       if (cancelled) return;
       const state =
-        active === bridge.current && route === lastRoute.current && result?.ok
+        active === targetLink() && (!lastEdit?.owner || active===lastEdit.owner.deref()) && route === targetRoute() && result?.ok
           ? result.value
           : "waiting";
       if (state !== "matched" && Date.now() < until) {
@@ -120,7 +137,7 @@ export function LivePreview({
               ? "Saved · Live value differs"
               : "Saved · Render unverified";
       setLastEdit((old) =>
-        old === lastEdit ? { message, undo: old?.undo } : old,
+        old === lastEdit ? { message, undo: old?.undo, owner: old?.owner } : old,
       );
     }
     void verify();
@@ -142,22 +159,23 @@ export function LivePreview({
         retryable: true,
       },
     } as const;
-    const active = bridge.current;
-    if (!api.visual || !active || saving || padding.locked) return stale;
+    const active = targetLink();
+    if (!api.visual || (!active && !("undo" in input)) || saving || padding.locked) return stale;
     const apply = "undo" in input || !!input.commit;
     if (apply) padding.invalidateHistoryTarget();
-    if (apply) setSaving(true);
+    if (apply) { setSaving(true); boardFail(""); }
     try {
       let payload;
       if ("undo" in input) payload = input;
       else {
+        if (!active) return stale;
         const { instance, ...request } = input;
         const proof = await active.inspection.visual(
           instance,
           request.property,
         );
         if (!proof.ok) return proof;
-        if (active !== bridge.current) return stale;
+        if (active !== targetLink()) return stale;
         payload = { ...request, proof: proof.value };
       }
       const result = await api.visual(server.session, JSON.stringify(payload));
@@ -167,16 +185,16 @@ export function LivePreview({
             ? "Saved · Checking live value"
             : "Saved · Render unverified",
           check: result.value.check,
-          route: lastRoute.current,
+          route: targetRoute(),
+          owner:boardMode.current&&active?new WeakRef(active):undefined,
           undo: result.value.undo,
         });
       else if (result.ok && result.value.status === "undone")
         setLastEdit({ message: "Change undone" });
-      else if (!result.ok && apply)
-        setLastEdit((old) => ({
-          undo: old?.undo,
-          message: result.error.message,
-        }));
+      else if (!result.ok && apply) {
+        if(boardMode.current) boardFail(result.error.message);
+        setLastEdit((old) => ({undo: old?.undo,owner:old?.owner,message:result.error.message}));
+      }
       return result;
     } finally {
       if (apply) setSaving(false);
@@ -185,18 +203,18 @@ export function LivePreview({
   const editing = selection.mode === "edit";
   async function point(x: number, y: number) {
     padding.invalidateHistoryTarget();
-    const active = bridge.current;
+    const active = targetLink();
     if (!active) return;
     const current = await active.current(server.session);
     if (!current.ok) return;
     const hit = await active.inspection.hitTest(current.value, { x, y });
-    if (active === bridge.current && hit.ok)
+    if (active === targetLink() && hit.ok)
       await inspect("select", hit.value?.instance ?? null);
   }
   async function inspect(action: "mode" | "select", id: string | null = null) {
     padding.invalidateHistoryTarget();
     if (!(await padding.beforeChange())) return;
-    const active = bridge.current;
+    const active = targetLink();
     if (!active) return;
     setSwitching(true);
     const result =
@@ -206,7 +224,7 @@ export function LivePreview({
             editing ? "interact" : "edit",
           )
         : await active.inspection.select(id);
-    if (active === bridge.current)
+    if (active === targetLink())
       fail(
         result.ok ? "" : result.error.message + " " + result.error.nextAction,
       );
@@ -225,13 +243,13 @@ export function LivePreview({
           continue;
         }
         if (!res.value) continue;
-        const active = bridge.current;
+        const active = targetLink();
         const reply = await share(active, server.session, res.value, api, historyRestoreGuard.current);
         if (stopped) return;
         await exchange(
           server.session,
           JSON.stringify(
-            active === bridge.current
+            active === targetLink()
               ? reply
               : res.value.tool === "command_verify"
                 ? { request: reply.request, value: "waiting" }
@@ -263,7 +281,7 @@ export function LivePreview({
     [busy, setBusy] = useState(false);
   const scanning = useRef(false),
     lastRoute = useRef("/");
-  async function navigate(path: string) {
+  async function navigate(path: string, boardWidth?: number) {
     if (
       !localRoute(path) ||
       new URL(path, server.origin).origin !== server.origin
@@ -281,6 +299,12 @@ export function LivePreview({
     observed.current = "unavailable";
     bridge.current?.dispose();
     bridge.current = null;
+    if (boardWidth !== undefined) {
+      exitBoards();
+      setWidth(boardWidth);
+      setSelection(emptySelection);
+    }
+    continuity.current = {};
     setRoute(path);
     setInput(path);
     lastRoute.current = path;
@@ -310,9 +334,10 @@ export function LivePreview({
         }
       },
       (next) => {
-        paddingCurrent.current?.observeSelection(next.observation?.target.instance ?? null, next.mode, next.lost, next.intent);
+        if(!boardMode.current)paddingCurrent.current?.observeSelection(next.observation?.target.instance ?? null, next.mode, next.lost, next.intent);
         setSelection(next);
       },
+      continuity.current,
     );
   }
   useEffect(() => {
@@ -469,7 +494,9 @@ export function LivePreview({
     instance: selection.observation?.target.instance ?? null,
     identity: JSON.stringify([
       server.session, selection.observation?.target.instance ?? null,
-      view?.routeInstance ?? null, lastRoute.current, viewportWidth, zoom, editing, status,
+      ...(boards ? ["board",activeBoard.current?.board.route,activeBoard.current?.board.width,
+        activeBoard.current?.board.scenario?.version,boardSelection.intent?.document] :
+        [view?.routeInstance ?? null, lastRoute.current, viewportWidth, zoom]), editing, status,
     ]),
     onSaved: () => setLastEdit(undefined),
   });
@@ -485,6 +512,99 @@ export function LivePreview({
     bridge.current?.invalidate();
     setWidth(next);
   }
+  function release(link:Link|null){
+    if(!link || activeBoard.current?.link!==link)return;
+    ++pickGeneration.current;
+    activeBoard.current=null;
+    padding.invalidateHistoryTarget();
+    selectBoard(emptySelection);
+    setPicking(false);
+    // Never leave a CSS state pin behind in a previously inspected board.
+    void link.inspection.mode(server.session,"interact");
+  }
+  function exitBoards(){
+    release(activeBoard.current?.link??null);
+    boardMode.current=false;
+    setBoards(false);
+    boardFail("");
+  }
+  const locked=busy||saving||switching||padding.locked||picking;
+  const panel=editing ? (
+          <Inspector key={boards?boardSelection.intent?.document:"primary"}
+            hybrid={api.hybrid && selection.observation && !selection.observation.context.scenario && status==="Live" ?
+              <HybridDraft key={server.session+selection.observation.target.instance}
+                apply={api.hybridApply && server.owned && server.instrumented && catalog.framework==="react-vite"
+                  ? padding.applyReviewed : undefined}
+                send={api.hybrid} session={server.session} instance={selection.observation.target.instance}
+                site={selection.observation.target.site} project={server.project}
+                disabled={saving||padding.locked||!!selection.observation.interactionPreview}/> : undefined}
+            visual={visual}
+            saving={saving || padding.locked}
+            padding={padding}
+            interaction={(instance,state:InteractionState|"clear")=>{
+              padding.invalidateHistoryTarget();
+              const active=targetLink();
+              if(!active)return Promise.resolve({ok:false,error:{module:"inspection",code:"STALE_TARGET",
+                message:"Select the current element again.",nextAction:"Select again.",retryable:true}});
+              return active.inspection.interaction(instance,state);
+            }}
+            map={(id, p, review) =>
+              explain(targetLink(), api, server.session, id, p, review)
+            }
+            value={status === "Live" ? selection.observation : null}
+            lost={selection.lost || status !== "Live"}
+            select={(id) => void inspect("select", id)}
+          />
+        ) : padding.visible ? (
+          <aside className="inspect-panel" aria-label="Live adjustment">
+            <LivePadding padding={padding} />
+          </aside>
+        ) : null;
+  const boardEditor:BoardEditor={
+    current:activeBoard.current?.link??null,selection:boardSelection,padding,locked,release,
+    panel:boards && (activeBoard.current||padding.locked)?panel:null,
+    actions:<>
+      {boardError && <small role="alert">{boardError}</small>}
+      {lastEdit?.owner&&<span role="status">{lastEdit.message}</span>}
+      {lastEdit?.owner&&lastEdit.undo&&
+        <button disabled={locked} onClick={()=>void visual({undo:lastEdit.undo!})}>Undo size change</button>}
+      {padding.history.undo>0&&<button disabled={locked||!activeBoard.current} onClick={()=>void padding.undo()}>Undo adjustment</button>}
+      {padding.history.redo>0&&<button disabled={locked||!activeBoard.current} onClick={()=>void padding.redo()}>Redo adjustment</button>}
+    </>,
+    observe(link,next){
+      if(!boardMode.current||activeBoard.current?.link!==link)return;
+      paddingCurrent.current?.observeSelection(next.observation?.target.instance??null,next.mode,next.lost,next.intent);
+      selectBoard(next);
+    },
+    async pick(link,board,x,y){
+      if(!boardMode.current||locked||stale||status!=="Live"||paddingCurrent.current?.locked)return;
+      if(activeBoard.current?.link!==link)release(activeBoard.current?.link??null);
+      const token=++pickGeneration.current;
+      boardFail("");setPicking(true);
+      padding.invalidateHistoryTarget();
+      activeBoard.current={link,board};
+      const valid=()=>token===pickGeneration.current && link===targetLink()&&!link.expired();
+      try{
+        if(board.scenario){
+          const evidence=await link.inspection.scenario("verify_scenario",board.scenario);
+          if(!valid()||!evidence.ok)throw Error();
+        }
+        const edit=await link.inspection.mode(server.session,"edit");
+        if(!valid()||!edit.ok)throw Error();
+        const frame=await link.current(server.session);
+        if(!valid()||!frame.ok)throw Error();
+        const hit=await link.inspection.hitTest(frame.value,{x,y});
+        if(!valid()||!hit.ok||!hit.value)throw Error();
+        const result=await link.inspection.select(hit.value.instance);
+        if(!result.ok||!valid())throw Error();
+      }catch{
+        if(token===pickGeneration.current){
+          release(link);
+          boardFail("Could not select this element. Check the live view and try again.");
+        }
+      }finally{if(token===pickGeneration.current)setPicking(false)}
+    }
+  };
   return (
     <dialog
       ref={dialog}
@@ -500,6 +620,20 @@ export function LivePreview({
           void inspect("select", selection.observation.parent);
       }}
     >
+      {boards && (
+        <Artboards
+          server={server}
+          api={api}
+          catalog={catalog}
+          current={lastRoute.current}
+          paths={view?.scenarios ?? []}
+          cases={cases}
+          editor={boardEditor}
+          close={exitBoards}
+          blocked={!locked && (status !== "Live" || stale)}
+          open={(path, w) => void navigate(path, w)}
+        />
+      )}
       <header>
         <strong>{catalog.label}</strong>
         <span role="status">{status}</span>
@@ -554,12 +688,20 @@ export function LivePreview({
             ))}
           </select>
         </label>
+        {server.instrumented && (
+          <button
+            disabled={busy || saving || switching || padding.locked || status !== "Live" || stale}
+            onClick={() => {padding.invalidateHistoryTarget();boardMode.current=true;setBoards(true)}}
+          >
+            Artboards
+          </button>
+        )}
         <button onClick={() => navigate(lastRoute.current)}>Refresh</button>
         <button disabled={busy} onClick={stop}>
           {server.owned ? "Stop preview" : "Disconnect"}
         </button>
       </header>
-      <section className={editing || padding.visible ? "inspecting" : ""}>
+      <section className={primarySelection.mode==="edit" || (!boards && padding.visible) ? "inspecting" : ""}>
         <div className="routes">
           <b>Pages</b>
           {catalog.pages.map((p) => (
@@ -700,43 +842,13 @@ export function LivePreview({
                 src={server.origin + route}
                 onLoad={loaded}
               />
-              {((editing && status === "Live") || padding.locked) && (
+              {!boards && ((editing && status === "Live") || padding.locked) && (
                 <Outlines value={editing && status === "Live" ? selection : emptySelection} zoom={zoom} onPoint={point} padding={padding} />
               )}
             </div>
           </div>
         </div>
-        {editing ? (
-          <Inspector
-            hybrid={api.hybrid && selection.observation && status==="Live" ?
-              <HybridDraft key={server.session+selection.observation.target.instance}
-                apply={api.hybridApply && server.owned && server.instrumented && catalog.framework==="react-vite"
-                  ? padding.applyReviewed : undefined}
-                send={api.hybrid} session={server.session} instance={selection.observation.target.instance}
-                site={selection.observation.target.site} project={server.project}
-                disabled={saving||padding.locked||!!selection.observation.interactionPreview}/> : undefined}
-            visual={visual}
-            saving={saving || padding.locked}
-            padding={padding}
-            interaction={(instance,state:InteractionState|"clear")=>{
-              padding.invalidateHistoryTarget();
-              const active=bridge.current;
-              if(!active)return Promise.resolve({ok:false,error:{module:"inspection",code:"STALE_TARGET",
-                message:"Select the current element again.",nextAction:"Select again.",retryable:true}});
-              return active.inspection.interaction(instance,state);
-            }}
-            map={(id, p, review) =>
-              explain(bridge.current, api, server.session, id, p, review)
-            }
-            value={status === "Live" ? selection.observation : null}
-            lost={selection.lost || status !== "Live"}
-            select={(id) => void inspect("select", id)}
-          />
-        ) : padding.visible ? (
-          <aside className="inspect-panel" aria-label="Live adjustment">
-            <LivePadding padding={padding} />
-          </aside>
-        ) : null}
+        {!boards && panel}
       </section>
     </dialog>
   );

@@ -1,5 +1,7 @@
 # Quil Canvas
 
+**Quil Connect candidate.** See the [npm connector plan](docs/Connect-Plan.md), [local package instructions](connector/README.md) and [verification record](docs/Connect-Verification.md). Build the private local tarball and test it with `npm run check:connect`. No public registry installation is assumed.
+
 Open Quil in a desktop browser and inspect a local project through a Node process on the same machine. Launch a trusted React/Vite application or attach to a matching development server. Navigate one live page while another editor or coding agent changes the files. Instrumented previews support live inspection and scoped size changes.
 
 For **M04.5**, see [property introduction, CSS Module rules and live verification](docs/Scoped-Editing.md). The studio supports selected public component props and preserves explicit page overrides.

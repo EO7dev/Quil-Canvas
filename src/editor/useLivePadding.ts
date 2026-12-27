@@ -308,7 +308,7 @@ export function useLivePadding({ api, session, identity, instance, onSaved }: {
     setUncertain(false);
     showOperation("edit");
   }
-  async function begin(scope: EditScope) {
+  async function begin(scope: EditScope, sharedState?: string) {
     const available = latest.current as Available | undefined;
     if (available?.state !== "available" || !available.scopes.includes(scope) || pendingNow.current) return;
     if (ownerIdentity.current !== identityNow.current) {
@@ -325,7 +325,7 @@ export function useLivePadding({ api, session, identity, instance, onSaved }: {
     cancelRequested.current = commitSent.current = false;
     setPending("begin");
     message("");
-    const response = await send({ action: "begin", command: id, capability: available.capability, scope });
+    const response = await send({ action: "begin", command: id, capability: available.capability, scope, ...(sharedState ? {sharedState} : {}) });
     if (command.current !== id || !mounted.current) return;
     if (pendingNow.current === "begin") setPending(undefined);
     if (!response?.ok) {

@@ -33,6 +33,112 @@ const route = () =>
   location.pathname +
   (location.hash.startsWith("#/") ? location.hash.split("?")[0] : "");
 let previousRoute = route();
+// One in-memory reload handoff. Automatic matching is limited to search
+// controls. Apps can also supply a versioned, validated UI checkpoint.
+const continuity = (() => {
+  const dirty = new WeakSet();
+  let enabled = false, interrupted = false;
+  const simplePath = () => !location.search && !location.hash;
+  function adapter() {
+    const a = globalThis.__quilReload;
+    if (a && typeof a.save === "function" && typeof a.restore === "function" &&
+        typeof a.key === "string" && /^[a-zA-Z][a-zA-Z0-9_.-]{0,63}$/.test(a.key)) return a;
+  }
+  function checkpoint() {
+    try {
+      const a = adapter();
+      if (!a) return [];
+      const value = a.save();
+      // No arbitrary object serialization or asynchronous pagehide work.
+      if (typeof value === "string" && value.length <= 2048) return [[a.key,"checkpoint",value]];
+    } catch { /* An application checkpoint is optional. */ }
+    return [];
+  }
+  function controls() {
+    const fields = new Map();
+    const nodes = document.querySelectorAll("[data-quil-preserve],input[type=search],input[id],input[name]");
+    if (nodes.length > 512) return fields;
+    for (const el of nodes) {
+      const explicit = el.getAttribute("data-quil-preserve");
+      const name = explicit ?? (el.id || el.name);
+      if (!/^[a-zA-Z][a-zA-Z0-9_-]{0,63}$/.test(name)) continue;
+      if (explicit === null && (el.type !== "search" &&
+          !(el.type === "text" && /^(search|query|filter|q)$/i.test(name)))) continue;
+      const key = explicit !== null ? "marked:"+name : "search:"+JSON.stringify([el.id,el.name,el.form?.id||""]);
+      if (key.length>256) continue;
+      const valid =
+        !fields.has(key) && (el instanceof HTMLTextAreaElement ||
+        (el instanceof HTMLInputElement && ["text","search"].includes(el.type))) &&
+        !el.defaultValue && !el.readOnly && !el.matches(":disabled,:autofill") &&
+        !el.closest("[data-quil-private],[hidden],[inert]") &&
+        !el.form?.querySelector('input[type=password],input[autocomplete^="cc-"]') &&
+        el.getClientRects().length>0 &&
+        (!el.autocomplete || el.autocomplete === "off") &&
+        !/password|passcode|secret|token|credit|card|cvv|otp|pin|payment/i.test(
+          [key, el.id, el.name, el.placeholder].join(" "));
+      fields.set(key, valid ? el : null);
+      if (fields.size>32) return new Map();
+    }
+    return fields;
+  }
+  addEventListener("input", e => {
+    if (e.isTrusted) {
+      interrupted = true;
+      if (enabled && (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement)) dirty.add(e.target);
+    }
+  }, true);
+  for (const event of ["pointerdown","keydown","wheel","touchstart"])
+    addEventListener(event, () => { interrupted = true; }, {once:true,passive:true,capture:true});
+  addEventListener("pagehide", () => {
+    if (!enabled || !simplePath() || fault) return;
+    const fields = checkpoint();
+    for (const [key, el] of controls())
+      if (fields.length < 32 && el && dirty.has(el) && el.value && el.value.length <= 2048)
+        fields.push([key, el.type, el.value]);
+    channel?.postMessage({kind:"leaving", doc, route:route(), fields, scroll:[scrollX,scrollY]});
+  });
+  return {
+    start(active) {
+      enabled = active;
+      return enabled && simplePath() && performance.getEntriesByType("navigation")[0]?.type === "reload";
+    },
+    restore(data) {
+      const end = performance.now()+3000;
+      let saved = data.fields.find(row=>row[1]==="checkpoint");
+      const pending = new Map(data.fields.filter(row=>row[1]!=="checkpoint").map(([key,type,value])=>[key,{type,value}]));
+      let scrolled = !!(scrollX || scrollY);
+      function attempt() {
+        if (!enabled || interrupted || fault || !simplePath() || route() !== data.route ||
+            performance.now()>end) return;
+        if (saved) {
+          try {
+            const a = adapter();
+            if (a) {
+              const [key,,value] = saved;
+              saved = null;
+              if (a.key === key) a.restore(value);
+            }
+          } catch { saved = null; }
+        }
+        for (const [key, el] of controls()) {
+          const entry = pending.get(key);
+          if (!entry) continue;
+          pending.delete(key);
+          if (!el || el.type !== entry.type || el.value || dirty.has(el) ||
+              (el.maxLength >= 0 && entry.value.length > el.maxLength)) continue;
+          el.value = entry.value;
+          dirty.add(el);
+        }
+        if (!scrolled && document.documentElement.scrollHeight >= data.scroll[1]+innerHeight) {
+          scrollTo(...data.scroll);
+          scrolled = true;
+        }
+        if (saved || pending.size || !scrolled) setTimeout(attempt,100);
+      }
+      attempt();
+    }
+  };
+})();
 function report() {
   if (performance.now() - lastContact > 6000) commandPreview.invalidate();
   else commandPreview.check();
@@ -225,6 +331,7 @@ async function appearanceProof(data, port) {
 }
 async function receive(data, port) {
   if (port !== channel || data?.doc !== doc || data.route !== route()) return;
+  if (data.kind === "restore-fields") return continuity.restore(data);
   if (data.generation === generation) lastContact = performance.now();
   if (data.kind === "sync") {
     if (
@@ -387,6 +494,7 @@ addEventListener("message", (event) => {
   port.onmessage = (e) => receive(e.data, port).catch(failed);
   port.postMessage({
     kind: "hello",
+    reloaded: continuity.start(m.continuity === true),
     inspection: true,
     commandPreview: "padding-v1",
     commandHistoryTarget: "padding-v1",

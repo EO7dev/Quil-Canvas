@@ -1,0 +1,187 @@
+.runtime .boards[open] {
+  display: flex;
+  flex-direction: column;
+  width: 100vw;
+  height: 100dvh;
+  max-width: none;
+  max-height: none;
+  border: 0;
+  margin: 0;
+  padding: 0;
+  color: #222733;
+}
+.board-tools,
+.board-caption {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.board-tools {
+  padding: 12px 18px;
+  border-bottom: 1px solid #dddfe7;
+  flex-wrap: wrap;
+}
+.board-tools span {
+  margin-right: auto;
+  color: #556078;
+}
+.board-tools select {
+  max-width: 25vw;
+  padding: 8px;
+  border: 1px solid #dddfe7;
+  border-radius: 6px;
+  background: white;
+  font: inherit;
+}
+.board-body {
+  display: grid;
+  grid-template-columns: 180px minmax(0, 1fr);
+  min-height: 0;
+  flex: 1;
+}
+.board-scroll {
+  overflow: auto;
+  background: #f1f3f7;
+  overflow-anchor: none;
+  scrollbar-gutter: stable;
+}
+.board-slot {
+  position: absolute;
+  padding: 12px;
+}
+.board {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  gap: 8px;
+}
+.board-caption {
+  font-size: 12px;
+  gap: 8px;
+  white-space: nowrap;
+}
+.board-caption strong,
+.board-caption small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.board-caption small {
+  font-size: 12px;
+  color: #566175;
+  margin-right: auto;
+}
+.board-caption button {
+  font-size: 12px;
+  min-height: 28px;
+  flex-shrink: 0;
+}
+.board-pane {
+  container-type: size;
+  position: relative;
+  flex: 1;
+  overflow: hidden;
+  background: #e5e8f0;
+  border-radius: 6px;
+}
+.board-pane iframe {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform-origin: center;
+  background: white;
+  pointer-events: none;
+}
+.board-note {
+  position: absolute;
+  inset: 42px 0 0;
+  display: grid;
+  place-items: center;
+  color: #465575;
+  font-size: 13px;
+  background: #e5e8f0;
+}
+@media (max-width: 700px) {
+  .board-body {
+    grid-template-columns: 120px minmax(0, 1fr);
+  }
+}
+.boards .board-body {
+  grid-template-columns: 256px minmax(0, 1fr);
+}
+.board-inspector,
+.board-routes {
+  overflow: auto;
+  border-right: 1px solid #dddfe7;
+}
+.board-inspector > button {
+  margin: 6px 12px;
+  color: #234fd2;
+}
+.board-target {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  overflow: hidden;
+}
+.runtime button.board-pick {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  cursor: crosshair;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  padding: 0;
+  min-height: 0;
+  min-width: 0;
+}
+.runtime .board-pick:hover {
+  box-shadow: inset 0 0 0 2px #617bff;
+}
+.runtime .board-target .inspect-layers {
+  height: 100% !important;
+}
+.board[data-editing="true"] .board-pane {
+  outline: 2px solid #2459ed;
+}
+.board-tools [role="status"] {
+  font-size: 12px;
+  max-width: 280px;
+}
+/* Keep the value editable at narrow inspector widths. */
+.runtime .board-inspector .visual-size > div {
+  flex-wrap: wrap;
+}
+.runtime .board-inspector .visual-size select {
+  flex: 1 1 140px;
+  padding: 8px;
+}
+.runtime .board-inspector .visual-size select[aria-label="Size property"],
+.runtime .board-inspector .visual-size select[aria-label="Sizing mode"] {
+  flex-basis: 100%;
+}
+.runtime .board-inspector .visual-size input {
+  flex: 1 1 100px;
+  width: auto;
+  min-width: 72px;
+  padding: 8px;
+}
+.runtime .board-inspector .visual-size button:enabled {
+  color: #2248bb;
+  background: #edf2ff;
+}
+.runtime .board-inspector .inspect-panel {
+  border: 0;
+  text-align: left;
+}
+.runtime .board-inspector .inspect-panel p {
+  text-align: left;
+}
+.runtime .board-caption button:enabled {
+  color: #234fd2;
+}

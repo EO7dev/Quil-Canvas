@@ -5,6 +5,9 @@
   "type": "module",
   "main": "desktop/main.cjs",
   "scripts": {
+    "build:connect": "npm run build && node connector/build.mjs",
+    "check:connect:browser": "node --test tests/connect-browser.mjs",
+    "check:connect": "npm run build:connect && node --test tests/connect.mjs",
     "build": "tsc --noEmit && node build.mjs",
     "test": "node --test tests/*.test.mjs",
     "start": "npm run build && node runtime/cli.mjs",
