@@ -710,6 +710,8 @@ export function LivePreview({
           <Inspector
             hybrid={api.hybrid && selection.observation && status==="Live" ?
               <HybridDraft key={server.session+selection.observation.target.instance}
+                apply={api.hybridApply && server.owned && server.instrumented && catalog.framework==="react-vite"
+                  ? padding.applyReviewed : undefined}
                 send={api.hybrid} session={server.session} instance={selection.observation.target.instance}
                 site={selection.observation.target.site} project={server.project}
                 disabled={saving||padding.locked||!!selection.observation.interactionPreview}/> : undefined}

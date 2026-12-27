@@ -1,4 +1,4 @@
-import { hybridSession } from "./hybrid.mjs";
+import { hybridSession, applyInput } from "./hybrid.mjs";
 import { visualSession } from "./visual.mjs";
 import { appearance } from "../src/engine/commands/appearance.mjs";
 import { commandSession } from "./commands.mjs";
@@ -87,6 +87,8 @@ export async function startLocal(
     deadline = now() + 5 * minute;
   let closing, timer, host, origin, healthCheck, pendingRead;
   const historyReads = new Set();
+  let applyEnabled = false;
+  const deliveries = new Map();
   let agent,
     commands,
     app,
@@ -155,7 +157,9 @@ export async function startLocal(
       token = secret();
       pairing = undefined;
       deadline = now() + 15 * minute;
-      return send(200, { token, ...(hybrid && h["x-quil-version"]==="0.12"?{hybrid:"proposal-only-v1"}:{}) });
+      applyEnabled = hybrid && h["x-quil-version"] === "0.12";
+      return send(200, {token, ...(applyEnabled ?
+        {hybrid:"proposal-only-v1",hybridApply:"reviewed-apply-v1"} : {})});
     }
     if (!token || h.authorization !== "Bearer " + token) return send(401);
     if (!closing) deadline = now() + 15 * minute;
@@ -289,6 +293,61 @@ export async function startLocal(
       }
     }
     if (args[0] === "select" && args[2] === null) args[2] = undefined;
+    if (args[0] === "hybrid_apply") {
+      if (!applyEnabled || h["x-quil-version"] !== "0.12" || args.length !== 3 ||
+          typeof args[1] !== "string" || typeof args[2] !== "string") return send(400);
+      const refuse = code => send(200, {ok:false,error:{
+        module:"commands",code,retryable:code==="BUSY",
+        message:code==="BUSY"?"Another operation is in progress.":"The reviewed change could not be applied.",
+        nextAction:code==="RECOVERY_REQUIRED"?"Check the file and transaction status before continuing.":
+          "Check the selected element and review a fresh diff.",
+      }});
+      let input;
+      try { input=applyInput.parse(JSON.parse(args[2])); }
+      catch { return refuse("INVALID_INPUT"); }
+      const owner=session.selected(), runtime=args[1];
+      const eligible=()=>owner && owner===session.selected() && validCommand(runtime,owner) &&
+        app.snapshot(owner)?.owned && now()<deadline;
+      if(!eligible())return refuse("STALE_TARGET");
+      const previous=deliveries.get(input.draft);
+      if(previous){
+        if(previous.owner!==owner || previous.session!==runtime || previous.version!==input.version ||
+           previous.digest!==input.digest)return refuse("ID_REUSED");
+        await previous.done;
+        if(previous.error)return refuse(previous.error);
+        try { return send(200,{ok:true,value:await commands.request(runtime,{action:"status",command:input.draft})}); }
+        catch {return refuse("STALE_TARGET");}
+      }
+      if(pendingRead)await pendingRead.promise;
+      if(pending || deliveries.size>=4096)return refuse("BUSY");
+      if(!eligible())return refuse("STALE_TARGET");
+      const gate=Promise.withResolvers();
+      pending=true;
+      try {
+        if(await commands.mutationBlocked())return refuse("BUSY");
+        if(!eligible() || registry.lease(owner).catalog.framework!=="react-vite")
+          return refuse("UNSUPPORTED");
+        const delivery={owner,session:runtime,version:input.version,digest:input.digest,done:gate.promise};
+        deliveries.set(input.draft,delivery);
+        let result;
+        try {
+          result=await drafts.apply(runtime,input);
+        } catch(error) {
+          delivery.error=error.reason ?? error.fault?.code ?? "INVALID_INPUT";
+          deliveries.delete(input.draft);
+          return refuse(delivery.error);
+        }
+        if(result.state==="rejected"){
+          delivery.error=result.reason;
+          return refuse(result.reason);
+        }
+        const value=await commands.request(runtime,{action:"status",command:input.draft});
+        return send(200,{ok:true,value});
+      } catch(e) {
+        if(deliveries.has(input.draft))return send(503);
+        return refuse(e.reason ?? e.fault?.code ?? "INVALID_INPUT");
+      } finally {pending=false;gate.resolve();}
+    }
     if (args[0] === "hybrid") {
       // Revocation must be able to overtake an evidence read or queued reply.
       let input;
@@ -603,7 +662,7 @@ export async function startLocal(
     });
   }, 5000);
   return {
-    // Trusted host only. Neither RPC nor the agent dispatch table exposes Apply.
+    // Private host entry. Studio RPC separately requires a confirmed digest.
     ...(drafts ? { persistReviewed: drafts.persist } : {}),
     async agent(name, args = {}) {
       if (name==="disconnect") drafts?.pair(false);

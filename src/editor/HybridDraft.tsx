@@ -12,6 +12,7 @@ type Item =
   | { property: string; protect: true };
 type Review = Extract<HybridReview, { draft: string }>;
 type Props = {
+  apply?: (ref:{draft:string;version:string;digest:string},property:string)=>Promise<string|undefined>;
   send: NonNullable<StudioRuntime["hybrid"]>;
   session: SessionId;
   instance: string;
@@ -22,6 +23,7 @@ type Props = {
 
 export function HybridDraft({
   send,
+  apply,
   session,
   instance,
   site,
@@ -160,11 +162,43 @@ export function HybridDraft({
       setBusy(false);
     }
   }
+  const [expired, setExpired] = useState(false);
+  const sending=useRef(false);
+  useEffect(()=>{
+    setExpired(false);
+    if(review?.phase!=="validated")return;
+    const timer=setTimeout(()=>setExpired(true),Math.max(0,review.expires-Date.now()));
+    return ()=>clearTimeout(timer);
+  },[review]);
+  const changed=review?.intents.filter(i=>i.route!=="protected")??[];
+  const eligible=apply && review?.scope==="instance" && changed.length===1 &&
+    review.spans?.length===1 && review.intents.every(i=>["width","height","padding","border-radius"].includes(i.property));
+  async function save() {
+    if(!apply||!eligible||!review?.digest||review.phase!=="validated"||disabled||busy||sending.current||
+       expired||review.draft!==current.current)return;
+    sending.current=true;
+    setBusy(true);
+    setMessage("");
+    try {
+      const reason=await apply({draft:review.draft,version:review.version,digest:review.digest},changed[0].property);
+      if(!alive.current)return;
+      discard();
+      setReview(undefined);
+      if(reason)setMessage(reason);
+      else {
+        setHistory([[]]);
+        setRaw("");
+      }
+    } finally {
+      sending.current=false;
+      if(alive.current)setBusy(false);
+    }
+  }
   const editable = !busy && !disabled;
   return (
     <details>
       <summary>Hybrid draft</summary>
-      <p>Base style · This selection only for previews. Nothing is saved.</p>
+      <p>Base style · Previews are temporary. Source changes require explicit approval.</p>
       <fieldset disabled={!editable}>
         <label>
           Draft scope{" "}
@@ -293,7 +327,7 @@ export function HybridDraft({
                   Sample {property}
                 </button>
               )}
-            {review.phase === "native" && (
+            {review.phase === "native" && !eligible && (
               <p>
                 Use the existing native controls to save individual changes.
               </p>
@@ -397,10 +431,15 @@ export function HybridDraft({
                   </code>
                 ))}
                 {review.phase === "validated" ? (
-                  <p role="status">
-                    Diff validated. No source saved. A new check is required
-                    after 30 seconds.
-                  </p>
+                  <>
+                    <p role="status">
+                      {expired ? "Validation expired. Check the draft again." :
+                        eligible ? "Diff validated. Apply saves one file and adds one undo entry." :
+                        "Validated for review only. This preview or change does not support Apply."}
+                    </p>
+                    {eligible && <button type="button" disabled={expired}
+                      onClick={()=>void save()}>Apply reviewed change</button>}
+                  </>
                 ) : (
                   review.digest && (
                     <button
@@ -419,7 +458,7 @@ export function HybridDraft({
       <button type="button" disabled={busy} onClick={forget}>
         Discard draft
       </button>
-      <p role="status">{busy ? "Checking…" : message}</p>
+      <p role="status">{busy ? sending.current ? "Applying reviewed change…" : "Checking…" : message}</p>
     </details>
   );
 }

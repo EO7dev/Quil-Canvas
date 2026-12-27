@@ -178,6 +178,16 @@ export async function connectLocal(): Promise<StudioProjects | undefined> {
           const parsed = hybridReview.safeParse(v);
           if (parsed.success) return { ok: true, value: parsed.data as T };
         }
+        if (args[0] === "hybrid_apply") {
+          const parsed = commandResultSchema.safeParse(v);
+          if (parsed.success) {
+            const r = parsed.data;
+            if ((r.state==="verified" || r.state==="saved-unverified" || r.state==="uncertain") &&
+              r.command===JSON.parse(args[2]).draft && (r.state==="uncertain" || ("receipt" in r && r.receipt.intent==="edit")))
+              return {ok:true,value:r as T};
+          }
+          throw Error(interrupted);
+        }
         if (args[0] === "command") {
           const parsed = commandResultSchema.safeParse(v);
           if (parsed.success) return {ok:true,value:parsed.data as T};
@@ -326,6 +336,11 @@ export async function connectLocal(): Promise<StudioProjects | undefined> {
             hybrid: (session, payload) => request(["hybrid", session, payload]),
           }
         : {}),
+      ...(paired.hybrid==="proposal-only-v1" && paired.hybridApply==="reviewed-apply-v1" ? {
+        hybridApply:(session,ref)=>request(["hybrid_apply",session,JSON.stringify({
+          ...ref,protocol:"reviewed-apply-v1",confirm:true
+        })]),
+      }:{}),
       command: (session, payload) => request(["command", session, payload]),
       authorizeCase: (session, id) => request(["authorize_case", session, id]),
       visual: (session, payload) => request(["visual", session, payload]),

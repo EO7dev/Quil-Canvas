@@ -448,6 +448,40 @@ export function useLivePadding({ api, session, identity, instance, onSaved }: {
     }
     return true;
   }
+  async function applyReviewed(ref: {draft:string;version:string;digest:string}, name:string) {
+    if (!api.hybridApply || !api.command || !properties.includes(name as CommandProperty) ||
+        pendingNow.current || finishing.current || uncertainNow.current || restorationPending(latest.current) ||
+        historyRecovery(latest.current) || (latest.current && !terminal(latest.current)))
+      return "Finish the current adjustment first.";
+    const id=ref.draft;
+    property.current=expectedProperty.current=name as CommandProperty;
+    issuedWrite.current={command:id,intent:"edit",epoch:intentEpoch.current,session};
+    command.current=id;
+    owner.current=ownerIdentity.current=undefined;
+    latest.current=undefined;
+    show(undefined);
+    setDraft("");
+    cancelRequested.current=false;
+    commitSent.current=true;
+    showOperation("edit");
+    setPending("commit");
+    message("");
+    const response=await api.hybridApply(session,ref).catch(()=>null);
+    if(!mounted.current || command.current!==id)return;
+    setPending(undefined);
+    if(response?.ok && accept(response.value,id))return;
+    if(response && !response.ok && response.error.code!=="BRIDGE_UNAVAILABLE" &&
+        response.error.code!=="RECOVERY_REQUIRED"){
+      command.current=undefined;
+      issuedWrite.current=undefined;
+      commitSent.current=false;
+      const reason=response.error.message+" "+response.error.nextAction;
+      message(reason);
+      return reason;
+    }
+    lost(id,"The Apply reply is unavailable.");
+    await recover();
+  }
   async function moveHistory(action: "undo" | "redo") {
     if (pendingNow.current || finishing.current || uncertainNow.current || restorationPending(latest.current) || historyRecovery(latest.current) ||
         ["preparing", "editing", "available", "saving", "verifying", "uncertain"].includes(latest.current?.state ?? "")) return;
@@ -576,7 +610,7 @@ export function useLivePadding({ api, session, identity, instance, onSaved }: {
     cancellable: restoring || (!recoveryRequired && !commitSent.current && !["saving", "verifying", "uncertain"].includes(result?.state ?? "") &&
       !(result?.state === "preparing" && result.intent !== "edit")),
     recoverable: restoring || recoveryRequired || uncertain || result?.state === "preparing" || result?.state === "saving" || result?.state === "verifying" || result?.state === "uncertain",
-    prepare, begin, change, nudge, commit, cancel, recover, beforeChange,
+    applyReviewed, prepare, begin, change, nudge, commit, cancel, recover, beforeChange,
     invalidateHistoryTarget, canRestoreHistory, observeSelection,
     undo: () => moveHistory("undo"), redo: () => moveHistory("redo"), verifyAgain,
   };

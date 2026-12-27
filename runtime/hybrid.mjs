@@ -1,4 +1,4 @@
-// One studio, one paired stdio client. This module never receives a writer.
+// The paired client proposes. Only the studio can confirm a validated handoff.
 import { validateSource, validationTicket } from "./validation.mjs";
 import { hash } from "../src/engine/project/disk.ts";
 import { randomUUID } from "node:crypto";
@@ -28,6 +28,12 @@ const batch = z
   .min(1)
   .max(6);
 const ref = { draft: uuid, version: uuid };
+export const applyInput = z.strictObject({
+  protocol: z.literal("reviewed-apply-v1"),
+  ...ref,
+  digest: z.string().regex(/^[a-f0-9]{64}$/),
+  confirm: z.literal(true),
+});
 const taskKind = z.enum([
   "loading",
   "empty",
@@ -603,6 +609,7 @@ export function hybridSession({
         guard(d);
         return d.phase === "validated";
       });
+      d.expires = Math.min(d.expires, now()+30000);
       d.phase = "validated";
     }
     if (input.action === "plan") {
@@ -785,5 +792,18 @@ export function hybridSession({
       if (consumed && active === d) reset();
     }
   }
-  return { agent, studio, reset, pair, consumeValidated, persist, hasDraft:()=>!!active };
+  async function apply(session, input) {
+    const parsed = applyInput.safeParse(input);
+    if (!parsed.success) reject("INVALID_INPUT");
+    const { draft, version, digest } = parsed.data;
+    const d = active;
+    if (!d || d.session !== session || d.draft !== draft || d.version !== version ||
+        d.phase !== "validated" || !d.grant?.valid()) reject("STALE_TARGET");
+    const plan = reviewedPlan(d);
+    if (!plan || hash(JSON.stringify(plan)) !== digest) reject("INVALID_PATCH");
+    if (!plan.intents.every(i => ["width","height","padding","border-radius"].includes(i.property)))
+      reject("UNSUPPORTED");
+    return persist(session, { draft, version });
+  }
+  return { agent, studio, reset, pair, consumeValidated, persist, apply, hasDraft:()=>!!active };
 }
