@@ -102,6 +102,14 @@ const previewDriver = {
       },500);
       window.addEventListener("pagehide",()=>clearInterval(timer),{once:true});
     }
+    // Webpack can replace the whole document without disposing this module.
+    // Retire its bridge before the replacement loads, so the host never
+    // sends a render check to a document that can no longer answer.
+    if (settings.bundler === "webpack") {
+      window.addEventListener("pagehide", event => {
+        if (!event.persisted) before();
+      });
+    }
     if (typeof module !== "undefined" && module.hot) module.hot.dispose(before);
   },
 };

@@ -487,6 +487,7 @@ export function commandSession({
         const existing = workspaces.get(key);
         if (active?.workspace === existing||reviewing.has(existing)) fail("BUSY");
         existing.project = project;
+        existing.framework = lease.catalog.framework;
         // Closing and rediscovering a root renews opaque catalog/file IDs.
         // Bind recovery reads to this lease while retaining command and
         // transaction identity. A previous frame cannot verify the new one.
@@ -530,6 +531,7 @@ export function commandSession({
         key,
         project,
         root: lease.root,
+        framework: lease.catalog.framework,
         operations: new Map(),
         events: new Set(),
         undo: [],
@@ -769,8 +771,13 @@ export function commandSession({
     let verification = "unverified";
     if (operation.check && !closed && valid(session, operation.project)) {
       if (operation.instance) editing(operation, "verifying");
-      const deadline = performance.now() + 6000;
-      for (let attempt = 0; attempt < 24; attempt++) {
+      // A Next rebuild can take up to 15s (see next-build.mjs). Only an
+      // explicit waiting observation can use the additional polling budget.
+      // A mismatch, missing reply or revoked session remains terminal.
+      const budget = operation.workspace.framework === "next" ? 15000 : 6000;
+      const pollInterval = 250;
+      const deadline = performance.now() + budget;
+      for (let attempt = 0; attempt < Math.ceil(budget / pollInterval); attempt++) {
         if (closed || operation.cancelled || !valid(session, operation.project) ||
             (attempt > 0 && performance.now() >= deadline)) {
           verification = "unverified";
@@ -849,7 +856,7 @@ export function commandSession({
           verification = "unverified";
           break;
         }
-        await new Promise((resolve) => setTimeout(resolve, 250));
+        await new Promise((resolve) => setTimeout(resolve, Math.min(pollInterval, deadline - performance.now())));
       }
     }
     operation.result = {

@@ -59,9 +59,9 @@ async function fixture(t, options = {}) {
     join(root, "package.json"),
     JSON.stringify({
       name: "commands",
-      scripts: { dev: "vite" },
+      scripts: { dev: options.next ? "next dev" : "vite" },
       packageManager: "npm@11",
-      dependencies: { vite: "*", react: "*", "react-dom": "*" },
+      dependencies: { ...(options.next ? { next: "16" } : { vite: "*" }), react: "*", "react-dom": "*" },
     }),
   );
   await writeFile(
@@ -1593,6 +1593,19 @@ test("history waits for the expected saved module but never retries revoked inte
   assert.equal((await f.changes.events()).length, 2);
 });
 
+
+test("a slow Next rebuild can verify the original receipt beyond the Vite polling budget", async (t) => {
+  const f = await fixture(t, { next: true });
+  f.hooks.verify = () => {
+    f.hooks.verification = f.saved.length <= 24 ? "waiting" : "matched";
+  };
+  const { result } = await f.edit(24);
+  assert.equal(result.state, "verified", JSON.stringify(result));
+  assert.equal(f.saved.length, 25);
+  for (const check of f.saved) assert.deepEqual(check, f.saved[0]);
+  assert.equal((await f.changes.events()).length, 1);
+  assert.deepEqual(result.history, { undo: 1, redo: 0 });
+});
 
 test("a source-watch reset after durable save rechecks the same receipt without writing again", async t => {
   const {inspectionChannel} = await import("../runtime/inspection-channel.mjs");

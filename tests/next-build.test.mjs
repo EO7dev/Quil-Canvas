@@ -1,4 +1,6 @@
 import test from "node:test";
+import { readFile } from "node:fs/promises";
+import { runInNewContext } from "node:vm";
 import assert from "node:assert/strict";
 import { nextBuildBarrier } from "../runtime/next-build.mjs";
 
@@ -30,4 +32,20 @@ test("Next mirror gate surfaces compilation failure and permits a new successful
   await assert.rejects(f.barrier.ready(),/NEXT_BUILD_FAILED/);
   f.barrier.changed(["/preview/page.jsx"]);
   f.callbacks.thisCompilation();f.done();await f.barrier.ready();
+});
+
+test("webpack retires a departing document even without a hot disposal", async () => {
+  const driver = await readFile(new URL("../runtime/next-guest.js", import.meta.url), "utf8");
+  const window = new EventTarget();
+  const preview = runInNewContext(driver + "\npreviewDriver", {
+    settings: { bundler: "webpack", records: [] },
+    window,
+  });
+  let retired = 0;
+  preview.subscribe({ before: () => retired++ });
+  const hide = persisted => window.dispatchEvent(Object.assign(new Event("pagehide"), { persisted }));
+  hide(true);
+  assert.equal(retired, 0, "a cached document can resume");
+  hide(false);
+  assert.equal(retired, 1);
 });
