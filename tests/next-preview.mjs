@@ -173,7 +173,7 @@ for (const router of ["pages","app"])
       assert.equal(result.ok,false,await result.text());
       assert.ok([500,503].includes(result.status));
     }
-    await a.live.getByText("Unavailable",{exact:true}).waitFor();
+    await a.live.getByRole("status").filter({ hasText: /^Unavailable$/ }).waitFor();
     await assert.rejects(a.runtime.agent("get_selection"));
     assert.equal(await readFile(join(f.root,file),"utf8"),invalid);
     await a.click("Stop preview");

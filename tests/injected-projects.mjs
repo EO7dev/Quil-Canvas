@@ -216,6 +216,15 @@ for (const [i, files] of projects.entries())
         (await session.cssInJsWidth(loading.observation)).error.code,
         "STALE_TARGET",
       );
+      // Refresh becomes visible before its opacity transition ends. The
+      // mapper includes active animations in its evidence, so a new selection
+      // must be taken after that transition, not halfway through it.
+      await page.waitForFunction(() =>
+        document.getAnimations().every((animation) =>
+          animation.playState === "finished" ||
+          animation.effect?.getComputedTiming().endTime === Infinity,
+        ),
+      );
     }
     const bounds = await heading.boundingBox();
     const selected = ok(

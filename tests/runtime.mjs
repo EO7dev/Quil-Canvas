@@ -129,7 +129,7 @@ test("live studio handles navigation, resizing, external edits, degraded builds,
       }),
   );
   await write("main.jsx", "export default <");
-  await live.getByText("Unavailable", { exact: true }).waitFor();
+  await live.getByRole("status").filter({ hasText: /^Unavailable$/ }).waitFor();
   await write("main.jsx", jsx.replace("Hello Quil", "Restored"));
   await frame.getByText("Restored").waitFor();
   await live.getByText("Live", { exact: true }).waitFor();

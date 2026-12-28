@@ -176,7 +176,7 @@ for (const [folder, title, ext] of [
       await live.waitFor();
       await server.close();
       await live
-        .getByText("Unavailable", { exact: true })
+        .getByRole("status").filter({ hasText: /^Unavailable$/ })
         .waitFor({ timeout: 3000 });
       await click("Disconnect");
       await click("Review dev");
