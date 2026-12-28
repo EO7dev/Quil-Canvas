@@ -1,5 +1,71 @@
 # Quil Canvas
 
+Open a local React app in your desktop browser, explore its pages and states, and make visual edits that write back to source. Start with **Orbit** for a guided demo or connect **your own repository**. Both use the local editing engine. Manual editing works without an AI agent.
+
+## Install Quil once
+
+You'll need Git, access to this repository, Node.js **24.11.0 or later within 24.x**, npm and a desktop Chromium browser such as Chrome or Edge on the same computer. Check your Node version with `node -v`.
+
+```sh
+git clone --branch feat/quil-react-studio https://github.com/EO7dev/Quil-Canvas.git
+cd Quil-Canvas
+npm ci --ignore-scripts
+```
+
+Already cloned Quil? Save any local work first, then run these commands in the Quil checkout instead.
+
+```sh
+git fetch origin
+git switch feat/quil-react-studio
+git pull --ff-only
+npm ci --ignore-scripts
+```
+
+Run both launch commands below from **Quil-Canvas**. Choose one at a time. Keep the terminal open while editing. If your browser doesn't open automatically, use the single-use link printed in the terminal within five minutes. **Keep the link private** because it grants access to the project. Hide it when sharing screenshots or recording a demo.
+
+## A. Run the Orbit finance demo
+
+```sh
+npm run practice
+```
+
+Quil installs the bundled app's dependencies on first use and registers 24 scenarios across 10 routes. Orbit uses simulated financial data. **Applied edits change real files and survive a restart.**
+
+1. Choose **Open project** → **Inspect npm** → **Review dev**. Verify the practice folder and script, then choose **Approve and start**. Wait for **Live**.
+2. In **Preview**, try **Payments** → **Review transfer**. Use **Reset scenario** to return to the starting state. Resetting a scenario leaves source edits in place.
+3. Return to the overview. In **Design**, change **All states** to **Default**, choose **Select** and click the space inside the left edge of the balance card.
+4. In Properties, choose **Padding** → **Adjust padding live** → **This instance**. Change 30 to 38. Press Escape to cancel the preview or Enter to apply it.
+5. After applying, open **Code** to review the change in `practice/main.jsx`. Return to **Design** and choose **Undo adjustment**. If Vite reloaded the page, select the card again first.
+
+## B. Connect your own React repository
+
+Start with a trusted React/Vite app. Quil also has limited support for conventionally configured Next.js 16 projects.
+
+1. **In your app's folder**, follow its setup guide. Install dependencies with its usual package manager (for example, `npm ci` for an npm project with a package lock) and configure any required environment variables. Check `git status --short` and start with a clean working tree so you can identify Quil's changes.
+2. **In the Quil-Canvas folder**, run the command for your platform. Replace the example path with the absolute path to the local directory containing your app or workspace's `package.json`. Keep the quotes around paths with spaces.
+
+   macOS or Linux
+
+   ```sh
+   npm run studio -- "/home/alex/projects/my-app"
+   ```
+
+   Windows PowerShell
+
+   ```powershell
+   npm run studio -- "C:\Users\Alex\projects\my-app"
+   ```
+
+3. Choose **Open project**, select the app and inspect its package manager. Choose **Review dev** or another supported development script. Check the folder and command before choosing **Approve and start**. The script and plugins run with your local permissions. Quil launches the server for you.
+4. Once **Live**, use **Preview** to navigate the app. In **Design**, select an element with a supported source mapping and apply an adjustment. Your project uses its own routes and states. See the [state adapter guide](docs/M03.5-Verification.md) to register repeatable scenarios.
+5. Open **Code** to review session changes. In your app's folder, run `git status --short` and `git diff` to verify the files on disk before committing.
+
+## Stop or reconnect
+
+Choose **Stop preview**, then press Ctrl+C in the Quil terminal before switching projects. If the link expired or the session was lost, run the same launch command again for a fresh link. If startup fails, check the Node version, project path, installed dependencies and development script. See the [Studio guide](docs/Quil-React-Studio.md) for controls and limits.
+
+## Developer notes
+
 **Quil Connect candidate.** See the [npm connector plan](docs/Connect-Plan.md), [local package instructions](connector/README.md) and [verification record](docs/Connect-Verification.md). Build the private local tarball and test it with `npm run check:connect`. No public registry installation is assumed.
 
 Open Quil in a desktop browser and inspect a local project through a Node process on the same machine. Launch a trusted React/Vite application or attach to a matching development server. Navigate one live page while another editor or coding agent changes the files. Instrumented previews support live inspection and scoped size changes.
@@ -16,7 +82,7 @@ To work with an agent, [connect an MCP agent](docs/M02.5-Verification.md) to the
 
 See the [M04 mapping and shared editing plan](docs/M04-Plan.md). React/Vite supports owned and registered previews. A limited Next.js 16 adapter supports owned previews of conventionally configured projects.
 
-## Run the browser workspace
+## Run the earlier browser workspace with npm start
 
 Use Node.js 24 and npm in the Quil checkout. Substitute the folder you want to inspect.
 
