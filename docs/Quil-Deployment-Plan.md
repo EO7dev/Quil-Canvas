@@ -53,10 +53,66 @@ Open Payments in Design. Operate the Details action inside an artboard. A card s
 - Distinguish saving, source saved, visually verified, conflict and recovery. Retain unsaved intent where safe. Reconcile uncertain writes before retrying. Explain missing dependencies, blocked scripts, indexing and disconnection with a next action.
 - Include keyboard access, visible focus, readable contrast and reduced motion. Measure time to first edit, dropped frames and peak mounted frames on a representative desktop project.
 
+### Microinteractions and feedback
+
+Acknowledge input immediately, show where an action applies and explain what happened to the source. Keep routine feedback beside the action. Reserve persistent messages for unresolved work and decisions. Avoid a toast for every edit.
+
+| Moment | Feedback |
+| --- | --- |
+| Project open and connection | Highlight the chosen project, show connection progress and populate routes as discovery completes. Reveal the application when ready. Keep a reconnect action visible through a disconnect and confirm recovery briefly. |
+| Navigation and comparison | Pan directly, zoom around the pointer and preserve the focal point when panels resize. Highlight the active route and artboard. Ease comparison views into place without losing their original grouping. |
+| Selection | Give hover a thin periwinkle outline. Strengthen the selected outline and show applicable handles. Synchronise the layer, inspector and source reference. Indicate shared ownership. Explain unsupported edits and offer an alternative. |
+| Resize, spacing and property edits | Use directional cursors, highlight the affected spacing and show measurements near the pointer. Keep inspector values in sync. Show guides, snapping cues and constraint reasons only when supported. Clear temporary marks on release or cancellation. Preview supported colours and values immediately. |
+| Interact and Select | Make the active tool obvious. Hide editing handles during interaction. Preserve the app's animation and open overlays where possible. Show the active state beside scope and report lost targets on the affected artboard. |
+| Agent and external edits | Show attached selection, request receipt, observed activity, affected files and review readiness. Indicate external synchronisation. Explain failures and preserve draft instructions where safe. Never invent progress or highlight an uncertain mapping. |
+| Undo and redo | Refresh the inspector and briefly identify the change, such as “Undid padding change”. Highlight the resolved target or offer a jump to its route. Avoid moving the designer away without consent. |
+
+#### Save status and confirmations
+
+Keep a compact save indicator beside the project name. Tie feedback to the current edit and revision. A late result must never replace a newer status.
+
+| Evidence | User feedback |
+| --- | --- |
+| Temporary adjustment | Live preview · Unsaved |
+| Write in progress | Saving… |
+| Source receipt | Saved · Checking appearance |
+| Matching rendered evidence | Verified, with the checked scope available |
+| Source saved but render unavailable | Saved · Check appearance. Offer a read-only recheck. |
+| Unknown write outcome | Checking save status. Reconcile before retrying. |
+| Conflict, refusal or recovery | Source changed, Change blocked or Review changes. Explain why and keep the next safe action visible. |
+
+- Allow ordinary reversible edits, cancellation, undo and redo without repeated prompts.
+- Ask for scope before a shared edit. Explain the affected states or routes and require explicit approval before widening scope. Keep cancellation available.
+- Review agent proposals, unfamiliar scripts and conflicting changes before proceeding. Approval never bypasses stale evidence or an unsafe write.
+- Confirm before discarding work, disconnecting with unresolved edits or deleting a project or file if such an action is available. Name what will be lost and offer a safe exit. These rules do not add deletion tools to D01.
+
+#### Small celebrations and verified changes
+
+Use a brief workspace reveal on first connection and a checkmark with “First edit saved to code” after the first confirmed write. For an agent change, highlight reliably mapped results. Show “Default preserved” only after independently comparing Default. Acknowledge successful conflict recovery once. Keep celebrations dismissible or self-clearing without stealing focus.
+
+**Verified change ripple.** As each affected visible instance passes its own render check, briefly outline it in periwinkle. Skip stale, hidden and unverified instances. Never infer success across the app from one receipt. Avoid confetti, badges and repeated announcements.
+
+#### Motion and accessibility
+
+Use these timing ranges as starting points for usability testing. Direct manipulation tracks the pointer without easing.
+
+| Interaction | Timing |
+| --- | --- |
+| Press | 60–100 ms |
+| Hover and selection | 80–120 ms |
+| Tooltip delay | 400 ms |
+| Menu and inspector expansion | 120–160 ms and 150–200 ms respectively |
+| Sidebar and mode changes | 180–240 ms and 200–300 ms respectively |
+| Canvas focus | 250–350 ms |
+| Success accent and milestone | 400–700 ms and 800–1,200 ms respectively |
+
+Use obsidian and white for surfaces and type, periwinkle for active tools and selection, green for verification, amber for uncertainty and red for failure or destructive actions. Pair colour with text or icons. Provide keyboard equivalents, visible focus and accessible status announcements. Announce meaningful changes once, without reading every drag value. With reduced motion, replace travel and pulses with immediate state changes and static cues. Keep errors readable until resolved.
+
 ### Open decisions for co-design
 
 | Topic | Still undecided |
 | --- | --- |
+| Motion | Precise versus fluid movement, final easing and timing after testing |
 | Workspace | Initial mode, panel widths, default collapse states, visual styling and small-screen behavior |
 | Controls | Buttons, labels, icons, menus, gestures, keyboard shortcuts and how to switch between interaction and selection |
 | Navigation | Whether an in-artboard link follows a new route, stays locked or opens another view |
@@ -67,6 +123,10 @@ Open Payments in Design. Operate the Details action inside an artboard. A card s
 Resolve the remaining decisions through discussion before implementation.
 
 ### Demo acceptance
+
+- Drag a spacing value and cancel. Verify immediate measurements, no source write and no success animation. Repeat with a save and distinguish source confirmation from render verification.
+- Simulate a lost reply, an unverified instance and a stale result. Verify that the editor avoids duplicate writes, false celebrations and outdated status changes.
+- Decline a shared edit, then approve one. Check the ripple only on verified instances. Repeat with reduced motion and keyboard navigation, checking focus and status announcements.
 
 - Collapse both sidebars, reach All projects and Project settings from the top bar and return to the editor. Verify that pending edits are protected.
 - Switch between Pages and Layers. Select text and then a container. Confirm that the inspector stays on the right, updates its controls and clears stale values. Check that the floating toolbar leaves selected content reachable.
