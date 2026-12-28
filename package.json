@@ -18,6 +18,7 @@
     "example": "vite example",
     "check:browser": "node tests/browser.mjs",
     "check:editor": "node --test --test-concurrency=1 tests/editor-demo.mjs tests/editor-interact.mjs tests/workspace.mjs tests/artboards.mjs tests/connect-browser.mjs",
+    "check:code": "npm run build:connect && node --test --test-concurrency=1 tests/code.test.mjs tests/code-browser.mjs tests/workspace.mjs tests/local.mjs",
     "check:desktop": "node tests/desktop.mjs",
     "check:live-mapping": "node --test tests/live-mapping.mjs",
     "check:visual": "node --test --test-concurrency=1 tests/visual.mjs tests/compiled-live.mjs tests/visual-context.mjs tests/module-edit.mjs",
@@ -52,6 +53,7 @@
   "dependencies": {
     "@fontsource/inter": "5.3.2",
     "@modelcontextprotocol/sdk": "1.32.3",
+    "diff": "10.0.1",
     "framer-motion": "15.0.3",
     "lucide-react": "1.94.0",
     "postcss": "8.5.35",

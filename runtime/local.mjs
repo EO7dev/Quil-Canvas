@@ -106,6 +106,7 @@ export async function startLocal(
           await commands?.close();
         } finally {
           token = undefined;
+          agent?.changes.clearReview();
           agent?.reset();
           await app.close().finally(() => session.close()).finally(() => connector?.closed());
         }
@@ -161,10 +162,24 @@ export async function startLocal(
       pairing = undefined;
       deadline = now() + 15 * minute;
       applyEnabled = hybrid && h["x-quil-version"] === "0.12";
-      return send(200, {token, ...(connector ? {connector: {protocol:"connect-v1", version:connector.version}} : {}), ...(applyEnabled ?
+      return send(200, {token, ...(!studio ? {code:"session-v1"} : {}), ...(connector ? {connector: {protocol:"connect-v1", version:connector.version}} : {}), ...(applyEnabled ?
         {hybrid:"proposal-only-v1",hybridApply:"reviewed-apply-v1"} : {})});
     }
     if (!token || h.authorization !== "Bearer " + token) return send(401);
+    // Read-only polling cannot extend the pairing lifetime or grant hosted studios source access.
+    if (args[0] === "code") {
+      const owner = session.selected();
+      const active = () => !studio && !closing && owner && session.selected() === owner &&
+        app.snapshot(owner)?.session === args[1] && now() < deadline;
+      if (args.length !== 3 || typeof args[1] !== "string" || typeof args[2] !== "string" ||
+          h["x-quil-version"] !== "0.12" || !active()) return send(403);
+      try {
+        const changes = agent.changes;
+        const value = await changes.reviewCode(args[2]);
+        if (!active()) return send(409);
+        return send(200, {ok:true, value});
+      } catch { return send(409); }
+    }
     if (!closing) deadline = now() + 15 * minute;
     if (
       args[0] === "mapping" &&
@@ -280,6 +295,7 @@ export async function startLocal(
         if (history) historyReads.add(history.promise);
         try {
           const value = await commands.request(args[1], input);
+          agent.changes.verifyCode(value);
           return send(200, {ok:true,value});
         } finally {
           if (history) {
@@ -345,6 +361,7 @@ export async function startLocal(
           return refuse(result.reason);
         }
         const value=await commands.request(runtime,{action:"status",command:input.draft});
+        agent.changes.verifyCode(value);
         return send(200,{ok:true,value});
       } catch(e) {
         if(deliveries.has(input.draft))return send(503);
@@ -607,6 +624,7 @@ export async function startLocal(
       };
     if (result.ok && ["close", "choose", "select"].includes(args[0])) {
       await commands.reset();
+      agent.changes.clearReview();
       agent.reset();
     }
     if (result.ok && ["close", "choose"].includes(args[0])) project = null;

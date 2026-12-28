@@ -724,6 +724,15 @@ export function Artboards({
       >
         <div className="quil qlive">
           <Top
+            code={{
+              api, session: server.session,
+              route: (path, state, version) => {
+                if (editor.locked || !routes.includes(path)) return;
+                if (path !== route) onSelect(path);
+                if (state && cases.some(c => !c.stale && c.route === path &&
+                    c.id === state && c.version === version)) select(state);
+              },
+            }}
             name={catalog.label}
             offline={blocked}
             connected

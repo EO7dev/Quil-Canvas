@@ -987,9 +987,9 @@ export function visualSession(now) {
   const tickets = new Map();
   let undo;
   return async function visual(lease, session, input, cases, changes, inspect) {
-    const save = async (file, revision, text, guard, dependencies) => {
+    const save = async (file, revision, text, guard, dependencies, visual) => {
       const slot = changes.begin(file, revision);
-      return changes.submit(slot.change, text, guard, undefined, undefined, {dependencies});
+      return changes.submit(slot.change, text, guard, undefined, undefined, {dependencies,visual});
     };
     if (input?.undo && Object.keys(input).length === 1) {
       if (
@@ -1000,7 +1000,7 @@ export function visualSession(now) {
       )
         stale();
       const item = undo;
-      await save(item.file, item.revision, item.text, undefined, item.dependencies);
+      await save(item.file, item.revision, item.text, undefined, item.dependencies, {intent:"undo"});
       undo = undefined;
       return { status: "undone" };
     }
@@ -1128,7 +1128,7 @@ export function visualSession(now) {
         project.check();
         accepted=current.report;
         return ()=>{if(grant.until<=now())stale()};
-      },dependencies);
+      },dependencies,{property,scope:commit.scope,tag:proof.tag});
       undo = {
         session,
         id: lease.catalog.id,

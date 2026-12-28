@@ -685,7 +685,7 @@ export function LivePreview({
         />
       )}
       <div className="quil qpreviewtop">
-        <Top name={catalog.label} preview connected offline={status==="Unavailable"} status={boards?null:acknowledgement}
+        <Top code={boards?undefined:{api,session:server.session}} name={catalog.label} preview connected offline={status==="Unavailable"} status={boards?null:acknowledgement}
           locked={!server.instrumented || locked || status !== "Live" || stale}
           projects={()=>showSheet("Projects")} settings={()=>showSheet("Preview settings")} agent={()=>showSheet("Agent")}
           change={preview=>{if(!preview){padding.invalidateHistoryTarget();boardMode.current=true;setBoards(true)}}}/>

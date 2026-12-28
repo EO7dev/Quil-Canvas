@@ -732,6 +732,12 @@ export function journal(root, state, owner = {}) {
     settle,
     pending,
     busy: () => !!exists(pending),
+    savedSource(change) {
+      if (!uuid.safeParse(change).success) failed("INVALID_INPUT");
+      const entry = load(target(change, "saved"));
+      if (entry.change !== change || !entry.stage) failed();
+      return entry;
+    },
     entries() {
       const list = [];
       scan((e) => {

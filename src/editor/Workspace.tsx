@@ -1,3 +1,4 @@
+import {CodeTab,type CodeHost} from "./CodeWorkspace";
 import { motion, useReducedMotion } from "framer-motion";
 import { useState, useEffect, useRef, type ReactNode } from "react";
 import {
@@ -51,6 +52,7 @@ export function Icon({
   );
 }
 export function Top({
+  code,
   name,
   preview,
   change,
@@ -64,6 +66,7 @@ export function Top({
   profile,
 }: {
   name: string;
+  code?: CodeHost;
   preview: boolean;
   change: (b: boolean) => void;
   status: ReactNode;
@@ -114,6 +117,7 @@ export function Top({
             {v}
           </button>
         ))}
+        {code?.api.code && <CodeTab key={code.session} host={code} locked={locked} preview={preview} change={change}/>}
       </div>
       <div className="qgroup qend">
         <span className="qconnection" data-offline={offline}>

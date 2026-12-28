@@ -1,3 +1,4 @@
+import { changeRegistry } from "./change-registry.mjs";
 import { acceptValidation } from "./validation.mjs";
 import { isDeepStrictEqual } from "node:util";
 import { randomUUID } from "node:crypto";
@@ -29,6 +30,29 @@ export function coordinator(
   } = {},
 ) {
   const receipts = {};
+  const code = changeRegistry(state);
+  // Review must remain possible while the mutable source index is stale.
+  // Pin the exact root identity separately and never use it as write authority.
+  let reviewRoot;
+  function clearReview() {
+    reviewRoot = undefined;
+    code.close();
+  }
+  async function reviewCode(query) {
+    const project = selected();
+    const pin = reviewRoot;
+    const root = pin?.root ?? lease().root;
+    function check() {
+      if (!project || selected() !== project || pin !== reviewRoot ||
+          (pin && (pin.project !== project || rootKey(root) !== pin.workspace)))
+        reject("STALE_REVISION");
+      if (journal(root, state, receipts).busy()) reject("RECOVERY_REQUIRED");
+    }
+    check();
+    const result = await code.review({root, projectId:project},query);
+    check();
+    return result;
+  }
   const held = new Map(),
     conflicts = [];
   let owner,
@@ -306,6 +330,7 @@ export function coordinator(
         checkpoint("journal");
         recheck();
         log.start(entry, options.previous);
+        reviewRoot = {root:l.root, workspace:entry.workspace, project};
         let replaced = false;
         try {
           checkpoint("journaled");
@@ -324,8 +349,10 @@ export function coordinator(
           checkpoint("renamed");
         } catch (error) {
           try {
-            if (log.settle(entry, !replaced) === "saved")
+            if (log.settle(entry, !replaced) === "saved") {
+              code.saved(entry, options.visual);
               reject("SAVED_RESPONSE_LOST");
+            }
           } catch (e) {
             reject(
               e.reason === "SAVED_RESPONSE_LOST"
@@ -338,6 +365,7 @@ export function coordinator(
         try {
           checkpoint("readback");
           if (log.settle(entry) !== "saved") reject("RECOVERY_REQUIRED");
+          code.saved(entry, options.visual);
         } catch {
           reject("RECOVERY_REQUIRED");
         }
@@ -519,6 +547,9 @@ export function coordinator(
     begin,
     submit,
     persistReviewed,
+    reviewCode,
+    clearReview,
+    verifyCode: code.verify,
     reset,
     lease,
     refreshedLease,

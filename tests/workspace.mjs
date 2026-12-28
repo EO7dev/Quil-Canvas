@@ -71,6 +71,9 @@ test(
         await click(name);
       await page.getByText("Live", { exact: true }).waitFor();
       await shot("primary");
+      await click("Code");
+      await page.getByText("No saved edits in this session.").waitFor();
+      await page.keyboard.press("Escape");
       await click("Artboards");
       const boards = page.locator(".boards");
       await boards.locator(".board-pick").nth(2).waitFor();
@@ -128,6 +131,44 @@ test(
           (_, space) => "padding:" + space + "38",
         ),
       );
+      const code = boards.getByRole("button", { name: "Code", exact: true });
+      const review = page.getByRole("dialog", { name: "Code review" });
+      await code.click();
+      await review
+        .locator(".qcDel")
+        .filter({ hasText: "30" })
+        .first()
+        .waitFor();
+      await review
+        .locator(".qcAdd")
+        .filter({ hasText: "38" })
+        .first()
+        .waitFor();
+      assert.match(
+        await review.locator("article header").innerText(),
+        /main.jsx/,
+      );
+      await review.getByText("Split", { exact: true }).click();
+      await review.locator(".qcSplit").first().waitFor();
+      await review.locator("aside:last-child button").last().click();
+      await review.getByText("Selected edit").waitFor();
+      await shot("code");
+      // Interrupt only review reads. The running app and its real source must survive.
+      const interrupt = (route) =>
+        route.request().postDataJSON()[0] === "code"
+          ? route.abort()
+          : route.continue();
+      await page.route("**/rpc", interrupt);
+      await review.getByText(/Review unavailable/).waitFor();
+      await review
+        .locator(".qcAdd")
+        .filter({ hasText: "38" })
+        .first()
+        .waitFor();
+      await page.unroute("**/rpc", interrupt);
+      await review.getByText(/Review unavailable/).waitFor({ state: "hidden" });
+      await review.getByText("Return to canvas", { exact: false }).click();
+      await review.waitFor({ state: "hidden" });
       // Vite can replace the whole document. A new target requires fresh user selection.
       await boards.locator(".board-pick:enabled").waitFor();
       if (await button("Undo adjustment").isDisabled()) {
@@ -140,6 +181,10 @@ test(
       await click("Undo adjustment");
       await button("Redo adjustment").waitFor();
       assert.equal(await source(), before);
+      await code.click();
+      await review.getByText("Restored to session baseline.").waitFor();
+      await page.keyboard.press("Escape");
+      await review.waitFor({ state: "hidden" });
       assert.deepEqual(errors, []);
     } catch (error) {
       await shot("trouble");
