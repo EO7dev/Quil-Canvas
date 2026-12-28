@@ -14,6 +14,12 @@ const adapters = {
     "codex",
     [
       "exec",
+      // Quil already supplies repository guidance in the brief. Avoid a second
+      // ambient instruction scan in the disposable proposal directory.
+      "-c",
+      "project_doc_max_bytes=0",
+      "--disable",
+      "shell_tool",
       "--ephemeral",
       "--skip-git-repo-check",
       "--sandbox",
@@ -156,10 +162,15 @@ export async function invoke(root, id, files, input, signal, progress) {
     if (id === "antigravity")
       writeFileSync(join(dir, "QuilTask.txt"), input, { flag: "wx" });
     const env = Object.fromEntries(
-      Object.entries(process.env).filter(([k]) =>
-        /^(PATH|HOME|USER|LANG|SystemRoot|USERPROFILE|APPDATA|LOCALAPPDATA|TMPDIR|TEMP|TERM)$/.test(
-          k,
-        ),
+      Object.entries(process.env).filter(
+        ([k]) =>
+          (id === "codex" &&
+            /^(CODEX_HOME|HTTPS_PROXY|HTTP_PROXY|NO_PROXY|https_proxy|http_proxy|no_proxy|SSL_CERT_FILE|CODEX_PROXY_CERT|WSS_PROXY|wss_proxy)$/.test(
+              k,
+            )) ||
+          /^(PATH|HOME|USER|LANG|SystemRoot|USERPROFILE|APPDATA|LOCALAPPDATA|TMPDIR|TEMP|TERM)$/.test(
+            k,
+          ),
       ),
     );
     const raw = await new Promise((resolve, reject) => {
@@ -184,7 +195,22 @@ export async function invoke(root, id, files, input, signal, progress) {
       signal.addEventListener("abort", abort, { once: true });
       const timer = setTimeout(() => kill("CLI timed out"), 180000);
       child.stdin.on("error", () => {});
-      child.stderr.resume();
+      // Keep provider output private. Only classify setup errors.
+      let diagnosis;
+      child.stderr.on("data", (chunk) => {
+        if (id !== "codex") return;
+        const message = chunk.toString();
+        if (/Read-only file system/i.test(message))
+          diagnosis =
+            "Codex needs a writable profile. Check CODEX_HOME and sign in there.";
+        else if (
+          /failed to load AGENTS.md instructions|fs sandbox helper failed/i.test(
+            message,
+          )
+        )
+          diagnosis ??=
+            "Codex could not start the local sandbox. Check your CLI installation.";
+      });
       child.stdout.on("data", (b) => {
         bytes += b.length;
         if (bytes > 800000) return kill("CLI output limit");
@@ -201,6 +227,7 @@ export async function invoke(root, id, files, input, signal, progress) {
           reject(
             Error(
               reason ||
+                diagnosis ||
                 "Agent failed. Check CLI authentication and supported flags.",
             ),
           );

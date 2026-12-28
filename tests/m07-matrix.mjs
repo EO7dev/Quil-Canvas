@@ -121,7 +121,7 @@ function source(item,{wrapped=false}={}){
  assert.equal(files[changed].split(before).length,2,"unique exact source slot");
  return {files,expected:{...files,[changed]:files[changed].replace(before,after)},group,route:shared&&other?"/other":"/"};
 }
-async function setup(t,files){
+async function setup(t,files,stressMirror=false){
  // Stop the studio and independent native server before deleting their tree.
  // Fixture hooks register in creation order, so explicitly unwind in reverse.
  const cleanup=[];
@@ -145,7 +145,17 @@ async function setup(t,files){
  const native=framework==="vite"?null:await nativeNext(owner,f.root,bundler);
  const state=await mkdtemp(join(tmpdir(),"quil-m07-matrix-"));
  owner.after(()=>rm(state,{recursive:true,force:true}));
- const app=await studio(owner,f.root,{state});
+ // Hold each transaction gap longer than the mirror's 700ms poll.
+ // The first save exercises the missing entry and undo exercises the alias.
+ let writes=0;
+ const transactionCheckpoint=point=>{
+   if(!stressMirror)return;
+   if(point==="captured")writes++;
+   if((writes===1 && point==="captured") || (writes===2 && point==="linked"))
+     Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,800);
+ };
+ if(stressMirror)t.after(()=>assert.equal(writes,3,"save, undo and redo must reach the writer"));
+ const app=await studio(owner,f.root,{state,transactionCheckpoint});
  app.page.setDefaultTimeout(35000);
  // Next requires agent coordination; wait for a selected workspace first.
  await app.button("Review dev").waitFor();
@@ -295,7 +305,8 @@ async function history(app,item,action,expected){
  assert.deepEqual(await app.read(),expected);
 }
 if(profile!=="page")for(const item of cases)test([matrixFramework,width,profile,item.property].join(" / "),{timeout:300000},async t=>{
- const spec=source(item),app=await setup(t,spec.files);
+ const spec=source(item),app=await setup(t,spec.files,
+   matrixFramework==="app-config-turbo" && width===768 && profile==="module" && item.property==="align-self");
  const before=await observed(app,item,item.initial);
  if(app.native)await independentOrigin(app,item,item.initial,"/",app.native.origin);
  let a;

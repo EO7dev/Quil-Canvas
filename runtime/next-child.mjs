@@ -10,8 +10,6 @@ import {
   rmSync,
   existsSync,
   symlinkSync,
-  realpathSync,
-  lstatSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
@@ -19,6 +17,7 @@ import { hash, safe } from "../src/engine/project/disk.ts";
 import { mark } from "../dist/sites.mjs";
 import { previewModule } from "./preview-module.mjs";
 import { markNextCss } from "./next-css.mjs";
+import { nextSource } from "./next-source.mjs";
 import { nextBuildBarrier } from "./next-build.mjs";
 import { mirrorTurboDependencies, nextTurboServer } from "./next-turbo.mjs";
 import { assertNextConfiguration, materializeNextConfiguration, validateNextCss } from "./next-config.mjs";
@@ -113,23 +112,15 @@ process.once(
       async function copy() {
           assertConfiguration();
           const changes = [];
+          // All inputs share a bounded window for the writer's rename/link
+          // transition. This never extends the command verification budget.
+          const sourceDeadline = performance.now() + 1500;
           for (const [name, file] of files) {
             if (!safe(name)) throw Error();
             const path = join(root, name),
               output = join(dir, name);
-            const stat = lstatSync(path);
-            if (
-              !stat.isFile() ||
-              stat.nlink !== 1 ||
-              stat.size > 4194304 ||
-              realpathSync(path) !== path
-            )
-              throw Error();
-            const key = [stat.ino, stat.size, stat.mtimeMs, stat.ctimeMs].join(
-              ":",
-            );
-            if (versions.get(name) === key) continue;
-            const text = readFileSync(path, "utf8");
+            const { key, text } = await nextSource(path, versions.get(name), sourceDeadline);
+            if (text === undefined) continue;
             if (name.endsWith(".css")) validateNextCss(text, configuration);
             const marked = await mark(
               { environment: { name: "client" } },

@@ -160,6 +160,20 @@ test(
       clean(dir);
     });
     process.env.PATH = dir + delimiter + old;
+    const profile = {
+      CODEX_HOME: dir,
+      HTTPS_PROXY: "http://localhost:9999",
+      SSL_CERT_FILE: join(dir, "test.pem"),
+      QUIL_PRIVATE_SENTINEL: "not-for-agents",
+    };
+    for (const [key, value] of Object.entries(profile)) {
+      const prior = process.env[key];
+      t.after(() => {
+        if (prior === undefined) delete process.env[key];
+        else process.env[key] = prior;
+      });
+      process.env[key] = value;
+    }
     const raw = JSON.stringify(proposal());
     const cli = (cmd, code) =>
       writeFileSync(join(dir, cmd), "#!" + process.execPath + "\n" + code, {
@@ -172,9 +186,24 @@ test(
           : cmd === "opencode"
             ? JSON.stringify({ type: "text", part: { text: raw } })
             : raw;
+      const allowed = cmd === "codex";
+      const checkEnv =
+        "if(process.env.QUIL_PRIVATE_SENTINEL)process.exit(8);" +
+        Object.entries(profile)
+          .slice(0, 3)
+          .map(
+            ([k, v]) =>
+              "if(process.env." +
+              k +
+              "!==" +
+              (allowed ? JSON.stringify(v) : "undefined") +
+              ")process.exit(7);",
+          )
+          .join("");
       cli(
         cmd,
-        'const fs=require("node:fs");if(!fs.existsSync("app.tsx")||fs.existsSync(".env"))process.exit(9);console.log(' +
+        checkEnv +
+          'const fs=require("node:fs");if(!fs.existsSync("app.tsx")||fs.existsSync(".env"))process.exit(9);console.log(' +
           JSON.stringify(response) +
           ")",
       );
@@ -200,6 +229,14 @@ test(
     cli("codex", 'console.error("private error");process.exit(2)');
     await ask("generate");
     assert.match((await wait()).problem, /Agent failed/);
+    cli(
+      "codex",
+      'console.error("private error: Read-only file system");process.exit(1)',
+    );
+    await ask("generate");
+    const failure = (await wait()).problem;
+    assert.match(failure, /CODEX_HOME/);
+    assert.doesNotMatch(failure, /private error/);
     cli("codex", "setInterval(()=>{},10000)");
     await ask("generate");
     assert.match((await ask("generate")).error, /cancel/);

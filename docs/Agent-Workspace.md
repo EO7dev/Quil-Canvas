@@ -83,3 +83,16 @@ npm run check:compact
 ```
 
 The agent tests use controlled CLI processes and real local Vite and Chromium sessions. No paid live model call is required. Compact rotation zero executes 38 original matrix tests. The plan checks the union of the rotation names without executing the full matrix. This is sampled coverage. Use `npm run check:compact -- --only=16` to reproduce an individual case.
+
+### Live Codex smoke test
+
+Sign in to Codex on the machine running Quil. Check `codex login status` and make sure your CLI profile is writable. If you use a custom profile, set CODEX_HOME before launching Quil. Quil forwards the Codex profile path, proxy settings and TLS certificate paths to Codex. The proposal command uses read-only mode with shell tools disabled. Quil includes project guidance in the brief and skips automatic instruction discovery in the disposable directory.
+
+The opt-in command below sends a small synthetic React fixture to the real provider and can consume credits. It opens the studio, selects Codex, generates an interaction, checks the rendered state in Chromium, merges the reviewed fixture and undoes the change. Run it only with a trusted CLI and test environment.
+
+```sh
+npm run build:connect
+QUIL_LIVE_CODEX=1 node --test tests/live-codex.mjs
+```
+
+The ordinary agent tests remain offline. To exercise the Next.js save race, run `node --test tests/next-source.test.mjs` and `npm run check:compact -- --only=16`. The browser case pauses the writer during replacement and still requires verified save, undo and redo.
