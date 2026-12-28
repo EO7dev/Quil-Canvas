@@ -1,0 +1,470 @@
+.orbit {
+  container-type: inline-size;
+  position: relative;
+  background: #f7f8fb;
+  color: #141521;
+  height: 100%;
+  font:
+    500 15px Inter,
+    sans-serif;
+  letter-spacing: -0.025em;
+  overflow: auto;
+  scrollbar-width: none;
+}
+.orbit [data-part] {
+  position: relative;
+  min-width: 0;
+}
+.orbit[data-tool="Select"] [data-part]:hover {
+  outline: 1.6px solid #817aff;
+}
+.orbit[data-tool="Select"] [data-part][data-chosen="true"] {
+  outline: 2px solid #6654ff;
+  outline-offset: 2px;
+  z-index: 2;
+}
+.orbit[data-tool="Select"] button {
+  pointer-events: none;
+}
+.orbit button {
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  gap: 8px;
+  padding: 0;
+  min-height: 0;
+  min-width: 0;
+  border-radius: 8px;
+}
+.orbit button:hover {
+  background: #7575a012;
+}
+.orbit svg {
+  width: 20px;
+  height: 20px;
+  stroke-width: 1.8;
+}
+.ohead,
+.onav,
+.oactions,
+.otitle,
+.osub,
+.olegend,
+.obal,
+.ofoot,
+.orow > span {
+  display: flex;
+  align-items: center;
+}
+.ohead {
+  background: white;
+  height: 78px;
+  border-bottom: 1px solid #eaebf1;
+  gap: 22px;
+}
+.orbit .ologo {
+  font-size: 26px;
+  letter-spacing: -1.45px;
+  font-weight: 700;
+  gap: 7px;
+}
+.ologo svg {
+  width: 34px;
+  height: 34px;
+  stroke-width: 3;
+}
+.onav {
+  margin: auto;
+  gap: 27px;
+  height: 100%;
+  color: #6d7080;
+}
+.onav button {
+  height: 100%;
+  font-size: 14px;
+  position: relative;
+}
+.onav .ocurrent {
+  color: #181823;
+  font-weight: 600;
+}
+.ocurrent:after {
+  content: "";
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  height: 3px;
+  background: #232335;
+  border-radius: 4px;
+}
+.orbit .ouser {
+  border-radius: 50%;
+  background: #e4e2ff;
+  color: #453a82;
+  width: 36px;
+  height: 36px;
+  font: 600 13px Inter;
+}
+.ocontent {
+  padding: 0 36px 36px;
+}
+.otitle,
+.osub,
+.ofoot {
+  justify-content: space-between;
+}
+.otitle {
+  min-height: 96px;
+  gap: 12px;
+}
+.otitle > [data-part] {
+  overflow-wrap: anywhere;
+  letter-spacing: -0.05em;
+}
+.oactions {
+  gap: 10px;
+}
+.oactions button,
+.oempty button {
+  height: 40px;
+  padding: 0 16px;
+  border-radius: 11px;
+  font-size: 14px;
+  background: white;
+  border: 1px solid #dedfe7;
+}
+.oactions button:last-child {
+  color: white;
+  background: #191922;
+  border-color: #191922;
+}
+.oactions button:hover {
+  filter: brightness(0.93);
+}
+.ohero {
+  display: flex;
+  gap: 22px;
+  margin-bottom: 24px;
+  align-items: start;
+}
+.ocard {
+  flex-shrink: 1;
+  max-width: 100%;
+}
+.oart {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  overflow: hidden;
+  background:
+    radial-gradient(ellipse at 90% 130%, #4e3ed994, transparent 68%),
+    radial-gradient(ellipse at 20% 10%, #ffffff7a, transparent 69%);
+}
+.orbit .owaves {
+  position: absolute;
+  width: 100%;
+  height: 100%;
+  inset: 0;
+}
+.ocopy {
+  height: 100%;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+}
+.obal {
+  gap: 10px;
+  font-size: 16px;
+}
+.obal svg:last-child {
+  width: 24px;
+  height: 24px;
+}
+.oamount {
+  font-size: 41px;
+  font-weight: 600;
+  letter-spacing: -2.1px;
+  margin-top: 9px;
+}
+.onumber {
+  margin-top: auto;
+  font-size: 16px;
+  letter-spacing: 1.4px;
+}
+.ofoot {
+  margin-top: 10px;
+}
+.ofoot b {
+  font:
+    bold italic 29px Arial,
+    sans-serif;
+  letter-spacing: -2px;
+}
+.ochart,
+.olist {
+  border: 1px solid #e6e7ef;
+}
+.ochart {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+}
+.osub {
+  font-size: 20px;
+  font-weight: 600;
+  letter-spacing: -0.04em;
+}
+.osub button,
+.osub select {
+  font: 500 13px Inter;
+  letter-spacing: -0.02em;
+  border: 1px solid #e4e5ed;
+  padding: 7px 11px;
+  background: white;
+  border-radius: 8px;
+  gap: 6px;
+}
+.osub svg {
+  width: 15px;
+  height: 15px;
+}
+.olegend {
+  margin: 8px 0 18px;
+  font-size: 12px;
+  color: #686b7e;
+  gap: 6px;
+}
+.olegend span {
+  width: 9px;
+  height: 9px;
+  background: #7573ef;
+  border-radius: 3px;
+}
+.olegend span + span {
+  background: #d5d4ff;
+  margin-left: 12px;
+}
+.obars {
+  position: relative;
+  display: flex;
+  flex: 1;
+  padding-left: 33px;
+  margin-bottom: 23px;
+  align-items: end;
+  background: repeating-linear-gradient(
+    0deg,
+    #eff0f6 0 1px,
+    transparent 1px 33.33%
+  );
+}
+.oaxis {
+  position: absolute;
+  inset: -7px auto -7px 0;
+  background: white;
+  font-size: 12px;
+  color: #787b89;
+  width: 35px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+}
+.ocol {
+  flex: 1;
+  position: relative;
+  display: flex;
+  gap: 3px;
+  justify-content: center;
+  align-items: end;
+  height: 100%;
+}
+.ocol div {
+  width: 24%;
+  max-width: 21px;
+  border-radius: 5px 5px 0 0;
+  background: #7573ef;
+  transition: height 0.24s;
+}
+.ocol div + div {
+  background: #d5d4ff;
+}
+.ocol span {
+  position: absolute;
+  top: calc(100% + 9px);
+  color: #747789;
+  font-size: 12px;
+}
+.olist > .osub {
+  margin-bottom: 12px;
+}
+.olist > .osub button {
+  border: 0;
+  color: #5853ce;
+  font-size: 14px;
+}
+.orbit .orow {
+  display: grid;
+  width: 100%;
+  grid-template-columns: 1.25fr 1.17fr 1fr 0.9fr 0.75fr;
+  gap: 10px;
+  border-top: 1px solid #eceef4;
+  border-radius: 0;
+  height: 52px;
+  font-size: 15px;
+  text-align: left;
+}
+.orow > span {
+  gap: 12px;
+}
+.orow > span:last-child {
+  justify-content: end;
+  font-variant-numeric: tabular-nums;
+}
+.orow > span:nth-child(2),
+.orow > span:nth-child(3) {
+  color: #686b7e;
+}
+.orbit .olabels {
+  border: 0;
+  color: #747889;
+  font-size: 13px;
+  height: 40px;
+}
+.orow em {
+  font: 500 12px Inter;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: #247754;
+  background: #e9f7ef;
+  padding: 5px 9px;
+  border-radius: 25px;
+}
+.orow em:before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  background: #33a276;
+  border-radius: 50%;
+}
+.omerch {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  color: white;
+  font-size: 20px;
+  font-weight: 700;
+}
+.omerch svg {
+  width: 24px;
+  height: 24px;
+}
+.oempty,
+.odetail,
+.oloader {
+  display: flex;
+  align-items: center;
+  flex-direction: column;
+  padding: 32px;
+  gap: 16px;
+}
+.oloader div {
+  background: linear-gradient(100deg, #eff0f5, #e4e6f2, #eff0f5);
+  height: 80px;
+  width: 100%;
+  border-radius: 15px;
+}
+.oshade {
+  position: absolute;
+  inset: 0;
+  background: #10122348;
+  display: grid;
+  align-items: center;
+  justify-items: end;
+  z-index: 5;
+}
+.odetail {
+  margin: 20px;
+  width: min(390px, 90%);
+  min-height: 270px;
+  box-shadow: 0 20px 60px #14132522;
+  animation: qenter 0.18s;
+}
+.odetail .osub {
+  width: 100%;
+  margin-bottom: 14px;
+}
+.odetail input {
+  width: 100%;
+  flex: none;
+  padding: 16px;
+}
+@container (max-width:900px) {
+  .onav {
+    gap: 13px;
+  }
+  .onav button:nth-child(5) {
+    display: none;
+  }
+  .ocontent {
+    padding: 0 22px 24px;
+  }
+  .ocard {
+    max-width: 48%;
+  }
+  .orow em {
+    font-size: 10px;
+  }
+  .orbit .orow {
+    font-size: 13px;
+  }
+  .oamount {
+    font-size: 33px;
+  }
+}
+@container (max-width:680px) {
+  .ohero,
+  .otitle {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 20px;
+  }
+  .otitle {
+    padding: 20px 0;
+  }
+  .onav {
+    display: none;
+  }
+  .ologo {
+    margin-right: auto;
+  }
+  .ohead {
+    padding: 0 18px !important;
+  }
+  .ocontent {
+    padding: 0 14px 24px;
+  }
+  .ocard {
+    max-width: 100%;
+  }
+  .ochart {
+    flex: none;
+  }
+  .orbit .orow {
+    grid-template-columns: 1fr 1fr;
+  }
+  .orow > span:is(:nth-child(2), :nth-child(3), :nth-child(4)) {
+    display: none;
+  }
+  .oactions button {
+    flex: 1;
+  }
+  .onumber {
+    font-size: 13px;
+  }
+  .olist {
+    padding: 16px !important;
+  }
+}

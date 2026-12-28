@@ -168,6 +168,7 @@ function ChangeSize({
   }
   return (
     <section className="visual-size" aria-label="Change size">
+      {value.confidence==="approximate"&&<small className="inspect-note">Clipping or transforms can make measurements approximate. If an adjustment is blocked, select an unclipped layer or review its source.</small>}
       {value.context.scenario && <small>Only this state edits a guarded branch. Shared edits can affect other states and routes.</small>}
       <div>
         <select
@@ -660,7 +661,6 @@ export function Inspector({
   return (
     <aside className="inspect-panel" aria-label="Properties">
       <h3>Properties</h3>
-      {hybrid}
       <LivePadding padding={padding} scenario={value?.context.scenario} />
       {!value ? (
         <p>
@@ -692,6 +692,7 @@ export function Inspector({
               padding={padding}
             />
           )}
+          {hybrid}
           <Source
             key={"source" + value.target.instance}
             instance={value.target.instance}
@@ -704,6 +705,7 @@ export function Inspector({
           {value.text && <p>{value.text}</p>}
           {value.text&&value.target.site&&padding.supported&&!padding.locked&&<button disabled={saving||!!value.interactionPreview} onClick={()=>void padding.prepare(value.target.instance,"text")}>Edit literal copy</button>}
 
+          <details><summary>Layout evidence</summary>
           {value.parentDisplay && (
             <p>
               Parent · {value.parentDisplay}{" "}
@@ -725,6 +727,7 @@ export function Inspector({
           {value.animated.length > 0 && (
             <p>Motion · {value.animated.join(", ")}</p>
           )}
+          </details>
           {Object.entries(fields).map(([name, keys]) => (
             <details
               key={name}

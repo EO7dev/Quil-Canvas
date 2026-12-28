@@ -1,43 +1,72 @@
-import { ids } from "./engine/rules.mjs";
 import { createRoot } from "react-dom/client";
+import { MotionConfig } from "framer-motion";
+import { Start, type Phase } from "./editor/Start";
+import { Demo } from "./editor/Demo";
 import { connectLocal } from "./storage/local";
-import { project } from "./storage/project";
+import { ids } from "./engine/rules.mjs";
 import { read } from "./engine/stylesheet.mjs";
+import { project } from "./storage/project";
 import { Editor } from "./editor/Editor";
+import "@fontsource/inter/latin-400.css";
 import "@fontsource/inter/latin-500.css";
 import "@fontsource/inter/latin-600.css";
+import "@fontsource/inter/latin-700.css";
 import "./studio.css";
+import "./editor/workspace.css";
+import "./editor/orbit.css";
+import "./editor/connected.css";
+
 const root = createRoot(document.getElementById("app")!);
-// A second launch link to the same studio can be a fragment-only navigation.
-// Allow retry on the failure screen without reloading an active editing session.
+function render(page: React.ReactNode) {
+  root.render(
+    <MotionConfig
+      reducedMotion="user"
+      transition={{ duration: 0.16, ease: "easeOut" }}
+    >
+      {page}
+    </MotionConfig>,
+  );
+}
+function home(phase: Phase) {
+  render(<Start phase={phase} />);
+}
 function retryPairing() {
-  if (location.hash.startsWith("#quil=")) {
-    window.removeEventListener("hashchange", retryPairing);
-    void start();
-  }
+  if (location.hash.startsWith("#quil=")) void start();
 }
 async function start() {
-  try {
-    if (!window.quilProjects && location.hash.startsWith("#quil=")) {
-      try {
-        window.quilProjects = await connectLocal();
-      } catch {
-        window.addEventListener("hashchange", retryPairing);
-        root.render(
-          <div role="alert">
-            Could not pair with Quil. Allow local network access for your
-            trusted studio and reopen the link. If it expired, restart the
-            runtime. <a href="/">Open session-only demo</a>
-          </div>,
-        );
-        return;
-      }
+  window.removeEventListener("hashchange", retryPairing);
+  if (!window.quilProjects && location.hash.startsWith("#quil=")) {
+    home("waiting");
+    try {
+      const paired = await connectLocal();
+      if (!paired) throw Error();
+      window.quilProjects = paired;
+    } catch {
+      window.addEventListener("hashchange", retryPairing);
+      home("failed");
+      return;
     }
+  }
+  // Always give an already paired session precedence over a sample URL.
+  if (window.quilProjects && !window.quil) {
+    home("paired");
+    return;
+  }
+  if (!window.quil && location.search !== "?cards") {
+    if (location.search === "?demo") {
+      render(<Demo />);
+      return;
+    }
+    window.addEventListener("hashchange", retryPairing);
+    home("local");
+    return;
+  }
+  try {
     const css = await project.load();
     read(css, ids[0]);
-    root.render(<Editor initial={css} />);
+    render(<Editor initial={css} />);
   } catch (e) {
-    root.render(<div role="alert">Cannot open cards.css. {String(e)}</div>);
+    render(<div role="alert">Cannot open cards.css. {String(e)}</div>);
   }
 }
 void start();

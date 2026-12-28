@@ -16,6 +16,29 @@ import type {
 } from "../../contracts/Quil-Engine-Contract";
 import { connectFrame, localRoute } from "../engine/runtime/frame";
 import "./artboards.css";
+import { Top, Icon, Tools, Sheet, Brief, type Tool } from "./Workspace";
+import {
+  PanelLeftClose,
+  PanelRightClose,
+  PanelLeftOpen,
+  PanelRightOpen,
+  Search,
+  MousePointer2,
+  Minus,
+  Plus,
+  Maximize,
+  Layers,
+  X,
+  Sparkles,
+  FileText,
+  Monitor,
+  Tablet,
+  Smartphone,
+  Maximize2,
+  Minimize2,
+} from "lucide-react";
+const ToolContext = createContext<Tool>("Select");
+const ZoomContext = createContext(1);
 
 import type { Selection } from "../engine/inspection/live";
 import { Outlines } from "./LiveInspector";
@@ -24,6 +47,10 @@ import type { LivePaddingController } from "./useLivePadding";
 type Link = ReturnType<typeof connectFrame>;
 export interface BoardEditor {
   current: Link | null;
+  activeRoute?: string;
+  acknowledgement: ReactNode;
+  canDraft: boolean;
+  selectAncestor: (id: string) => void;
   selection: Selection;
   panel: ReactNode;
   actions: ReactNode;
@@ -87,6 +114,10 @@ function authorize(
   return permit;
 }
 const widths = [1280, 768, 390];
+const Viewport = createContext({ width: 0, focus: (_width: number) => {} });
+const device = (width: number) =>
+  width === 390 ? "Mobile" : width === 768 ? "Tablet" : "Desktop";
+
 const heightFor = (width: number) => (width === 390 ? 844 : 800);
 
 function BoardFrame({
@@ -96,7 +127,10 @@ function BoardFrame({
   open,
 }: Host & { board: Board; open: Props["open"] }) {
   const { route, width, scenario } = board;
+  const viewport = useContext(Viewport);
+  const Device = width === 390 ? Smartphone : width === 768 ? Tablet : Monitor;
   const editor = useContext(Editing)!;
+  const tool = useContext(ToolContext);
   const latest = useRef(editor);
   latest.current = editor;
   const [status, setStatus] = useState("Loading");
@@ -128,7 +162,7 @@ function BoardFrame({
     const observer = new ResizeObserver(([entry]) => {
       resize(
         Math.min(
-          entry.contentRect.width / width,
+          Math.floor(entry.contentRect.width) / width,
           entry.contentRect.height / heightFor(width),
         ),
       );
@@ -254,14 +288,32 @@ function BoardFrame({
     <article
       className="board"
       data-editing={selected}
+      data-verified={
+        selected &&
+        !editor.locked &&
+        !editor.selection.lost &&
+        !!editor.padding.owner &&
+        editor.selection.observation?.target.instance ===
+          editor.padding.owner &&
+        editor.padding.result?.state === "verified" &&
+        editor.padding.result.verification === "matched"
+      }
       aria-label={
         route + " · " + width + " · " + (scenario?.label ?? "Default")
       }
     >
       <div className="board-caption">
+        <Device />
         <strong title={route}>{route}</strong>
         <span>{width} px</span>
         <small>{scenario?.label ?? "Default"}</small>
+        <Icon
+          name={viewport.width ? "Show all sizes" : "Focus " + device(width)}
+          disabled={editor.locked}
+          action={() => viewport.focus(viewport.width ? 0 : width)}
+        >
+          {viewport.width ? <Minimize2 /> : <Maximize2 />}
+        </Icon>
         {failed ? (
           <button onClick={() => retry((n) => n + 1)}>Retry</button>
         ) : scenario ? (
@@ -278,7 +330,7 @@ function BoardFrame({
       <div className="board-pane" ref={pane}>
         {mounted && (
           <iframe
-            inert
+            inert={tool !== "Interact" || editor.locked}
             key={attempt}
             title={
               "Artboard " +
@@ -290,10 +342,12 @@ function BoardFrame({
             }
             sandbox="allow-scripts allow-same-origin"
             referrerPolicy="no-referrer"
-            tabIndex={-1}
+            tabIndex={tool === "Interact" ? 0 : -1}
             style={{
               width,
               height,
+              pointerEvents:
+                tool === "Interact" && !editor.locked ? "auto" : "none",
               visibility: status === "Live" ? "visible" : "hidden",
               transform: "translate(-50%, -50%) scale(" + scale + ")",
             }}
@@ -301,7 +355,7 @@ function BoardFrame({
             onLoad={(e) => loaded(e.currentTarget)}
           />
         )}
-        {status === "Live" && scale > 0 && (
+        {status === "Live" && scale > 0 && tool === "Select" && (
           <div
             className="board-target"
             style={{ width: width * scale, height: height * scale }}
@@ -341,13 +395,18 @@ function BoardFrame({
 
 function Grid({
   boards,
+  setZoom,
   server,
   api,
   open,
-}: { boards: Board[]; open: Props["open"] } & Host) {
+}: {
+  setZoom: (zoom: number) => void;
+  boards: Board[];
+  open: Props["open"];
+} & Host) {
   const editor = useContext(Editing)!;
   const pane = useRef<HTMLDivElement>(null);
-  const [size, measure] = useState({ top: 0, w: 0, h: 0 });
+  const [size, measure] = useState({ top: 0, w: 0, h: 0, compact: false });
   useLayoutEffect(() => {
     const el = pane.current!;
     let raf = 0;
@@ -357,6 +416,7 @@ function Grid({
         measure({
           top: Math.max(0, el.scrollTop),
           w: el.clientWidth,
+          compact: innerWidth <= 900,
           h: el.clientHeight,
         }),
       );
@@ -375,22 +435,110 @@ function Grid({
   const stable = useRef(size);
   if (!editor.locked) stable.current = size;
   const windowSize = stable.current;
-  const cols = windowSize.w >= 680 ? 2 : 1;
+  const factor = useContext(ZoomContext);
+  const centered = boards.length === 1;
+  const viewport = useContext(Viewport);
+  // Preserve the mounted board when the width filter changes. Release other
+  // views through their ordinary disposal path, never during a locked edit.
+  useLayoutEffect(() => {
+    const el = pane.current!;
+    el.scrollTo(0, 0);
+    measure((s) => ({ ...s, top: 0 }));
+  }, [viewport.width, boards.length]);
+  const anchor = useRef<{
+    x: number;
+    y: number;
+    left: number;
+    top: number;
+  } | null>(null);
+  useLayoutEffect(() => {
+    const el = pane.current!;
+    const a = anchor.current;
+    if (a) {
+      el.scrollTo(a.left * factor - a.x, a.top * factor - a.y);
+      anchor.current = null;
+    }
+    function wheel(e: WheelEvent) {
+      if (!e.ctrlKey && !e.metaKey) return;
+      e.preventDefault();
+      if (editor.locked) return;
+      const next = Math.min(
+        3,
+        Math.max(
+          1,
+          Math.round(factor * Math.exp(-e.deltaY * 0.002) * 100) / 100,
+        ),
+      );
+      if (next === factor) return;
+      const rect = el.getBoundingClientRect();
+      const x = e.clientX - rect.left,
+        y = e.clientY - rect.top;
+      anchor.current = {
+        x,
+        y,
+        left: (el.scrollLeft + x) / factor,
+        top: (el.scrollTop + y) / factor,
+      };
+      setZoom(next);
+    }
+    el.addEventListener("wheel", wheel, { passive: false });
+    return () => el.removeEventListener("wheel", wheel);
+  }, [factor, editor.locked, setZoom]);
+  const tool = useContext(ToolContext);
+  const drag = useRef<{
+    x: number;
+    y: number;
+    left: number;
+    top: number;
+  } | null>(null);
+  const cols = !centered && !windowSize.compact && windowSize.w >= 680 ? 2 : 1;
   // At most two complete rows and a partial row, even on tall displays.
-  const row = Math.max(320, Math.ceil(windowSize.h / 2));
+  const row = Math.max(
+    320,
+    centered
+      ? Math.ceil(Math.max(280, windowSize.h - 76) * factor)
+      : Math.ceil((windowSize.h * factor) / 2),
+  );
   const first = Math.floor(windowSize.top / row) * cols;
   const end = Math.ceil((windowSize.top + windowSize.h) / row) * cols;
   return (
     <div
       ref={pane}
       className="board-scroll"
+      data-tool={tool}
+      onPointerDown={(e) => {
+        if (
+          tool === "Pan" &&
+          !editor.locked &&
+          !(e.target as HTMLElement).closest("button")
+        ) {
+          const el = e.currentTarget;
+          drag.current = {
+            x: e.clientX,
+            y: e.clientY,
+            left: el.scrollLeft,
+            top: el.scrollTop,
+          };
+          el.setPointerCapture(e.pointerId);
+        }
+      }}
+      onPointerMove={(e) => {
+        const d = drag.current;
+        if (d)
+          e.currentTarget.scrollTo(
+            d.left + d.x - e.clientX,
+            d.top + d.y - e.clientY,
+          );
+      }}
+      onLostPointerCapture={() => (drag.current = null)}
       style={{ overflow: editor.locked ? "hidden" : "auto" }}
       tabIndex={0}
       aria-label="Visible artboards"
     >
       <div
         style={{
-          height: Math.ceil(boards.length / cols) * row,
+          width: factor * 100 + "%",
+          height: Math.ceil(boards.length / cols) * row + 76,
           position: "relative",
         }}
       >
@@ -435,8 +583,10 @@ const Routes = memo(function Routes({
   return (
     <div className="routes">
       <b>Routes</b>
+      {!routes.length && <p role="status">No matching pages</p>}
       {routes.map((r) => (
         <button key={r} aria-pressed={route === r} onClick={() => onSelect(r)}>
+          <FileText />
           {r}
         </button>
       ))}
@@ -456,6 +606,39 @@ export function Artboards({
   open,
   close,
 }: Props) {
+  const [tool, setTool] = useState<Tool>("Select"),
+    [zoom, setZoom] = useState(1),
+    [left, leftOpen] = useState(innerWidth > 900),
+    [right, rightOpen] = useState(innerWidth > 900),
+    [viewport, focus] = useState(0),
+    [search, query] = useState(""),
+    [layer, tab] = useState(false),
+    [sheet, show] = useState("");
+  const picked = editor.selection.observation;
+  const [draftTarget, jump] = useState<string>();
+  useLayoutEffect(() => {
+    if (!draftTarget) return;
+    jump(undefined);
+    if (editor.locked || picked?.target.instance !== draftTarget) return;
+    const draft =
+      modal.current?.querySelector<HTMLDetailsElement>(".hybrid-draft");
+    if (draft) {
+      draft.open = true;
+      draft.querySelector("summary")?.focus();
+      draft.scrollIntoView({ block: "nearest" });
+    }
+  }, [draftTarget, editor.locked, picked]);
+  useLayoutEffect(() => {
+    if (editor.current) {
+      rightOpen(true);
+      if (innerWidth <= 900) leftOpen(false);
+    }
+  }, [editor.current]);
+  function chooseTool(next: Tool) {
+    if (editor.locked) return;
+    if (next === "Interact") editor.release(editor.current);
+    setTool(next);
+  }
   const modal = useRef<HTMLDialogElement>(null);
   useLayoutEffect(() => {
     const el = modal.current!;
@@ -490,7 +673,7 @@ export function Artboards({
     [],
   );
   const route = routes.includes(chosen) ? chosen : "";
-  const other = compare !== route && routes.includes(compare) ? compare : "";
+
   const states = cases.filter((s) => s.kind && !s.stale && s.route === route);
   const mode = states.some((s) => s.id === filter)
     ? filter
@@ -498,14 +681,20 @@ export function Artboards({
       ? filter
       : "";
   const missing = filter !== "" && mode === "";
+  const singleState = !!mode && mode !== "*";
+  const other =
+    routes.includes(compare) && (compare !== route || singleState)
+      ? compare
+      : "";
   const boards: Board[] = [];
   if (route && !missing)
     for (const scenario of mode === "*"
       ? [undefined, ...states]
       : [states.find((s) => s.id === mode)]) {
-      for (const width of widths) {
+      for (const width of viewport ? [viewport] : widths) {
         boards.push({ route, width, scenario });
-        if (other && !scenario) boards.push({ route: other, width });
+        if (other && (!scenario || singleState))
+          boards.push({ route: other, width });
       }
     }
   return (
@@ -513,90 +702,393 @@ export function Artboards({
       <dialog
         ref={modal}
         className="boards"
+        onKeyDown={(e) => {
+          if (
+            sheet ||
+            e.ctrlKey ||
+            e.metaKey ||
+            e.altKey ||
+            (e.target as HTMLElement).closest("input,select,textarea")
+          )
+            return;
+          const key = e.key.toLowerCase();
+          if (key === "v") chooseTool("Select");
+          if (key === "i") chooseTool("Interact");
+          if (key === "h") chooseTool("Pan");
+        }}
         aria-label="Artboards"
         onCancel={(e) => {
           e.preventDefault();
           if (!editor.locked) close();
         }}
       >
-        <div className="board-tools">
-          <b>Artboards</b>
-          <select
-            disabled={editor.locked}
-            aria-label="Artboard state"
-            value={filter}
-            onChange={(e) => select(e.target.value)}
-          >
-            {missing && (
-              <option value={filter} disabled>
-                State unavailable
-              </option>
+        <div className="quil qlive">
+          <Top
+            name={catalog.label}
+            offline={blocked}
+            connected
+            preview={false}
+            locked={editor.locked}
+            change={(p) => {
+              if (p) close();
+            }}
+            projects={() => show("Project")}
+            settings={() => show("Settings")}
+            agent={() => show("Agent")}
+            status={
+              blocked
+                ? "Reconnecting…"
+                : editor.padding.locked
+                  ? editor.padding.status
+                  : editor.acknowledgement
+            }
+          />
+          <div className="qbody">
+            {left && (
+              <div className="qleft">
+                <div className="qtabs">
+                  <button aria-pressed={!layer} onClick={() => tab(false)}>
+                    Pages
+                  </button>
+                  <button aria-pressed={layer} onClick={() => tab(true)}>
+                    Layers
+                  </button>
+                  <Icon
+                    name="Collapse navigation"
+                    action={() => leftOpen(false)}
+                  >
+                    <PanelLeftClose />
+                  </Icon>
+                </div>
+                {layer ? (
+                  <div className="qnavlist">
+                    {picked ? (
+                      <>
+                        {[...picked.ancestors].reverse().map((a, i) => (
+                          <button
+                            disabled={editor.locked}
+                            key={a.instance}
+                            style={{ paddingLeft: Math.min(62, 10 + i * 9) }}
+                            onClick={() => editor.selectAncestor(a.instance)}
+                          >
+                            <Layers />
+                            {a.tag}
+                          </button>
+                        ))}
+                        <strong>{picked.tag}</strong>
+                      </>
+                    ) : (
+                      <div className="qblank">
+                        Select an element to see its ancestors.
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  <>
+                    <label className="qsearch">
+                      <Search />
+                      <input
+                        placeholder="Search pages"
+                        value={search}
+                        onChange={(e) => query(e.target.value)}
+                      />
+                    </label>
+                    <div className="board-routes" inert={editor.locked}>
+                      <Routes
+                        routes={routes.filter((r) =>
+                          r.toLowerCase().includes(search.toLowerCase()),
+                        )}
+                        route={route}
+                        onSelect={onSelect}
+                      />
+                    </div>
+                    {!!states.length && (
+                      <div className="qnavlist">
+                        <strong>States</strong>
+                        {states.map((s) => (
+                          <button
+                            key={s.id}
+                            disabled={editor.locked}
+                            aria-pressed={s.id === filter}
+                            onClick={() => select(s.id)}
+                          >
+                            {s.label}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </>
+                )}
+              </div>
             )}
-            <option value="">Default</option>
-            <option value="*">All states</option>
-            {states.map((s) => (
-              <option key={s.id} value={s.id}>
-                {s.label}
-              </option>
-            ))}
-          </select>
-          <select
-            aria-label="Compare route"
-            disabled={editor.locked || (!!mode && mode !== "*")}
-            value={other}
-            onChange={(e) => pin(e.target.value)}
-          >
-            <option value="">Compare route</option>
-            {routes
-              .filter((r) => r !== route)
-              .map((r) => (
-                <option key={r}>{r}</option>
-              ))}
-          </select>
-          <span>{boards.length} views</span>
-          {editor.actions}
-          <button disabled={editor.locked} onClick={close}>
-            Back to preview
-          </button>
-        </div>
-        <div className="board-body">
-          {editor.panel ? (
-            <div className="board-inspector">
-              <button
-                disabled={editor.locked}
-                onClick={() => editor.release(editor.current)}
+            <div className="qcenter qboardcenter">
+              <div className="board-tools">
+                {!left && (
+                  <Icon
+                    name="Open navigation"
+                    action={() => {
+                      leftOpen(true);
+                      if (innerWidth <= 900) rightOpen(false);
+                    }}
+                  >
+                    <PanelLeftOpen />
+                  </Icon>
+                )}
+                <select
+                  disabled={editor.locked}
+                  aria-label="Artboard state"
+                  value={filter}
+                  onChange={(e) => select(e.target.value)}
+                >
+                  {missing && (
+                    <option value={filter} disabled>
+                      State unavailable
+                    </option>
+                  )}
+                  <option value="">Default</option>
+                  <option value="*">All states</option>
+                  {states.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.label}
+                    </option>
+                  ))}
+                </select>
+                <select
+                  aria-label="Viewport filter"
+                  value={viewport}
+                  disabled={editor.locked}
+                  onChange={(e) => {
+                    focus(+e.target.value);
+                    setZoom(1);
+                  }}
+                >
+                  <option value={0}>All sizes</option>
+                  {widths.map((w) => (
+                    <option key={w} value={w}>
+                      {device(w)} · {w}
+                    </option>
+                  ))}
+                </select>
+                <select
+                  aria-label="Compare route"
+                  disabled={editor.locked}
+                  value={other}
+                  onChange={(e) => pin(e.target.value)}
+                >
+                  <option value="">Compare route</option>
+                  {routes
+                    .filter((r) => r !== route || singleState)
+                    .map((r) => (
+                      <option key={r} value={r}>
+                        {r === route ? "Default · " + r : r}
+                      </option>
+                    ))}
+                </select>
+                <span>
+                  {boards.length} {boards.length === 1 ? "view" : "views"}
+                </span>
+                {editor.actions}
+                <Icon
+                  name="Zoom out"
+                  disabled={editor.locked || zoom <= 1}
+                  action={() => setZoom(Math.max(1, zoom - 0.25))}
+                >
+                  <Minus />
+                </Icon>
+                <button disabled={editor.locked} onClick={() => setZoom(1)}>
+                  {Math.round(zoom * 100)}%
+                </button>
+                <Icon
+                  name="Zoom in"
+                  disabled={editor.locked || zoom >= 3}
+                  action={() => setZoom(Math.min(3, zoom + 0.25))}
+                >
+                  <Plus />
+                </Icon>
+                {!right && (
+                  <Icon
+                    name="Open properties"
+                    action={() => {
+                      rightOpen(true);
+                      if (innerWidth <= 900) leftOpen(false);
+                    }}
+                  >
+                    <PanelRightOpen />
+                  </Icon>
+                )}
+              </div>
+              <ToolContext.Provider value={tool}>
+                <Viewport.Provider
+                  value={{
+                    width: viewport,
+                    focus: (w) => {
+                      focus(w);
+                      setZoom(1);
+                    },
+                  }}
+                >
+                  <ZoomContext.Provider value={zoom}>
+                    {blocked ? (
+                      <p role="status">
+                        Waiting for the project and preview to reconnect.
+                      </p>
+                    ) : !route ? (
+                      <p>
+                        Select a route or open a concrete path in Preview first.
+                      </p>
+                    ) : missing ? (
+                      <p role="alert">
+                        This state is stale or unavailable. Choose a different
+                        state.
+                      </p>
+                    ) : (
+                      <Grid
+                        key={JSON.stringify([
+                          server.session,
+                          catalog.generation,
+                          route,
+                          mode,
+                          states.map((s) => [s.id, s.version]),
+                        ])}
+                        {...{ boards, server, api, open, setZoom }}
+                      />
+                    )}
+                  </ZoomContext.Provider>
+                </Viewport.Provider>
+              </ToolContext.Provider>
+              <Tools
+                history={false}
+                tool={tool}
+                choose={chooseTool}
+                locked={editor.locked}
               >
-                ← Routes
-              </button>
-              {editor.panel}
+                <Icon
+                  name="Reset zoom"
+                  action={() => setZoom(1)}
+                  disabled={editor.locked}
+                >
+                  <Maximize />
+                </Icon>
+              </Tools>
             </div>
+            {right && (
+              <div className="qright board-inspector">
+                <div className="qbetween qprop">
+                  <strong>Properties</strong>
+                  {editor.current && (
+                    <Icon
+                      name="Clear selection"
+                      disabled={editor.locked}
+                      action={() => editor.release(editor.current)}
+                    >
+                      <X />
+                    </Icon>
+                  )}
+                  <Icon
+                    name="Collapse properties"
+                    disabled={editor.locked}
+                    action={() => rightOpen(false)}
+                  >
+                    <PanelRightClose />
+                  </Icon>
+                </div>
+                {editor.panel ? (
+                  <>
+                    {picked && (
+                      <div className="qselected">
+                        <Layers />
+                        <strong>{picked.tag}</strong>
+                        <span>
+                          {Math.round(picked.bounds.width)} ×{" "}
+                          {Math.round(picked.bounds.height)}
+                        </span>
+                      </div>
+                    )}
+                    {editor.panel}
+                  </>
+                ) : (
+                  <div className="qblank">
+                    <MousePointer2 />
+                    Select an element to inspect its source and available edits.
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+          {sheet === "Agent" ? (
+            <Brief
+              key={picked?.target.instance ?? route}
+              close={() => show("")}
+              context={
+                catalog.label +
+                " · " +
+                (editor.activeRoute ?? route) +
+                " · " +
+                (picked?.tag ?? "Page") +
+                " · " +
+                (picked?.context.scenario ?? "Default")
+              }
+            >
+              {editor.canDraft && picked ? (
+                <button
+                  disabled={editor.locked}
+                  onClick={() => {
+                    show("");
+                    rightOpen(true);
+                    if (innerWidth <= 900) leftOpen(false);
+                    jump(picked.target.instance);
+                  }}
+                >
+                  <Sparkles />
+                  Open hybrid draft for this element
+                </button>
+              ) : (
+                <small>
+                  Select an editable element in Default to review available
+                  hybrid changes.
+                </small>
+              )}
+            </Brief>
           ) : (
-            <div className="board-routes" inert={editor.locked}>
-              <Routes {...{ routes, route, onSelect }} />
-            </div>
-          )}
-          {blocked ? (
-            <p role="status">
-              Waiting for the project and preview to reconnect.
-            </p>
-          ) : !route ? (
-            <p>Select a route or open a concrete path in Preview first.</p>
-          ) : missing ? (
-            <p role="alert">
-              This state is stale or unavailable. Choose a different state.
-            </p>
-          ) : (
-            <Grid
-              key={JSON.stringify([
-                server.session,
-                catalog.generation,
-                route,
-                other,
-                mode,
-                states.map((s) => [s.id, s.version]),
-              ])}
-              {...{ boards, server, api, open }}
-            />
+            sheet && (
+              <Sheet title={sheet} close={() => show("")}>
+                {sheet === "Project" ? (
+                  <>
+                    {catalog.label}
+                    <small>
+                      Return to Preview and stop the current session to choose
+                      another project.
+                    </small>
+                    <button disabled={editor.locked} onClick={close}>
+                      Return to Preview
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <label>
+                      Canvas scale
+                      <select
+                        disabled={editor.locked}
+                        value={zoom}
+                        onChange={(e) => setZoom(+e.target.value)}
+                      >
+                        {zoom % 0.25 !== 0 && (
+                          <option value={zoom}>
+                            {Math.round(zoom * 100)}%
+                          </option>
+                        )}
+                        {Array.from({ length: 9 }, (_, i) => (
+                          <option key={i} value={1 + i / 4}>
+                            {100 + i * 25}%
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <small>V Select · I Interact · H Pan</small>
+                  </>
+                )}
+              </Sheet>
+            )
           )}
         </div>
       </dialog>
