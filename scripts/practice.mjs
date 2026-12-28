@@ -24,5 +24,9 @@ if (
 }
 await registerOrbit(folder);
 const { runConnector } = await import("../dist/connect/runtime/cli.mjs");
-const { visualReview } = await import("./visual-review.mjs");
-await runConnector([folder, ...process.argv.slice(2)], visualReview(folder));
+const { withAgents, preference } = await import("./agents.mjs");
+const args = process.argv.slice(2),
+  provider = preference(args);
+if (provider && !args.includes("--mcp") && !args.includes("--claude"))
+  args.push("--mcp");
+await runConnector([folder, ...args], withAgents(folder, undefined, provider));

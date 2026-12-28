@@ -1,5 +1,6 @@
 import { claim, inspect } from "../connector/project.mjs";
 import { sessions, install } from "./sessions.mjs";
+import { withAgents, preference } from "./agents.mjs";
 import { visualReview } from "./visual-review.mjs";
 import { runConnector } from "../dist/connect/runtime/cli.mjs";
 import { realpathSync } from "node:fs";
@@ -7,12 +8,17 @@ import { realpathSync } from "node:fs";
 async function start([folder, ...args]) {
   if (!folder || folder.startsWith("-"))
     throw Error("Pass the project folder first.");
+  const provider = preference(args);
+  if (provider && !args.includes("--mcp") && !args.includes("--claude"))
+    args.push("--mcp");
   const flags = args.filter((a) =>
     ["--no-open", "--mcp", "--claude"].includes(a),
   );
   const [action, id, message, ...rest] = args.filter((a) => !flags.includes(a));
   if (rest.length || (message !== undefined && action !== "--checkpoint"))
     throw Error("Unexpected session options");
+  if (provider && action === "--direct")
+    throw Error("Use a design session with --agent");
   if (action === "--direct" && !id)
     return runConnector([folder, ...flags], visualReview(realpathSync(folder)));
   if (
@@ -41,7 +47,7 @@ async function start([folder, ...args]) {
   console.error(session.name + " · " + session.root);
   await runConnector(
     [session.root, ...flags],
-    visualReview(session.root, session),
+    withAgents(session.root, session, provider, () => manager.read(session.id)),
   );
 }
 start(process.argv.slice(2)).catch((e) => {

@@ -32,7 +32,7 @@ export async function executable(name, root) {
   }
 }
 
-export async function register(session, root, claude) {
+export async function register(session, root, claude, preferred) {
   const bytes = await readFile(new URL("./relay.cjs", import.meta.url));
   const relay = join(session.dir, "relay-" + hash(bytes) + ".cjs");
   try {
@@ -51,6 +51,15 @@ export async function register(session, root, claude) {
       "MCP stdio configuration: " +
         JSON.stringify({ command: args[0], args: args.slice(1) }),
     );
+    // Print a session-scoped configuration. Never overwrite user or team settings.
+    const stdio = {command: args[0], args: args.slice(1)};
+    if (preferred === "codex")
+      console.error("[mcp_servers.quil]\ncommand = " + JSON.stringify(stdio.command) +
+        "\nargs = " + JSON.stringify(stdio.args));
+    if (preferred === "opencode")
+      console.error(JSON.stringify({mcp:{quil:{type:"local",command:args,enabled:true}}}));
+    if (preferred === "antigravity" || preferred === "claude")
+      console.error(JSON.stringify({mcpServers:{quil:stdio}}));
     return;
   }
   const bin = await executable("claude", root.path);

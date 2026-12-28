@@ -623,6 +623,7 @@ export type CommandPreviewResult =
   | {action:"cancel";command:string};
 export type StudioRequest =
   | ["code", SessionId, string]
+  | ["agent_workspace", SessionId, string]
   | ["visual_review", SessionId, string]
   | ["hybrid", SessionId, string]
   | ["hybrid_apply", SessionId, string]
@@ -733,6 +734,7 @@ export type VisualReview = {error:string} | {revision:string;label:string;choice
 export type CodeResponse = {count:number} | {files:CodeFile[]} | CodePatch;
 export interface StudioRuntime {
   readonly designBranch?:string;
+  agentWorkspace?(session:SessionId,query:string):Task<string>;
   visualReview?(session:SessionId,query:string):Task<VisualReview>;
   code?(session:SessionId,query:string):Task<CodeResponse>;
   hybridApply?(session:SessionId,ref:{draft:string;version:string;digest:string}):Task<LiveCommandResult>;

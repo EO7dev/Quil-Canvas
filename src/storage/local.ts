@@ -158,7 +158,7 @@ export async function connectLocal(): Promise<StudioProjects | undefined> {
       credentials: "omit",
       redirect: "error",
       cache: "no-store",
-      signal: AbortSignal.timeout(args[0] === "changes" ? 5000 : 30000),
+      signal: AbortSignal.timeout(args[0] === "changes" ? 5000 : args[0] === "agent_workspace" ? 120000 : 30000),
       headers: {
         "Content-Type": "application/json",
         Authorization: "Bearer " + credential,
@@ -200,6 +200,7 @@ export async function connectLocal(): Promise<StudioProjects | undefined> {
         return result;
       if (result?.ok === true) {
         const v = result.value;
+        if(args[0]==="agent_workspace" && typeof v==="string" && v.length<=4000000) return result;
         if(args[0]==="visual_review"){
           const parsed=visualReview.safeParse(v);
           if(parsed.success)return {ok:true,value:parsed.data as T};
@@ -368,6 +369,7 @@ export async function connectLocal(): Promise<StudioProjects | undefined> {
   return {
     runtime: {
       ...(typeof paired.designBranch==="string" && /^quil\/[a-f0-9]{12}$/.test(paired.designBranch)?{designBranch:paired.designBranch}:{}),
+      ...(paired.agentWorkspace===true?{agentWorkspace:(session,query)=>request(["agent_workspace",session,query])}:{}),
       ...(paired.review===true?{visualReview:(session,query)=>request(["visual_review",session,query])}:{}),
       ...(paired.code==="session-v1"?{code:(session,query)=>request(["code",session,query])}:{}),
       ...(paired.hybrid === "proposal-only-v1"

@@ -19,7 +19,7 @@ const allowed = (path) =>
     path,
   );
 const limit = 32 * 1024 * 1024;
-function snapshot(root, base) {
+export function snapshot(root, base) {
   const files = new Map();
   let size = 0,
     count = 0;
@@ -82,7 +82,7 @@ function snapshot(root, base) {
   }
   return files;
 }
-function digest(files) {
+export function digest(files) {
   const hash = createHash("sha256");
   for (const path of [...files.keys()].sort()) {
     const data = files.get(path);

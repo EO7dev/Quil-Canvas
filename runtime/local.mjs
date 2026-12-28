@@ -31,7 +31,7 @@ async function body(req) {
     const tuple = JSON.parse(Buffer.concat(chunks).toString());
     if (
       Array.isArray(tuple) &&
-      (bytes <= 4096 || tuple[0] === "mapping" ||
+      (bytes <= 4096 || (tuple[0]==="agent_workspace" && bytes<=262144) || tuple[0] === "mapping" ||
         (tuple[0]==="inspection"&&bytes<=262144)) &&
       tuple.length >= 1 &&
       tuple.length <= 3 &&
@@ -104,6 +104,7 @@ export async function startLocal(
         try {
           // Keep only the already authenticated inspection exchange alive
           // until owned draft cleanup has received its acknowledgement.
+          await review?.agents?.close();
           await commands?.close();
         } finally {
           token = undefined;
@@ -163,10 +164,34 @@ export async function startLocal(
       pairing = undefined;
       deadline = now() + 15 * minute;
       applyEnabled = hybrid && h["x-quil-version"] === "0.12";
-      return send(200, {token, ...(!studio ? {code:"session-v1",review:!!review,designBranch:review?.branch} : {}), ...(connector ? {connector: {protocol:"connect-v1", version:connector.version}} : {}), ...(applyEnabled ?
+      return send(200, {token, ...(!studio ? {...(review?.agents ? {agentWorkspace:true}:{}),code:"session-v1",review:!!review,designBranch:review?.branch} : {}), ...(connector ? {connector: {protocol:"connect-v1", version:connector.version}} : {}), ...(applyEnabled ?
         {hybrid:"proposal-only-v1",hybridApply:"reviewed-apply-v1"} : {})});
     }
     if (!token || h.authorization !== "Bearer " + token) return send(401);
+    if (args[0] === "agent_workspace") {
+      const owner = session.selected();
+      const active = () => !studio && !closing && owner && session.selected() === owner &&
+        app.snapshot(owner)?.session === args[1] && app.snapshot(owner)?.phase === "running" && app.snapshot(owner)?.owned && now() < deadline;
+      if (!review?.agents || h["x-quil-version"] !== "0.12" || args.length !== 3 ||
+          typeof args[2] !== "string" || !active()) return send(403);
+      try {
+        const query = JSON.parse(args[2]);
+        const mutation = ["apply", "undo"].includes(query.action);
+        if (mutation && pendingRead) await pendingRead.promise;
+        if (mutation && pending) return send(409);
+        if (mutation) pending = true;
+        try {
+          if (mutation && await commands.mutationBlocked()) return send(409);
+          const result = await review.agents.request(query, {
+            active, origin, session: args[1], cases: agent.cases(),
+          });
+          if (!active()) return send(409);
+          return send(200, {ok:true, value:JSON.stringify(result)});
+        } finally {
+          if (mutation) pending = false;
+        }
+      } catch { return send(400); }
+    }
     // Read-only polling cannot extend the pairing lifetime or grant hosted studios source access.
     if (args[0] === "code" || args[0] === "visual_review") {
       const owner = session.selected();
@@ -617,6 +642,7 @@ export async function startLocal(
 
     if (closing) return send(401);
     if (result.ok && args[0] === "stop") {
+      await review?.agents?.reset();
       await commands.reset();
       agent.invalidate();
     }

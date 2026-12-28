@@ -61,7 +61,7 @@ export async function runConnector(argv, review) {
     if (opt.agent) {
       disconnect = await bridge(host, session, root);
       try {
-        await register(session, root, opt.claude);
+        await register(session, root, opt.claude, review?.agents?.preferred);
       } catch {
         console.error(
           "Agent registration could not be confirmed. Check claude mcp list or restart with --mcp. Manual editing remains available.",

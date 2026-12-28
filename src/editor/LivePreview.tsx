@@ -1,3 +1,4 @@
+import { Agents } from "./Agents";
 import {PanelLeftClose,PanelLeftOpen,FileText, Smartphone,Tablet,Monitor,RefreshCw, RotateCw, Square, PenTool, Pointer, ArrowRight} from "lucide-react";
 import { Artboards, type Board, type BoardEditor } from "./Artboards";
 import { Top, Brief, Sheet } from "./Workspace";
@@ -715,7 +716,12 @@ export function LivePreview({
           locked={!server.instrumented || locked || status !== "Live" || stale}
           projects={()=>showSheet("Projects")} settings={()=>showSheet("Preview settings")} agent={()=>showSheet("Agent")}
           change={preview=>{if(!preview){padding.invalidateHistoryTarget();boardMode.current=true;setBoards(true)}}}/>
-        {workspaceSheet==="Agent"?<Brief key={lastRoute.current} context={[catalog.label,lastRoute.current,primarySelection.observation?.tag??"Page"].join(" · ")} close={()=>showSheet("")}/>:workspaceSheet&&
+        {workspaceSheet==="Agent" && api.agentWorkspace ? <Agents
+          api={api.agentWorkspace} session={server.session} path={lastRoute.current}
+          context={[catalog.label,lastRoute.current,selection.observation?.tag??"Page",
+            selection.observation?.target.site,selection.observation?.context.scenario,
+            selection.observation?.states.join(", "),viewportWidth+"px"].filter(Boolean).join(" · ")}
+          close={()=>showSheet("")}/> : workspaceSheet==="Agent"?<Brief key={lastRoute.current} context={[catalog.label,lastRoute.current,primarySelection.observation?.tag??"Page"].join(" · ")} close={()=>showSheet("")}/>:workspaceSheet&&
           <Sheet title={workspaceSheet} close={()=>showSheet("")}>
             {workspaceSheet==="Projects"?<>
               <strong>{catalog.label}</strong><small>End this preview to return to the project picker. Saved changes stay in your project.</small>

@@ -61,6 +61,14 @@ Start with a trusted React/Vite app. Quil also has limited support for conventio
 5. Once **Live**, use **Preview** to navigate the app. In **Design**, select an element with a supported source mapping and apply an adjustment. Your project uses its own routes and states. See the [state adapter guide](docs/M03.5-Verification.md) to register repeatable scenarios.
 6. Open **Code** to review edits since connecting. The branch appears in its header. Run Git commands and coding agents in the printed worktree. Changes remain local until you explicitly submit them.
 
+## Draft with a coding agent
+
+Start Orbit with `npm run practice -- --agent codex` or run `npm run studio -- /absolute/path/to/app --agent codex`. Choose `claude`, `codex`, `antigravity` or `opencode`. The flag selects a preferred CLI and prints local MCP setup. You can also choose an agent in the UI without the flag.
+
+Once the local preview says **Live**, open **Agent**. Describe the route, interaction and states. Choose **Generate** to share project context with your configured CLI or **Prepare external handoff** to inspect a brief and import a JSON proposal. Open **Review changes** for each draft before previewing it, checking states, editing in a separate Quil tab or merging. The merge target is the current design session or the bundled practice project. Drafts expire when the preview stops.
+
+Read [Agent workspace](docs/Agent-Workspace.md) for provider setup, the trust boundary, an example and verification commands.
+
 ## Review the design session
 
 Run these commands in **Quil-Canvas** with the original project path and the printed ID. Use a second terminal while the editor is running. Review changes before checkpointing. Checkpoints include **all tracked modifications and staged files** in the worktree. New files must be reviewed and staged manually. Quil never merges automatically.
