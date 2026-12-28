@@ -10,6 +10,7 @@ import { DiffViewer } from "./DiffViewer";
 import { ChangedFiles } from "./ChangedFiles";
 import { ChangeDetails } from "./ChangeDetails";
 import "./code.css";
+import { VisualComparison } from "./VisualComparison";
 export type CodeHost = {
   api: StudioRuntime;
   session: SessionId;
@@ -87,6 +88,9 @@ export function CodeTab({
       clearTimeout(timer);
     };
   }, [api, session, key, open, locked]);
+  const comparison = api.visualReview && (
+    <VisualComparison key={key} host={host} edit={expected} offline={offline} />
+  );
   function exit(mode = preview) {
     show(false);
     if (mode !== preview) change(mode);
@@ -130,7 +134,7 @@ export function CodeTab({
                 <button onClick={() => exit(true)}>Preview</button>
                 <button aria-pressed="true">Code {count || ""}</button>
               </nav>
-              <span>Read only · Session</span>
+              <span>{api.designBranch ?? "Read only · Session"}</span>
             </header>
             {offline && (
               <div role="alert">
@@ -142,7 +146,10 @@ export function CodeTab({
               <div className="qcEmpty">
                 {!files
                   ? "Loading changes…"
-                  : "No saved edits in this session."}
+                  : api.designBranch
+                    ? "No edits recorded since connecting. Use --diff to review earlier session changes."
+                    : "No saved edits in this session."}
+                {files && comparison}
               </div>
             ) : (
               <main>
@@ -200,6 +207,7 @@ export function CodeTab({
                   ) : (
                     <DiffViewer key={key + split} patch={patch} split={split} />
                   )}
+                  {comparison}
                 </article>
                 <ChangeDetails
                   file={file}

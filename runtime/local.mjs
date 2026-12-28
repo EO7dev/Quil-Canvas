@@ -48,6 +48,7 @@ export async function startLocal(
   {
     studio,
     connector,
+    review,
     now = Date.now,
     registry = createRegistry(),
     writes = false,
@@ -162,12 +163,12 @@ export async function startLocal(
       pairing = undefined;
       deadline = now() + 15 * minute;
       applyEnabled = hybrid && h["x-quil-version"] === "0.12";
-      return send(200, {token, ...(!studio ? {code:"session-v1"} : {}), ...(connector ? {connector: {protocol:"connect-v1", version:connector.version}} : {}), ...(applyEnabled ?
+      return send(200, {token, ...(!studio ? {code:"session-v1",review:!!review,designBranch:review?.branch} : {}), ...(connector ? {connector: {protocol:"connect-v1", version:connector.version}} : {}), ...(applyEnabled ?
         {hybrid:"proposal-only-v1",hybridApply:"reviewed-apply-v1"} : {})});
     }
     if (!token || h.authorization !== "Bearer " + token) return send(401);
     // Read-only polling cannot extend the pairing lifetime or grant hosted studios source access.
-    if (args[0] === "code") {
+    if (args[0] === "code" || args[0] === "visual_review") {
       const owner = session.selected();
       const active = () => !studio && !closing && owner && session.selected() === owner &&
         app.snapshot(owner)?.session === args[1] && now() < deadline;
@@ -175,7 +176,10 @@ export async function startLocal(
           h["x-quil-version"] !== "0.12" || !active()) return send(403);
       try {
         const changes = agent.changes;
-        const value = await changes.reviewCode(args[2]);
+        if(args[0]==="visual_review" && (!review || app.snapshot(owner)?.phase!=="running"))return send(403);
+        const value = args[0]==="visual_review"
+          ? await review(args[2],agent.cases(),id=>agent.authorizeCase(id))
+          : await changes.reviewCode(args[2]);
         if (!active()) return send(409);
         return send(200, {ok:true, value});
       } catch { return send(409); }

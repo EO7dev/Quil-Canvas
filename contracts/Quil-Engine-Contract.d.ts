@@ -623,6 +623,7 @@ export type CommandPreviewResult =
   | {action:"cancel";command:string};
 export type StudioRequest =
   | ["code", SessionId, string]
+  | ["visual_review", SessionId, string]
   | ["hybrid", SessionId, string]
   | ["hybrid_apply", SessionId, string]
   | ["command", SessionId, string]
@@ -728,8 +729,11 @@ export interface CodeRow {
   words?: [number,string][];
 }
 export interface CodePatch extends CodeStats { revision: string; rows: CodeRow[] }
+export type VisualReview = {error:string} | {revision:string;label:string;choices:{id:string;route:string;label:string;version:string}[]} | {revision:string;before:string;after:string};
 export type CodeResponse = {count:number} | {files:CodeFile[]} | CodePatch;
 export interface StudioRuntime {
+  readonly designBranch?:string;
+  visualReview?(session:SessionId,query:string):Task<VisualReview>;
   code?(session:SessionId,query:string):Task<CodeResponse>;
   hybridApply?(session:SessionId,ref:{draft:string;version:string;digest:string}):Task<LiveCommandResult>;
   hybrid?(session:SessionId,payload:string):Task<HybridReview>;

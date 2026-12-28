@@ -7,7 +7,7 @@
   "scripts": {
     "build:connect": "npm run build && node connector/build.mjs",
     "prestudio": "npm run build:connect",
-    "studio": "node dist/connect/runtime/cli.mjs",
+    "studio": "node scripts/studio.mjs",
     "prepractice": "npm run build:connect",
     "practice": "node scripts/practice.mjs",
     "check:connect:browser": "node --test tests/connect-browser.mjs",
@@ -18,6 +18,7 @@
     "example": "vite example",
     "check:browser": "node tests/browser.mjs",
     "check:editor": "node --test --test-concurrency=1 tests/editor-demo.mjs tests/editor-interact.mjs tests/workspace.mjs tests/artboards.mjs tests/connect-browser.mjs",
+    "check:sessions": "npm run build:connect && node --test tests/design-sessions.mjs",
     "check:code": "npm run build:connect && node --test --test-concurrency=1 tests/code.test.mjs tests/code-browser.mjs tests/workspace.mjs tests/local.mjs",
     "check:orbit": "npm run build:connect && node --test --test-concurrency=1 tests/orbit.mjs tests/workspace.mjs",
     "check:desktop": "node tests/desktop.mjs",

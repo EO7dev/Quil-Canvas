@@ -1,5 +1,12 @@
 import {codeResponse} from "./code";
 import { z } from "zod";
+const revision=z.string().regex(/^[a-f0-9]{64}$/);
+const png=z.string().max(4000000).regex(/^iVBORw0KGgo[A-Za-z0-9+/]+=*$/);
+const visualReview=z.union([
+ z.strictObject({error:z.string().max(240)}),
+ z.strictObject({revision,before:png,after:png}),
+ z.strictObject({revision,label:z.string().max(100),choices:z.array(z.strictObject({id:z.string(),label:z.string(),route:z.string(),version:z.string()})).max(64)})
+]);
 const scalar = z.union([z.int().min(0).max(10000), z.string().max(64)]);
 const hybridReview = z.union([
   z.strictObject({ phase: z.enum(["sampled", "discarded"]) }),
@@ -193,6 +200,11 @@ export async function connectLocal(): Promise<StudioProjects | undefined> {
         return result;
       if (result?.ok === true) {
         const v = result.value;
+        if(args[0]==="visual_review"){
+          const parsed=visualReview.safeParse(v);
+          if(parsed.success)return {ok:true,value:parsed.data as T};
+          throw Error(interrupted);
+        }
         if (args[0] === "code") {
           const parsed=codeResponse.safeParse(v);
           if(parsed.success)return {ok:true,value:parsed.data as T};
@@ -355,6 +367,8 @@ export async function connectLocal(): Promise<StudioProjects | undefined> {
   }
   return {
     runtime: {
+      ...(typeof paired.designBranch==="string" && /^quil\/[a-f0-9]{12}$/.test(paired.designBranch)?{designBranch:paired.designBranch}:{}),
+      ...(paired.review===true?{visualReview:(session,query)=>request(["visual_review",session,query])}:{}),
       ...(paired.code==="session-v1"?{code:(session,query)=>request(["code",session,query])}:{}),
       ...(paired.hybrid === "proposal-only-v1"
         ? {

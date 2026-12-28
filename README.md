@@ -41,7 +41,7 @@ Quil installs the bundled app's dependencies on first use and registers 24 scena
 
 Start with a trusted React/Vite app. Quil also has limited support for conventionally configured Next.js 16 projects.
 
-1. **In your app's folder**, follow its setup guide. Install dependencies with its usual package manager (for example, `npm ci` for an npm project with a package lock) and configure any required environment variables. Check `git status --short` and start with a clean working tree so you can identify Quil's changes.
+1. **In your app's Git repository**, check `git status --short`. Save or stash changes and switch to the branch you want to design from. Quil creates a sibling worktree on a new `quil/<id>` branch at the current commit. Each launch without a session ID starts a new session. The original checkout stays in place.
 2. **In the Quil-Canvas folder**, run the command for your platform. Replace the example path with the absolute path to the local directory containing your app or workspace's `package.json`. Keep the quotes around paths with spaces.
 
    macOS or Linux
@@ -56,13 +56,37 @@ Start with a trusted React/Vite app. Quil also has limited support for conventio
    npm run studio -- "C:\Users\Alex\projects\my-app"
    ```
 
-3. Choose **Open project**, select the app and inspect its package manager. Choose **Review dev** or another supported development script. Check the folder and command before choosing **Approve and start**. The script and plugins run with your local permissions. Quil launches the server for you.
-4. Once **Live**, use **Preview** to navigate the app. In **Design**, select an element with a supported source mapping and apply an adjustment. Your project uses its own routes and states. See the [state adapter guide](docs/M03.5-Verification.md) to register repeatable scenarios.
-5. Open **Code** to review session changes. In your app's folder, run `git status --short` and `git diff` to verify the files on disk before committing.
+3. Save the ID and worktree path printed by the terminal. With a root npm lockfile, Quil runs `npm ci --ignore-scripts` in the new tree. For other package managers or a failed install, install dependencies manually there and resume with the ID below. Configure any required local environment in that tree. Ignored files such as `.env` are not copied.
+4. Choose **Open project**, select the app and inspect its package manager. Choose **Review dev** or another supported development script. Check the folder and command before choosing **Approve and start**. The script and plugins run with your local permissions. Quil launches the server for you.
+5. Once **Live**, use **Preview** to navigate the app. In **Design**, select an element with a supported source mapping and apply an adjustment. Your project uses its own routes and states. See the [state adapter guide](docs/M03.5-Verification.md) to register repeatable scenarios.
+6. Open **Code** to review edits since connecting. The branch appears in its header. Run Git commands and coding agents in the printed worktree. Changes remain local until you explicitly submit them.
+
+## Review the design session
+
+Run these commands in **Quil-Canvas** with the original project path and the printed ID. Use a second terminal while the editor is running. Review changes before checkpointing. Checkpoints include **all tracked modifications and staged files** in the worktree. New files must be reviewed and staged manually. Quil never merges automatically.
+
+```sh
+npm run studio -- "/path/to/app" --list
+npm run studio -- "/path/to/app" --diff SESSION_ID
+npm run studio -- "/path/to/app" --checkpoint SESSION_ID "Adjust payment form spacing"
+npm run studio -- "/path/to/app" --resume SESSION_ID
+```
+
+The worktree preserves uncommitted changes. After reconnecting, `--diff` shows Git status and the tracked diff since the original commit, including earlier checkpoints. The editor's per-edit history starts fresh.
+
+- **Submit for review** with `npm run studio -- "/path/to/app" --submit SESSION_ID`. This requires a clean checkpoint, an authenticated GitHub CLI and a matching GitHub origin. It pushes the session branch and opens a pull request against the starting branch. If PR creation fails, check GitHub for the pushed branch before retrying.
+- **Clean up** with `npm run studio -- "/path/to/app" --remove SESSION_ID` after stopping Quil. This removes the local worktree and branch only when clean and contained in the local starting branch. Update that branch after merging. Review ignored files before cleanup. Unmerged work is retained.
+- **Direct editing** is explicit. `npm run studio -- "/path/to/app" --direct` writes to the specified folder, including for projects without Git. The Orbit demo and standalone connector also edit their selected folder directly.
+
+## Compare the rendered UI
+
+In **Code**, find **Visual diff** below the patch. Select the local route, default or registered offline fixture, and desktop (1440), tablet (768) or mobile (390). Click **Capture**, then switch between **Side by side** and **Slider**. Images compare the entire workspace against the session's starting commit, even when viewing an individual edit. Practice and direct editing use the source at launch. Recapture after edits.
+
+The source launchers use local Chrome or Chromium. Set `CHROMIUM` to its executable path if discovery fails. Capture supports small plain Vite apps with a root `index.html` and installed dependencies. It renders fresh snapshots with Quil's Vite configuration, without project plugins, environment files, remote requests or live login state. Custom configurations, live data, Next.js and large projects may render differently or be unavailable. Check the running app before shipping. Run `npm run check:sessions` for the session and capture tests.
 
 ## Stop or reconnect
 
-Choose **Stop preview**, then press Ctrl+C in the Quil terminal before switching projects. If the link expired or the session was lost, run the same launch command again for a fresh link. If startup fails, check the Node version, project path, installed dependencies and development script. See the [Studio guide](docs/Quil-React-Studio.md) for controls and limits.
+Choose **Stop preview**, then press Ctrl+C in the Quil terminal. For a new private link, use `--resume SESSION_ID` for a design session or repeat the practice or direct command. See the [Studio guide](docs/Quil-React-Studio.md) for controls and limits.
 
 ## Developer notes
 

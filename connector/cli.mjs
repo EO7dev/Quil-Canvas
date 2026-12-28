@@ -25,7 +25,7 @@ async function launch(url, root) {
   );
 }
 
-async function main(argv) {
+export async function runConnector(argv, review) {
   if (argv.length === 1 && argv[0] === "--version") return console.log(version);
   if (argv.length === 1 && argv[0] === "--help")
     return console.log(
@@ -54,7 +54,7 @@ async function main(argv) {
     session = await claim(root);
     await checkRoot(root);
     host = await startLocal(root.path, {
-      studio: opt.studio,
+      studio: opt.studio, review,
       hybrid: true,
       connector: { version, root, closed: end.resolve },
     });
@@ -94,7 +94,7 @@ async function main(argv) {
     }
   }
 }
-main(process.argv.slice(2)).catch((e) => {
+if(import.meta.main) runConnector(process.argv.slice(2)).catch((e) => {
   const message =
     e.message === "NODE"
       ? "Use Node 24.11 or newer in the 24.x line."

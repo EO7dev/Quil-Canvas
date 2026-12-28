@@ -23,10 +23,6 @@ if (
   );
 }
 await registerOrbit(folder);
-process.argv = [
-  process.execPath,
-  "quil-connect",
-  folder,
-  ...process.argv.slice(2),
-];
-await import("../dist/connect/runtime/cli.mjs");
+const { runConnector } = await import("../dist/connect/runtime/cli.mjs");
+const { visualReview } = await import("./visual-review.mjs");
+await runConnector([folder, ...process.argv.slice(2)], visualReview(folder));

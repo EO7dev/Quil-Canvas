@@ -1,0 +1,81 @@
+.qCompare {
+  border-top: 1px solid var(--line);
+  padding: 12px 16px;
+  background: #fafafe;
+  overflow: auto;
+  max-height: 53vh;
+  flex: none;
+  font-size: 12px;
+  color: #252538;
+}
+.qCompare > div,
+.qCompare fieldset {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 0 auto 8px;
+  flex-wrap: wrap;
+}
+.qCompare fieldset {
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+.qCompare fieldset > * {
+  font: inherit;
+  min-width: 95px;
+  flex: 1;
+  width: 0;
+  background: white;
+  border: 1px solid #dddde9;
+  border-radius: 7px;
+  padding: 7px;
+  color: inherit;
+}
+.qCompare span {
+  color: var(--muted);
+}
+.qCompare > div:first-child button {
+  background: #292942;
+  color: white;
+  border-radius: 8px;
+}
+.qCompare > div:first-child button:disabled {
+  opacity: 0.55;
+}
+.qCompare > .qPair,
+.qCompare > .qSlide {
+  position: relative;
+  flex-wrap: nowrap;
+  align-items: flex-start;
+  gap: 0;
+  border: 1px solid var(--line);
+}
+.qPair img {
+  width: 50%;
+}
+.qSlide img {
+  width: 100%;
+}
+.qSlide img + img,
+.qSlide input,
+.qSlide i {
+  position: absolute;
+  inset: 0;
+}
+.qSlide i {
+  width: 2px;
+  background: #6661e7;
+  pointer-events: none;
+}
+.qSlide input {
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: ew-resize;
+  margin: 0;
+}
+.qSlide:focus-within {
+  outline: 2px solid var(--accent);
+}
