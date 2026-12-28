@@ -1,3 +1,4 @@
+import {codeResponse} from "./code";
 import { z } from "zod";
 const scalar = z.union([z.int().min(0).max(10000), z.string().max(64)]);
 const hybridReview = z.union([
@@ -192,6 +193,11 @@ export async function connectLocal(): Promise<StudioProjects | undefined> {
         return result;
       if (result?.ok === true) {
         const v = result.value;
+        if (args[0] === "code") {
+          const parsed=codeResponse.safeParse(v);
+          if(parsed.success)return {ok:true,value:parsed.data as T};
+          throw Error(interrupted);
+        }
         if (args[0] === "hybrid") {
           const parsed = hybridReview.safeParse(v);
           if (parsed.success) return { ok: true, value: parsed.data as T };
@@ -349,6 +355,7 @@ export async function connectLocal(): Promise<StudioProjects | undefined> {
   }
   return {
     runtime: {
+      ...(paired.code==="session-v1"?{code:(session,query)=>request(["code",session,query])}:{}),
       ...(paired.hybrid === "proposal-only-v1"
         ? {
             hybrid: (session, payload) => request(["hybrid", session, payload]),

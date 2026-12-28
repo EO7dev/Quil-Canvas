@@ -27,6 +27,7 @@ await mkdir(outdir, { recursive: true });
 await mkdir(join(dest, "dist"));
 const entries = [
   "connector/cli",
+  "runtime/diff-worker",
   "runtime/vite-child",
   "runtime/vite-bridge",
   "runtime/next-child",
@@ -77,6 +78,9 @@ const packages = new Set([
   "react-dom",
   "scheduler",
   "lucide-react",
+  "framer-motion",
+  "motion-utils",
+  "motion-dom",
   "@fontsource/inter",
   "@babel/parser",
   "postcss",

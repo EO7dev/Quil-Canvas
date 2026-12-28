@@ -1,4 +1,6 @@
+import {PanelLeftClose,PanelLeftOpen,FileText, Smartphone,Tablet,Monitor,RefreshCw, RotateCw, Square, PenTool, Pointer, ArrowRight} from "lucide-react";
 import { Artboards, type Board, type BoardEditor } from "./Artboards";
+import { Top, Brief, Sheet } from "./Workspace";
 import { HybridDraft } from "./HybridDraft";
 import { Inspector, LivePadding, Outlines } from "./LiveInspector";
 import { emptySelection } from "../engine/inspection/live";
@@ -37,6 +39,7 @@ export function LivePreview({
 }) {
   const dialog = useRef<HTMLDialogElement>(null),
     frame = useRef<HTMLIFrameElement>(null);
+  const [workspaceSheet, showSheet] = useState("");
   const [boards, setBoards] = useState(false);
   type Link=ReturnType<typeof connectFrame>;
   const boardMode=useRef(false);
@@ -56,6 +59,9 @@ export function LivePreview({
   const paddingCurrent = useRef<LivePaddingController | null>(null);
   const historyRestoreGuard = useRef((command: string) =>
     paddingCurrent.current?.canRestoreHistory(command) ?? false);
+  const surface=useRef<HTMLDivElement>(null);
+  const [pagesVisible,showPages]=useState(true);
+  const [fit,autoFit]=useState(true);
   const [primarySelection, setSelection] = useState(emptySelection),
     [zoom, setZoom] = useState(1),
     [switching, setSwitching] = useState(false);
@@ -109,6 +115,18 @@ export function LivePreview({
     route?: string;
   }>();
   const [saving, setSaving] = useState(false);
+  const celebrated = useRef(false);
+  const [firstSave, markFirstSave] = useState(false);
+  function recordSave() {
+    if (celebrated.current) return;
+    celebrated.current = true;
+    markFirstSave(true);
+  }
+  useEffect(() => {
+    if (!firstSave) return;
+    const timer = setTimeout(() => markFirstSave(false), 1200);
+    return () => clearTimeout(timer);
+  }, [firstSave]);
   useEffect(() => {
     if (!lastEdit?.check || saving) return;
     let cancelled = false,
@@ -179,7 +197,8 @@ export function LivePreview({
         payload = { ...request, proof: proof.value };
       }
       const result = await api.visual(server.session, JSON.stringify(payload));
-      if (result.ok && result.value.status === "saved")
+      if (result.ok && result.value.status === "saved") {
+        recordSave();
         setLastEdit({
           message: result.value.check
             ? "Saved · Checking live value"
@@ -189,7 +208,7 @@ export function LivePreview({
           owner:boardMode.current&&active?new WeakRef(active):undefined,
           undo: result.value.undo,
         });
-      else if (result.ok && result.value.status === "undone")
+      } else if (result.ok && result.value.status === "undone")
         setLastEdit({ message: "Change undone" });
       else if (!result.ok && apply) {
         if(boardMode.current) boardFail(result.error.message);
@@ -314,6 +333,8 @@ export function LivePreview({
     fail("");
   }
   function loaded() {
+    // A new document has no registered scenarios until its own configure reply.
+    setCases([]);
     observed.current = "unavailable";
     bridge.current?.dispose();
     setView(undefined);
@@ -502,6 +523,15 @@ export function LivePreview({
   });
   paddingCurrent.current = padding;
   useEffect(() => {
+    const result = padding.result;
+    if ((result?.state === "verified" || result?.state === "saved-unverified") &&
+        result.receipt.intent === "edit" && !result.error) recordSave();
+  }, [padding.result]);
+  const acknowledgement = firstSave && !saving && !padding.locked && !padding.error &&
+    status === "Live" && !stale ? (
+    <span className="qmilestone" role="status">✓ First edit saved to code</span>
+  ) : null;
+  useEffect(() => {
     if (!stale || connection || indexError || padding.locked) return;
     const timer = setTimeout(() => void rescan(true), 250);
     return () => clearTimeout(timer);
@@ -529,6 +559,25 @@ export function LivePreview({
     boardFail("");
   }
   const locked=busy||saving||switching||padding.locked||picking;
+  useEffect(()=>{
+    const el=surface.current;
+    if(!el||!fit||boards||locked)return;
+    const observer=new ResizeObserver(([entry])=>{
+      if(!paddingCurrent.current?.locked && entry.contentRect.width>0)
+        setZoom(Math.min(1,Math.max(.1,Math.floor(entry.contentRect.width/viewportWidth*100)/100)))
+    });
+    observer.observe(el);
+    return ()=>observer.disconnect();
+  },[fit,boards,locked,viewportWidth]);
+  function updateScale(value:string){
+    padding.invalidateHistoryTarget();
+    void padding.beforeChange().then(ok=>{
+      if(!ok)return;
+      autoFit(value==="fit");
+      if(value!=="fit")setZoom(+value);
+    });
+  }
+  const scales=<><option value="fit">Fit · {Math.round(zoom*100)}%</option>{[0.25,0.5,0.75,1,1.25,1.5,2].map(z=><option key={z} value={z}>{z*100}%</option>)}</>;
   const panel=editing ? (
           <Inspector key={boards?boardSelection.intent?.document:"primary"}
             hybrid={api.hybrid && selection.observation && !selection.observation.context.scenario && status==="Live" ?
@@ -561,9 +610,12 @@ export function LivePreview({
           </aside>
         ) : null;
   const boardEditor:BoardEditor={
+    canDraft:!!api.hybrid&&!!selection.observation&&!selection.observation.context.scenario, acknowledgement, activeRoute:activeBoard.current?.board.route,
+    selectAncestor:id=>void inspect("select",id),
     current:activeBoard.current?.link??null,selection:boardSelection,padding,locked,release,
     panel:boards && (activeBoard.current||padding.locked)?panel:null,
     actions:<>
+      {!activeBoard.current&&!locked&&(padding.history.undo>0||padding.history.redo>0)&&<span role="status">Select the edited element again to use history.</span>}
       {boardError && <small role="alert">{boardError}</small>}
       {lastEdit?.owner&&<span role="status">{lastEdit.message}</span>}
       {lastEdit?.owner&&lastEdit.undo&&
@@ -634,9 +686,24 @@ export function LivePreview({
           open={(path, w) => void navigate(path, w)}
         />
       )}
+      <div className="quil qpreviewtop">
+        <Top code={boards?undefined:{api,session:server.session}} name={catalog.label} preview connected offline={status==="Unavailable"} status={boards?null:acknowledgement}
+          locked={!server.instrumented || locked || status !== "Live" || stale}
+          projects={()=>showSheet("Projects")} settings={()=>showSheet("Preview settings")} agent={()=>showSheet("Agent")}
+          change={preview=>{if(!preview){padding.invalidateHistoryTarget();boardMode.current=true;setBoards(true)}}}/>
+        {workspaceSheet==="Agent"?<Brief key={lastRoute.current} context={[catalog.label,lastRoute.current,primarySelection.observation?.tag??"Page"].join(" · ")} close={()=>showSheet("")}/>:workspaceSheet&&
+          <Sheet title={workspaceSheet} close={()=>showSheet("")}>
+            {workspaceSheet==="Projects"?<>
+              <strong>{catalog.label}</strong><small>End this preview to return to the project picker. Saved changes stay in your project.</small>
+              <button disabled={locked} onClick={()=>{showSheet("");void stop()}}>{server.owned?"Stop and change project":"Disconnect and change project"}</button>
+            </>:<>
+              <label>Preview scale<select disabled={locked} value={fit?"fit":zoom} onChange={e=>updateScale(e.target.value)}>{scales}</select></label>
+              <small>Use Edit to select in this viewport. Design opens the available artboards for comparison.</small>
+            </>}
+          </Sheet>}
+      </div>
       <header>
-        <strong>{catalog.label}</strong>
-        <span role="status">{status}</span>
+        <span role="status" data-ready={status==="Live"}>{status}</span>
         {lastEdit && (
           <span role="status">
             {lastEdit.message}{" "}
@@ -667,53 +734,37 @@ export function LivePreview({
             onMouseDown={(event) => event.preventDefault()}
             onClick={() => void inspect("mode")}
           >
-            {editing ? "Interact" : "Edit"}
+            {editing?<Pointer/>:<PenTool/>}{editing ? "Interact" : "Edit"}
           </button>
         )}
         <label>
           Zoom{" "}
           <select
             aria-label="Canvas zoom"
-            value={zoom}
-            onChange={(event) => {
-              const next = Number(event.target.value);
-              padding.invalidateHistoryTarget();
-              void padding.beforeChange().then((ok) => { if (ok) setZoom(next); });
-            }}
-          >
-            {[0.25, 0.5, 0.75, 1, 1.25, 1.5, 2].map((z) => (
-              <option value={z} key={z}>
-                {z * 100}%
-              </option>
-            ))}
+            disabled={locked} value={fit?"fit":zoom}
+            onChange={e=>updateScale(e.target.value)}
+          >{scales}
           </select>
         </label>
-        {server.instrumented && (
-          <button
-            disabled={busy || saving || switching || padding.locked || status !== "Live" || stale}
-            onClick={() => {padding.invalidateHistoryTarget();boardMode.current=true;setBoards(true)}}
-          >
-            Artboards
-          </button>
-        )}
-        <button onClick={() => navigate(lastRoute.current)}>Refresh</button>
+        <button onClick={() => navigate(lastRoute.current)}><RefreshCw/>Refresh</button>
         <button disabled={busy} onClick={stop}>
-          {server.owned ? "Stop preview" : "Disconnect"}
+          <Square/>{server.owned ? "Stop preview" : "Disconnect"}
         </button>
       </header>
-      <section className={primarySelection.mode==="edit" || (!boards && padding.visible) ? "inspecting" : ""}>
+      <section data-pages={pagesVisible} className={primarySelection.mode==="edit" || (!boards && padding.visible) ? "inspecting" : ""}>
         <div className="routes">
-          <b>Pages</b>
+          <div className="qbetween"><b>Pages</b><button disabled={locked} aria-label="Hide pages" onClick={()=>showPages(false)}><PanelLeftClose/></button></div>
+          {!catalog.pages.some(p=>p.pattern==="/")&&<button aria-pressed={lastRoute.current==="/"} onClick={()=>navigate("/")}><FileText/>/</button>}
           {catalog.pages.map((p) => (
             <button
               key={p.id}
-              disabled={!p.pattern}
+              aria-pressed={p.pattern===lastRoute.current} disabled={!p.pattern}
               onClick={() => navigate(p.pattern!)}
             >
-              {p.pattern ?? "Unresolved route"}
+              <FileText/>{p.pattern ?? "Unresolved route"}
             </button>
           ))}
-          <button onClick={() => { padding.invalidateHistoryTarget(); void rescan(); }}>Rescan project</button>
+          <button onClick={() => { padding.invalidateHistoryTarget(); void rescan(); }}><RotateCw/>Rescan project</button>
           <p>
             {stale
               ? "Catalog may be stale"
@@ -776,7 +827,7 @@ export function LivePreview({
           )}
           {!!view?.scenarios.length && <b>App scenarios</b>}
           {view?.scenarios.map((s, i) => (
-            <button key={i} onClick={() => navigate(s)}>
+            <button key={i} aria-pressed={s===lastRoute.current} onClick={() => navigate(s)}><FileText/>
               {s}
             </button>
           ))}
@@ -795,12 +846,13 @@ export function LivePreview({
               navigate(input);
             }}
           >
+            {!pagesVisible&&<button type="button" aria-label="Show pages" disabled={locked} onClick={()=>showPages(true)}><PanelLeftOpen/></button>}
             <input
               aria-label="Local route"
               value={input}
               onChange={(e) => setInput(e.target.value)}
             />
-            <button>Go</button>
+            <button>Go<ArrowRight/></button>
             {[390, 768, 1280].map((w) => (
               <button
                 type="button"
@@ -808,7 +860,7 @@ export function LivePreview({
                 key={w}
                 onClick={() => void resizeViewport(w)}
               >
-                {w}
+                {w===390?<Smartphone/>:w===768?<Tablet/>:<Monitor/>}{w}
               </button>
             ))}
             <input
@@ -824,7 +876,7 @@ export function LivePreview({
             />
           </form>
           {reason && <div role="alert">{reason}</div>}
-          <div className="viewport">
+          <div className="viewport" ref={surface}>
             <div
               className="inspect-stage"
               style={{ width: viewportWidth * zoom }}

@@ -1,3 +1,4 @@
+import { pathToFileURL } from "node:url";
 import { request } from "node:http";
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -186,7 +187,10 @@ test("browser pairs, inspects, recovers from connection loss and rescans without
     return route.continue();
   });
   await button("Rescan").click();
-  await page.getByText(/Local connection lost/).waitFor();
+  await page
+    .getByRole("dialog", { name: "Project discovery" })
+    .getByText(/Local connection lost/)
+    .waitFor();
   await page.getByText(/1 file · 1 component/).waitFor();
   await page.unroute("**/rpc");
   await button("Rescan").click();
@@ -199,21 +203,32 @@ test("browser pairs, inspects, recovers from connection loss and rescans without
   await button("Rescan").click();
   await page.getByText(/2 files · 2 component/).waitFor();
   await page.context().setOffline(true);
-  await page.getByText(/Local connection lost/).waitFor();
+  await page
+    .getByRole("dialog", { name: "Project discovery" })
+    .getByText(/Local connection lost/)
+    .waitFor();
   await page.context().setOffline(false);
-  await page.getByText(/Local connection lost/).waitFor({ state: "hidden" });
+  await page
+    .getByRole("dialog", { name: "Project discovery" })
+    .getByText(/Local connection lost/)
+    .waitFor({ state: "hidden" });
   await button("Rescan").click();
   await page.getByText(/Files changed/).waitFor({ state: "hidden" });
   await button("Close").click();
-  await page.getByText("Session only", { exact: true }).waitFor();
-  await page.locator("button[title=end]").click();
+  await button("Open project").waitFor();
+  // The cards example now has a dedicated route, separate from paired projects.
+  const cards = await browser.newPage();
+  await cards.goto(pathToFileURL("dist/index.html").href + "?cards");
+  await cards.getByText("Session only", { exact: true }).waitFor();
+  await cards.locator("button[title=end]").click();
   assert.equal(
-    await page
+    await cards
       .frameLocator("iframe")
       .locator("#operating")
       .evaluate((e) => e.offsetLeft),
     58,
   );
+  await cards.close();
   assert.deepEqual((await readdir(root)).sort(), [
     "extra.tsx",
     "main.jsx",
@@ -223,7 +238,7 @@ test("browser pairs, inspects, recovers from connection loss and rescans without
   assert.match(await readFile(join(root, "main.jsx"), "utf8"), /private body/);
   const replay = await browser.newPage();
   await replay.goto(url.href);
-  await replay.getByText(/Could not pair/).waitFor({ timeout: 4000 });
+  await replay.getByText(/Open a fresh link/).waitFor({ timeout: 4000 });
   await button("Open project").click();
   await button("Inspect yarn").click();
   await page.getByText(/2 files · 2 component/).waitFor();
@@ -233,10 +248,16 @@ test("browser pairs, inspects, recovers from connection loss and rescans without
       : route.continue(),
   );
   await button("Rescan").click();
-  await page.getByText(/Local connection lost/).waitFor();
+  await page
+    .getByRole("dialog", { name: "Project discovery" })
+    .getByText(/Local connection lost/)
+    .waitFor();
   await runtime.stop();
   await button("Dismiss").waitFor();
-  await page.getByText(/Local connection lost/).waitFor();
+  await page
+    .getByRole("dialog", { name: "Project discovery" })
+    .getByText(/Local connection lost/)
+    .waitFor();
   await button("Dismiss").click();
   await button("Connection lost").waitFor();
   assert.deepEqual(errors, []);
@@ -257,7 +278,7 @@ test("a separately served studio can pair and inspect via the selected HTTPS ori
   );
   await page.context().grantPermissions([], { origin: url.origin });
   await page.goto(url.href);
-  await page.getByText(/Could not pair/).waitFor();
+  await page.getByText(/Open a fresh link/).waitFor();
   assert.equal(new URL(page.url()).hash, "");
   await page
     .context()
@@ -267,4 +288,23 @@ test("a separately served studio can pair and inspect via the selected HTTPS ori
   await page.getByRole("button", { name: "Inspect yarn" }).click();
   await page.getByText(/1 file · 1 component/).waitFor();
   await page.getByRole("button", { name: "Close", exact: true }).click();
+});
+
+test("Code RPC requires a paired local studio, wire 0.12 and the live preview session", async (t) => {
+  for (const studio of [undefined, "https://studio.example"]) {
+    const { send } = await fixture(t, studio);
+    const wire = { "X-Quil-Version": "0.12" };
+    const { token, code } = await (
+      await send(["pair"], undefined, wire)
+    ).json();
+    assert.equal(code, studio ? undefined : "session-v1");
+    const request = ["code", crypto.randomUUID(), "list"];
+    assert.equal((await send(request, "wrong", wire)).status, 401);
+    assert.equal((await send(request, token)).status, 403);
+    assert.equal((await send(request, token, wire)).status, 403);
+    assert.equal(
+      (await send(["code", null, "../main.jsx"], token, wire)).status,
+      403,
+    );
+  }
 });

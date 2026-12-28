@@ -1,7 +1,7 @@
 import { previewProfile } from "../engine/project/frameworks";
 import { useEffect, useRef, useState } from "react";
 import { LivePreview } from "./LivePreview";
-import { FolderOpen } from "lucide-react";
+import { ArrowRight, FolderOpen, LoaderCircle, Code2, Terminal, Check } from "lucide-react";
 import type {
   Catalog,
   Project,
@@ -66,6 +66,7 @@ export function ProjectPicker() {
         setError(result.error.message + " " + result.error.nextAction);
       }
     } catch {
+      setReview(undefined);setUncertain(true);if(current)setStale(true);
       setError("Local connection lost. Reopen Quil.");
     } finally {
       setBusy(false);
@@ -133,10 +134,11 @@ export function ProjectPicker() {
           }}
         />
       )}
-      <button onClick={choose} disabled={busy}>
+      <button className="start-cta" onClick={choose} disabled={busy || !!connection}>
         <FolderOpen />
-        {connection ? "Connection lost" : "Open project"}
+        {connection ? "Connection lost" : "Open project"} <ArrowRight/>
       </button>
+      {connection&&!server&&<p role="alert">{connection} Restart Quil Connect to open a new session.</p>}
       <dialog
         className="projects"
         ref={modal}
@@ -146,6 +148,7 @@ export function ProjectPicker() {
           close();
         }}
       >
+        <div className="discovery-progress"><span><Code2/>Application</span><span data-on={!!current}><Terminal/>Script</span><span data-on={!!review}><Check/>Review</span></div>
         <header>
           <strong>{current?.label ?? "Choose an application"}</strong>
           <button disabled={busy} onClick={close}>
@@ -166,7 +169,8 @@ export function ProjectPicker() {
         {error && !(connection && error.startsWith(connection)) && (
           <p role="alert">{error}</p>
         )}
-        {busy && <p role="status">Checking workspace…</p>}
+        {busy && <p role="status"><LoaderCircle className="spin"/> Checking workspace…</p>}
+        {!current&&!busy&&!error&&!projects.length&&<p role="status">No applications found. Check the folder and its package.json file.</p>}
         {!current &&
           projects.map((p) => (
             <section key={p.id}>

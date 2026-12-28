@@ -196,7 +196,7 @@ export function HybridDraft({
   }
   const editable = !busy && !disabled;
   return (
-    <details>
+    <details className="hybrid-draft">
       <summary>Hybrid draft</summary>
       <p>Base style · Previews are temporary. Source changes require explicit approval.</p>
       <fieldset disabled={!editable}>

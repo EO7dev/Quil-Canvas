@@ -1,0 +1,226 @@
+import { tmpdir } from "node:os";
+import { registerOrbit } from "../scripts/orbit-states.mjs";
+import test from "node:test";
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { createInterface } from "node:readline";
+import { join, resolve } from "node:path";
+import { copyFile, mkdtemp, readFile, rm, symlink } from "node:fs/promises";
+import { chromium } from "playwright-core";
+
+test(
+  "Studio · open the real practice app, retain a live overlay, write source, then undo",
+  { timeout: 90000 },
+  async (t) => {
+    const root = await mkdtemp(resolve(".test-practice-"));
+    let stop;
+    t.after(async () => {
+      try {
+        await stop?.();
+      } finally {
+        await rm(root, { recursive: true, force: true });
+      }
+    });
+    for (const f of [
+      "index.html",
+      "app.css",
+      "main.jsx",
+      "flows.jsx",
+      "fixtures.js",
+      "scenes.json",
+      "package.json",
+    ])
+      await copyFile("practice/" + f, join(root, f));
+    await symlink(
+      resolve("node_modules"),
+      join(root, "node_modules"),
+      process.platform === "win32" ? "junction" : "dir",
+    );
+    const home = await mkdtemp(join(tmpdir(), "quil-orbit-home-"));
+    t.after(() => rm(home, { recursive: true, force: true }));
+    await registerOrbit(root, join(home, ".quil", "scenarios"));
+    const child = spawn(
+      process.execPath,
+      [resolve("dist/connect/runtime/cli.mjs"), "--no-open"],
+      {
+        cwd: root,
+        env: { ...process.env, HOME: home, USERPROFILE: home },
+        stdio: ["ignore", "pipe", "inherit"],
+      },
+    );
+    const exit = once(child, "exit");
+    stop = async () => {
+      if (child.exitCode === null) child.kill();
+      const [status] = await exit;
+      assert.equal(status, 0, "Connector shutdown");
+    };
+    const lines = createInterface({ input: child.stdout });
+    const url = await Promise.race([
+      once(lines, "line").then(([url]) => url),
+      exit.then(() => {
+        throw Error("connector exited");
+      }),
+    ]);
+    const browser = await chromium.launch({
+      executablePath: process.env.CHROMIUM || "/usr/bin/chromium",
+    });
+    t.after(() => browser.close());
+    const page = await browser.newPage({
+      viewport: { width: 1440, height: 900 },
+      reducedMotion: "reduce",
+    });
+    page.setDefaultTimeout(14000);
+    const errors = [];
+    page.on("pageerror", (e) => errors.push(e.message));
+    const button = (name) => page.getByRole("button", { name, exact: true });
+    const click = (name) => button(name).click();
+    const shot = async (name) => {
+      if (process.env.QUIL_CHECK_SHOTS) {
+        await page.waitForTimeout(300);
+        await page.screenshot({
+          path: join(process.env.QUIL_CHECK_SHOTS, name + ".png"),
+        });
+      }
+    };
+    try {
+      await page.goto(url);
+      await button("Open project").waitFor();
+      await shot("launch");
+      for (const name of [
+        "Open project",
+        "Inspect npm",
+        "Review dev",
+        "Approve and start",
+      ])
+        await click(name);
+      await page.getByText("Live", { exact: true }).waitFor();
+      await shot("primary");
+      await click("Code");
+      await page.getByText("No saved edits in this session.").waitFor();
+      await page.keyboard.press("Escape");
+      await button("Transaction drawer").waitFor();
+      await click("Artboards");
+      const boards = page.locator(".boards");
+      await boards.getByLabel("Artboard state").selectOption("");
+      await boards.locator(".board-pick").nth(2).waitFor();
+      await shot("grid");
+      await click("Interact (I)");
+      const frame = boards.locator(".board").first().frameLocator("iframe");
+      await frame.locator(".transaction").first().click();
+      await frame.locator("article").waitFor();
+      await click("Focus Desktop");
+      await page.waitForFunction(
+        () => document.querySelectorAll(".board").length === 1,
+      );
+      await frame.locator("article").waitFor();
+      await frame.getByLabel("Close", { exact: true }).click();
+      await click("Select (V)");
+      await boards.locator(".board-pick").waitFor();
+      const card = frame.locator(".balance");
+      const box = await card.boundingBox();
+      await page.mouse.click(box.x + 10, box.y + box.height * 0.52);
+      await boards.getByLabel("Size property").selectOption("padding");
+      await click("Layers");
+      const layers = boards.locator(".qnavlist");
+      await layers.getByText("Balance card", { exact: true }).waitFor();
+      await layers.getByText("Overview panels", { exact: true }).waitFor();
+      await shot("focused");
+      await boards.getByRole("button", { name: "Agent", exact: true }).click();
+      await click("Open hybrid draft for this element");
+      await boards.locator("details.hybrid-draft[open]").waitFor();
+      await boards.locator("details.hybrid-draft summary").first().click();
+      await click("Adjust padding live");
+      await boards
+        .getByRole("region", { name: "Live padding adjustment" })
+        .getByText("This instance", { exact: true })
+        .click();
+      const field = boards.getByLabel("Live padding in pixels");
+      const source = () => readFile(join(root, "main.jsx"), "utf8");
+      const before = await source();
+      await field.fill("38");
+      await card.evaluate(
+        (el) =>
+          new Promise((resolve, reject) => {
+            const until = Date.now() + 5000;
+            function run() {
+              if (getComputedStyle(el).paddingTop === "38px") resolve();
+              else if (Date.now() > until) reject(Error("No live update"));
+              else requestAnimationFrame(run);
+            }
+            run();
+          }),
+      );
+      assert.equal(await source(), before);
+      await shot("edit");
+      await field.press("Enter");
+      await button("Undo adjustment").waitFor();
+      assert.equal(
+        await source(),
+        before.replace(
+          /padding:(\s*)30/,
+          (_, space) => "padding:" + space + "38",
+        ),
+      );
+      const code = boards.getByRole("button", { name: "Code", exact: true });
+      const review = page.getByRole("dialog", { name: "Code review" });
+      await code.click();
+      await review
+        .locator(".qcDel")
+        .filter({ hasText: "30" })
+        .first()
+        .waitFor();
+      await review
+        .locator(".qcAdd")
+        .filter({ hasText: "38" })
+        .first()
+        .waitFor();
+      assert.match(
+        await review.locator("article header").innerText(),
+        /main.jsx/,
+      );
+      await review.getByText("Split", { exact: true }).click();
+      await review.locator(".qcSplit").first().waitFor();
+      await review.locator("aside:last-child button").last().click();
+      await review.getByText("Selected edit").waitFor();
+      await shot("code");
+      // Interrupt only review reads. The running app and its real source must survive.
+      const interrupt = (route) =>
+        route.request().postDataJSON()[0] === "code"
+          ? route.abort()
+          : route.continue();
+      await page.route("**/rpc", interrupt);
+      await review.getByText(/Review unavailable/).waitFor();
+      await review
+        .locator(".qcAdd")
+        .filter({ hasText: "38" })
+        .first()
+        .waitFor();
+      await page.unroute("**/rpc", interrupt);
+      await review.getByText(/Review unavailable/).waitFor({ state: "hidden" });
+      await review.getByText("Return to canvas", { exact: false }).click();
+      await review.waitFor({ state: "hidden" });
+      // Vite can replace the whole document. A new target requires fresh user selection.
+      await boards.locator(".board-pick:enabled").waitFor();
+      if (await button("Undo adjustment").isDisabled()) {
+        const refreshed = await card.boundingBox();
+        await page.mouse.click(
+          refreshed.x + 10,
+          refreshed.y + refreshed.height * 0.52,
+        );
+      }
+      await click("Undo adjustment");
+      await button("Redo adjustment").waitFor();
+      assert.equal(await source(), before);
+      await code.click();
+      await review.getByText("Restored to session baseline.").waitFor();
+      await page.keyboard.press("Escape");
+      await review.waitFor({ state: "hidden" });
+      assert.deepEqual(errors, []);
+    } catch (error) {
+      await shot("trouble");
+      console.log(errors);
+      throw error;
+    }
+  },
+);

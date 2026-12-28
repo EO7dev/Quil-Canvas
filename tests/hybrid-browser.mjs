@@ -228,6 +228,12 @@ for (const commit of [false, true, "studio", "lost", "readback"])
             },
             { action, command, session, headers },
           );
+        const review = (query) => page.evaluate(
+          ({ session, query }) => window.quilProjects.runtime.code(session, query),
+          { session, query },
+        );
+        assert.deepEqual((await review("list")).value.files, []);
+        assert.equal((await review("../main.jsx")).ok, false);
         assert.equal((await rpc("undo")).error.code, "BUSY");
         if(commit===true){
           const change=await runtime.persistReviewed(session,{draft:approved.draft,version:approved.version});
@@ -264,6 +270,7 @@ for (const commit of [false, true, "studio", "lost", "readback"])
           assert.equal(saved.value.command,approved.draft);
           if(commit==="readback"){
             assert.equal(saved.value.state,"uncertain");
+            assert.equal((await review("list")).ok, false);
             assert.equal(saved.value.error.code,"RECOVERY_REQUIRED");
             assert.deepEqual(saved.value.history,{undo:0,redo:0});
             await live.getByRole("button",{name:"Check width status"}).waitFor();
@@ -300,6 +307,12 @@ for (const commit of [false, true, "studio", "lost", "readback"])
           assert.fail("Expected width " + width + " and protected height 64");
         };
         await rendered(204);
+        const { files } = (await review("list")).value;
+        assert.equal(files.length, 1);
+        assert.equal(files[0].history.length, 1);
+        assert.equal(files[0].history[0].origin, "Hybrid");
+        assert.equal(files[0].history[0].property, "width");
+        assert.match((await review(files[0].id)).value.rows[0].next, /204/);
         for (const action of ["undo", "redo"]) {
           await live.getByText("Live", { exact: true }).waitFor();
           const edit = live.getByRole("button", { name: "Edit", exact: true });
@@ -311,6 +324,9 @@ for (const commit of [false, true, "studio", "lost", "readback"])
             result = await rpc(action, id);
           assert.ok(result.value?.receipt, JSON.stringify(result));
           assert.equal(result.value.receipt.intent, action);
+          const latest = (await review("list")).value.files[0];
+          assert.equal(latest.changed, action === "redo");
+          assert.equal(latest.history.at(-1).intent, action);
           assert.deepEqual(
             result.value.history,
             action === "undo"

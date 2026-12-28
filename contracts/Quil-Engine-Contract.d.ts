@@ -199,7 +199,8 @@ export interface LiveObservation extends Observation {
   readonly flex: { direction: string; wrap: string; siblings: number } | null;
   readonly tag: string;
   readonly context: LiveContext;
-  readonly ancestors: readonly { instance: InstanceId; tag: string }[];
+  readonly layer?: string;
+  readonly ancestors: readonly { instance: InstanceId; tag: string; layer?: string }[];
   readonly states: readonly string[];
   readonly interactionPreview?: InteractionPreview;
   readonly animated: readonly string[];
@@ -621,6 +622,7 @@ export type CommandPreviewResult =
   | {action:"finish";command:string;instance:string;sequence:number;value:CommandValue;proof:unknown}
   | {action:"cancel";command:string};
 export type StudioRequest =
+  | ["code", SessionId, string]
   | ["hybrid", SessionId, string]
   | ["hybrid_apply", SessionId, string]
   | ["command", SessionId, string]
@@ -685,7 +687,50 @@ export interface InspectionQuery {
   tool: LayoutTool | "command_history_target" | "command_preview" | "command_capture" | "command_verify" | "visual_preflight" | "explain_property"|"get_edit_scopes"|"get_impact"|ScenarioAction | "get_selection" | "inspect_element" | "get_view_context" | "highlight_element";
   instance?: string;
 }
+/** Read-only review of confirmed edits from the currently paired local project. */
+export interface CodeEdit {
+  id: string;
+  at: number;
+  before: string;
+  after: string;
+  origin: "Manual" | "Agent" | "Hybrid";
+  intent: "edit" | "undo" | "redo";
+  property?: string;
+  scope?: string;
+  tag?: string;
+  scenario?: string;
+  scenarioVersion?: string;
+  route?: string;
+  initial?: number | string;
+  value?: number | string;
+  verified: boolean;
+}
+interface CodeStats {
+  added?: number;
+  removed?: number;
+  limited: boolean;
+  disk: "current" | "external" | "missing";
+}
+export interface CodeFile extends CodeStats {
+  id: string;
+  path: string;
+  history: CodeEdit[];
+  mixed: boolean;
+  changed: boolean;
+}
+export interface CodeRow {
+  a?: number;
+  b?: number;
+  old?: string;
+  next?: string;
+  skip?: number;
+  changed?: boolean;
+  words?: [number,string][];
+}
+export interface CodePatch extends CodeStats { revision: string; rows: CodeRow[] }
+export type CodeResponse = {count:number} | {files:CodeFile[]} | CodePatch;
 export interface StudioRuntime {
+  code?(session:SessionId,query:string):Task<CodeResponse>;
   hybridApply?(session:SessionId,ref:{draft:string;version:string;digest:string}):Task<LiveCommandResult>;
   hybrid?(session:SessionId,payload:string):Task<HybridReview>;
   command?(session:SessionId,payload:string):Task<LiveCommandResult>;

@@ -161,6 +161,12 @@ function createInspection(send, live, excluded = "#root,#app", canProbe = () => 
       scenario: playback.id() ?? (scenario?.slice(0, 80) || null),
     };
   }
+  // Explicit display labels only. Never use layer names for mapping or authority.
+  function layerName(el) {
+    const label = el.getAttribute("data-quil-layer");
+    return label && /^[A-Za-z][A-Za-z0-9 ._-]{0,39}$/.test(label) &&
+      !el.closest("[data-quil-private]") ? { layer: label } : {};
+  }
   function observe(el) {
     const bounds = box(el),
       parent = el.parentElement,
@@ -175,7 +181,7 @@ function createInspection(send, live, excluded = "#root,#app", canProbe = () => 
       p && p !== document.documentElement && ancestors.length < 24;
       p = p.parentElement
     )
-      ancestors.push({ instance: identify(p), tag: p.localName });
+      ancestors.push({ instance: identify(p), tag: p.localName, ...layerName(p) });
     const states = [
       "hover",
       "focus",
@@ -255,6 +261,7 @@ function createInspection(send, live, excluded = "#root,#app", canProbe = () => 
         parent.childElementCount === 1 &&
         el.classList.length > 0,
       tag: el.localName,
+      ...layerName(el),
       bounds,
       computed,
       ancestors,

@@ -1,0 +1,282 @@
+dialog.qc {
+  position: fixed;
+  inset: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  width: 100vw;
+  height: 100dvh;
+  max-width: none;
+  max-height: none;
+  background: #fff;
+  color: #191927;
+  font:
+    500 13px/1.5 Inter,
+    sans-serif;
+  --line: #e8e8ef;
+  --muted: #68687c;
+  --accent: #5652c0;
+  overflow: hidden;
+}
+.qc[open] {
+  display: flex;
+  flex-direction: column;
+}
+.qc header,
+.qcLabels {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 16px;
+  min-height: 58px;
+  border-bottom: 1px solid var(--line);
+  gap: 12px;
+}
+.qc > header > span,
+.qc small,
+.qcLabels,
+.qcEmpty {
+  color: var(--muted);
+  font-size: 12px;
+}
+.qc > header nav {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+}
+.qc nav {
+  height: auto;
+  border: 0;
+  background: #f2f2f6;
+  border-radius: 10px;
+  padding: 3px;
+}
+.qc button {
+  min-height: 31px;
+  padding: 4px 12px;
+  font-size: 12px;
+  transition: background 0.12s ease;
+}
+.qc button:focus-visible {
+  outline: 2px solid #8582ef;
+  outline-offset: -2px;
+}
+.qc button:hover {
+  background: #f5f5fc;
+}
+.qc [aria-pressed="true"] {
+  color: var(--accent);
+  background: #eeedff;
+}
+.qc nav [aria-pressed="true"] {
+  background: white;
+  box-shadow: 0 1px 4px #1616351a;
+}
+.qc main {
+  display: grid;
+  grid-template-columns: clamp(190px, 19vw, 300px) minmax(0, 1fr) clamp(
+      192px,
+      18vw,
+      270px
+    );
+  min-height: 0;
+  flex: 1;
+}
+.qc aside {
+  border-left: 0;
+  overflow: auto;
+  min-width: 0;
+  border-right: 1px solid var(--line);
+  padding: 0 10px 16px;
+}
+.qc aside:last-child {
+  border: 0;
+  border-left: 1px solid var(--line);
+}
+.qc aside button {
+  text-align: left;
+  justify-content: flex-start;
+  gap: 9px;
+  width: 100%;
+  padding: 9px;
+}
+.qc aside button small {
+  display: block;
+  font-size: 11px;
+  margin-top: 2px;
+}
+.qc aside button > span {
+  flex: 1;
+  min-width: 0;
+}
+.qc aside button > span,
+.qc aside small,
+.qc article header strong {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.qc aside em {
+  font-style: normal;
+  color: #176445;
+}
+.qc aside button > small {
+  color: #ae3450;
+}
+.qc aside h3 {
+  font-size: 12px;
+  margin: 22px 9px 12px;
+}
+.qcMeta {
+  padding: 0 9px 18px;
+  line-height: 1.9;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+  border-bottom: 1px solid var(--line);
+}
+.qcMeta strong {
+  color: #191927;
+  font-size: 16px;
+}
+.qc .qcMeta button {
+  margin-top: 12px;
+  color: var(--accent);
+  background: #f1f0ff;
+  justify-content: center;
+}
+.qc article {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+.qc article header {
+  min-height: 54px;
+}
+.qc article header strong {
+  font-size: 12px;
+}
+.qc [role="alert"] {
+  background: #fff4db;
+  color: #795215;
+  padding: 10px 16px;
+  font-size: 12px;
+}
+.qcEmpty {
+  margin: auto;
+  padding: 24px;
+}
+.qcLabels {
+  min-height: 32px;
+  padding: 0;
+}
+.qcLabels span {
+  width: 50%;
+  padding-left: 16px;
+}
+.qcView {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  font:
+    12px/24px ui-monospace,
+    Consolas,
+    monospace;
+  tab-size: 2;
+}
+.qcView code {
+  font: inherit;
+  white-space: pre;
+  padding-right: 16px;
+}
+.qcSplit,
+.qcInline {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  height: 24px;
+}
+.qcInline {
+  grid-template-columns: 1fr;
+}
+.qcView :is(.qcDel, .qcAdd, .qcCtx) {
+  display: flex;
+  align-items: center;
+  min-width: max-content;
+}
+.qcView .qcLine,
+.qcView b {
+  font-style: normal;
+  user-select: none;
+  flex: none;
+  text-align: right;
+  color: #74768b;
+  width: 42px;
+}
+.qcView b {
+  width: 27px;
+  text-align: center;
+}
+.qcSplit > div:first-child {
+  border-right: 1px solid var(--line);
+}
+.qcVoid,
+.qcSkip {
+  background: #f6f6fb;
+  color: #75758a;
+}
+.qcSkip {
+  padding-left: 18px;
+  font:
+    11px/24px Inter,
+    sans-serif;
+}
+.qcDel {
+  background: #fff0f1;
+}
+.qcAdd {
+  background: #e8faf1;
+}
+.qcDel mark {
+  background: #ffc9d1;
+}
+.qcAdd mark {
+  background: #adebcf;
+}
+.qcKey {
+  color: #674cc4;
+}
+.qcString {
+  color: #176445;
+}
+.qcNumber {
+  color: #9d4c12;
+}
+@media (max-width: 850px) {
+  .qc main {
+    grid-template-columns: 165px minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) 160px;
+  }
+  .qc aside:last-child {
+    grid-column: 1/-1;
+    border-top: 1px solid var(--line);
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-content: start;
+  }
+  .qc aside:last-child h3 {
+    display: none;
+  }
+  .qcMeta {
+    grid-row: 1/6;
+  }
+  .qc > header > span {
+    display: none;
+  }
+  .qc article header {
+    padding: 0 5px;
+  }
+  .qc nav button {
+    padding: 4px 6px;
+  }
+}

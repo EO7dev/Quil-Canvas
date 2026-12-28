@@ -14,7 +14,7 @@ try {
   p.on("console", (msg) => {
     if (msg.type() === "error") console.log(msg.text().slice(0, 180));
   });
-  await p.goto(pathToFileURL("dist/index.html").href);
+  await p.goto(pathToFileURL("dist/index.html").href + "?cards");
   const f = p.frameLocator("iframe");
   const card = f.locator("#operating");
 
