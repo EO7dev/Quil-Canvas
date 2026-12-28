@@ -29,7 +29,9 @@ Run both launch commands below from **Quil-Canvas**. Choose one at a time. Keep 
 npm run practice
 ```
 
-Quil installs the bundled app's dependencies on first use and registers 24 scenarios across 10 routes. Orbit uses simulated financial data. **Applied edits change real files and survive a restart.**
+Quil installs the bundled app's dependencies on first use and registers 26 scenarios across 11 routes. Orbit uses simulated financial data. **Applied edits change real files and survive a restart.**
+
+Try **Planning → Split a bill**. The Receipt layout divides the total to the cent. [Compare Circle and Quick split in live artboards](docs/orbit/README.md) using the saved Codex proposals.
 
 1. Choose **Open project** → **Inspect npm** → **Review dev**. Verify the practice folder and script, then choose **Approve and start**. Wait for **Live**.
 2. In **Preview**, try **Payments** → **Review transfer**. Use **Reset scenario** to return to the starting state. Resetting a scenario leaves source edits in place.

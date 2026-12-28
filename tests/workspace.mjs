@@ -26,6 +26,8 @@ test(
       "index.html",
       "app.css",
       "main.jsx",
+      "SplitBill.jsx",
+      "split-bill.css",
       "flows.jsx",
       "fixtures.js",
       "scenes.json",
