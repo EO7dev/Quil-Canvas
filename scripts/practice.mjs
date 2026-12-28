@@ -1,3 +1,4 @@
+import { registerOrbit } from "./orbit-states.mjs";
 // Run only the bundled practice project. Never install anything into a user's project.
 import { existsSync } from "node:fs";
 import { execFileSync } from "node:child_process";
@@ -21,6 +22,7 @@ if (
     { cwd: folder, stdio: "inherit" },
   );
 }
+await registerOrbit(folder);
 process.argv = [
   process.execPath,
   "quil-connect",

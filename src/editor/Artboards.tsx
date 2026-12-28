@@ -781,10 +781,10 @@ export function Artboards({
                             onClick={() => editor.selectAncestor(a.instance)}
                           >
                             <Layers />
-                            {a.tag}
+                            {a.layer ?? a.tag}
                           </button>
                         ))}
-                        <strong>{picked.tag}</strong>
+                        <strong>{picked.layer ?? picked.tag}</strong>
                       </>
                     ) : (
                       <div className="qblank">
@@ -1006,7 +1006,7 @@ export function Artboards({
                     {picked && (
                       <div className="qselected">
                         <Layers />
-                        <strong>{picked.tag}</strong>
+                        <strong>{picked.layer ?? picked.tag}</strong>
                         <span>
                           {Math.round(picked.bounds.width)} ×{" "}
                           {Math.round(picked.bounds.height)}

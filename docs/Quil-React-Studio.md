@@ -14,7 +14,7 @@ npm run practice
 Quil builds the connector, installs the practice app’s pinned dependencies if needed, and opens a private link. If the browser doesn't open, use the link printed by the terminal within five minutes. Keep the terminal open.
 
 1. Choose **Open project** and **Inspect npm**. Click **Review dev**, check the project and script, then **Approve and start**. A development script can run code with your local permissions.
-2. Open **Design**. The left sidebar shows reachable routes. Choose **Interact**, click a transaction and focus the desktop artboard. Its open details stay mounted while its width remains in view.
+2. Open **Design** and switch **All states** to **Default**. The left sidebar shows reachable routes. Choose **Interact**, click a transaction and focus the desktop artboard. Its open details stay mounted while its width remains in view.
 3. Close the details in Interact. Choose **Select** and click the empty space on the left of the balance card. In Properties, choose **Padding**, **Adjust padding live**, then **This instance**.
 4. Change 30 to 38. The preview changes before the file does. Use Escape to cancel or Enter to apply. Check the result in `practice/main.jsx`.
 5. Use **Undo adjustment**. If Vite reloaded the page, select the edited card again to re-establish the target first. Confirm the original value is back in the file.
@@ -69,3 +69,26 @@ The coordinator indexes settled transactions by project, relative path and trans
 The viewer folds context and mounts at most 130 rows at once. Comparisons have time, edit-distance and size budgets. An explicit warning appears for partial or unavailable comparisons. Cached results are scoped to the session. Code refreshes periodically and marks stale data on connection failure.
 
 Run `npm run check:code` for the packaged editor flow, cooperative agent, review boundary and diff tests. Run `node --test --test-concurrency=1 tests/hybrid-browser.mjs tests/hybrid-transport.test.mjs` after building for reviewed hybrid transactions.
+
+## Orbit Finance demo
+
+Run `npm run practice` to register 24 local scenarios for the bundled app. Registration is scoped to the practice folder. The regular studio launcher leaves other projects alone. In Preview use **Page states** and **Component states**, then **Reset scenario**. In Design select a route and use **Artboard state** to isolate one case or compare multiple views. A state is verified only when its matching evidence is rendered.
+
+| Route | States |
+| --- | --- |
+| Overview | Transaction drawer, notifications |
+| Transactions | Loading, empty, connection error, pending, dispute confirmation |
+| Payments | Review, insufficient balance, transfer completed |
+| Cards | Frozen, freeze confirmation, card limits |
+| Invoices | New invoice, overdue, reminder preview |
+| Customers | Customer profile, no matches |
+| Budgets | Over budget, edit category |
+| Savings | Add funds, goal reached |
+| Analytics | Annual report |
+| Settings | Preferences saved |
+
+In the default preview, send a demo transfer and follow **View activity**. Navigate within Orbit to keep the same account data. Create an invoice, then open Customers to see the new amount due. Open a card control, change a budget or move funds into savings. Each frame keeps its own in-memory data. Opening another artboard, switching routes using the editor or reloading can start a fresh account. No payments, messages or email leave the demo.
+
+For a visual edit, select the balance card, then open **Layers** to see its named ancestors. Orbit uses optional `data-quil-layer` labels for readability. The real element identity and source mapping still govern edits. Review the resulting file in **Code**. Changes to source persist independently of the simulated data.
+
+Run `npm run check:orbit` for connected state playback, the four-width navigation and workflow checks, and the packaged editor save and undo test.

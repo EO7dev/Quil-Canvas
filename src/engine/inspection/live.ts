@@ -89,6 +89,8 @@ function context(c: LiveContext, route: string) {
     (c.scenario === null || string(c.scenario))
   );
 }
+const validLayer = (name: unknown) => name === undefined ||
+  (typeof name === "string" && /^[A-Za-z][A-Za-z0-9 ._-]{0,39}$/.test(name));
 function observed(v: Observation, route: string) {
   return (
     v &&
@@ -119,7 +121,8 @@ function observed(v: Observation, route: string) {
     list(v.dynamic) &&
     Array.isArray(v.ancestors) &&
     v.ancestors.length <= 24 &&
-    v.ancestors.every((a) => a && id(a.instance) && string(a.tag)) &&
+    validLayer(v.layer) &&
+    v.ancestors.every((a) => a && id(a.instance) && string(a.tag) && validLayer(a.layer)) &&
     v.computed &&
     typeof v.computed === "object" &&
     !Array.isArray(v.computed) &&

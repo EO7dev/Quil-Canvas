@@ -199,7 +199,8 @@ export interface LiveObservation extends Observation {
   readonly flex: { direction: string; wrap: string; siblings: number } | null;
   readonly tag: string;
   readonly context: LiveContext;
-  readonly ancestors: readonly { instance: InstanceId; tag: string }[];
+  readonly layer?: string;
+  readonly ancestors: readonly { instance: InstanceId; tag: string; layer?: string }[];
   readonly states: readonly string[];
   readonly interactionPreview?: InteractionPreview;
   readonly animated: readonly string[];

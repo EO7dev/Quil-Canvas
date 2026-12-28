@@ -677,10 +677,10 @@ export function Inspector({
                 key={a.instance}
                 onClick={() => select(a.instance)}
               >
-                {a.tag}
+                {a.layer ?? a.tag}
               </button>
             ))}
-            <strong>{value.tag}</strong>
+            <strong>{value.layer ?? value.tag}</strong>
           </nav>
           {(value.target.site || value.externalCandidate) && (
             <ChangeSize

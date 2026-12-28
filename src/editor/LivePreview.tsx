@@ -333,6 +333,8 @@ export function LivePreview({
     fail("");
   }
   function loaded() {
+    // A new document has no registered scenarios until its own configure reply.
+    setCases([]);
     observed.current = "unavailable";
     bridge.current?.dispose();
     setView(undefined);

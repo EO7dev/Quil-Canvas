@@ -1,3 +1,5 @@
+import { tmpdir } from "node:os";
+import { registerOrbit } from "../scripts/orbit-states.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
@@ -12,24 +14,47 @@ test(
   { timeout: 90000 },
   async (t) => {
     const root = await mkdtemp(resolve(".test-practice-"));
-    t.after(() => rm(root, { recursive: true, force: true }));
-    for (const f of ["index.html", "app.css", "main.jsx", "package.json"])
+    let stop;
+    t.after(async () => {
+      try {
+        await stop?.();
+      } finally {
+        await rm(root, { recursive: true, force: true });
+      }
+    });
+    for (const f of [
+      "index.html",
+      "app.css",
+      "main.jsx",
+      "flows.jsx",
+      "fixtures.js",
+      "scenes.json",
+      "package.json",
+    ])
       await copyFile("practice/" + f, join(root, f));
     await symlink(
       resolve("node_modules"),
       join(root, "node_modules"),
       process.platform === "win32" ? "junction" : "dir",
     );
+    const home = await mkdtemp(join(tmpdir(), "quil-orbit-home-"));
+    t.after(() => rm(home, { recursive: true, force: true }));
+    await registerOrbit(root, join(home, ".quil", "scenarios"));
     const child = spawn(
       process.execPath,
       [resolve("dist/connect/runtime/cli.mjs"), "--no-open"],
-      { cwd: root, stdio: ["ignore", "pipe", "inherit"] },
+      {
+        cwd: root,
+        env: { ...process.env, HOME: home, USERPROFILE: home },
+        stdio: ["ignore", "pipe", "inherit"],
+      },
     );
     const exit = once(child, "exit");
-    t.after(async () => {
+    stop = async () => {
       if (child.exitCode === null) child.kill();
-      await exit;
-    });
+      const [status] = await exit;
+      assert.equal(status, 0, "Connector shutdown");
+    };
     const lines = createInterface({ input: child.stdout });
     const url = await Promise.race([
       once(lines, "line").then(([url]) => url),
@@ -74,8 +99,10 @@ test(
       await click("Code");
       await page.getByText("No saved edits in this session.").waitFor();
       await page.keyboard.press("Escape");
+      await button("Transaction drawer").waitFor();
       await click("Artboards");
       const boards = page.locator(".boards");
+      await boards.getByLabel("Artboard state").selectOption("");
       await boards.locator(".board-pick").nth(2).waitFor();
       await shot("grid");
       await click("Interact (I)");
@@ -94,6 +121,10 @@ test(
       const box = await card.boundingBox();
       await page.mouse.click(box.x + 10, box.y + box.height * 0.52);
       await boards.getByLabel("Size property").selectOption("padding");
+      await click("Layers");
+      const layers = boards.locator(".qnavlist");
+      await layers.getByText("Balance card", { exact: true }).waitFor();
+      await layers.getByText("Overview panels", { exact: true }).waitFor();
       await shot("focused");
       await boards.getByRole("button", { name: "Agent", exact: true }).click();
       await click("Open hybrid draft for this element");
