@@ -22,6 +22,8 @@ export function ProjectPicker() {
   const [projects, setProjects] = useState<readonly Project[]>([]);
   const [current, setCurrent] = useState<Catalog>();
   const [stale, setStale] = useState(false);
+  // A second change while stale must still wake the preview's scan effect.
+  const [changeVersion, setChangeVersion] = useState(0);
   const [error, setError] = useState("");
   const [connection, setConnection] = useState("");
   const [busy, setBusy] = useState(false);
@@ -39,7 +41,10 @@ export function ProjectPicker() {
         (id) => {
           changed.current.add(id);
           setReview(undefined);
-          if (current?.id === id) setStale(true);
+          if (current?.id === id) {
+            setStale(true);
+            setChangeVersion(n => n + 1);
+          }
         },
         (message) => {
           setConnection(message);
@@ -119,6 +124,7 @@ export function ProjectPicker() {
           catalog={current}
           connection={connection}
           stale={stale}
+          changeVersion={changeVersion}
           onStop={() => {
             setServer(undefined);
             setReview(undefined);
@@ -127,10 +133,9 @@ export function ProjectPicker() {
           onRescan={async () => {
             changed.current.delete(current.id);
             const result = await api.rescan(current.id);
-            if (!result.ok)
-              return result.error.message + " " + result.error.nextAction;
+            if (!result.ok) return result.error;
             display(result.value);
-            return "";
+            return null;
           }}
         />
       )}

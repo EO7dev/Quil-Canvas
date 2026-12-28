@@ -8,6 +8,7 @@ import { share, explain } from "../engine/inspection/share";
 import { useEffect, useRef, useState } from "react";
 import type {
   LiveServer,
+  Fault,
   VisualRequest,
   RenderCheck,
   VisualResult,
@@ -26,6 +27,7 @@ export function LivePreview({
   catalog,
   connection,
   stale,
+  changeVersion,
   onRescan,
   onStop,
 }: {
@@ -34,7 +36,8 @@ export function LivePreview({
   catalog: Catalog;
   connection: string;
   stale: boolean;
-  onRescan: () => Promise<string>;
+  changeVersion: number;
+  onRescan: () => Promise<Fault | null>;
   onStop: () => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null),
@@ -296,8 +299,15 @@ export function LivePreview({
   const [error, fail] = useState(""),
     [health, setHealth] = useState(""),
     [expired, expire] = useState(false);
-  const [indexError, setIndexError] = useState(""),
-    [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [scanFailure, setScanFailure] = useState<{
+    fault: Fault;
+    version: number;
+    attempts: number;
+  } | null>(null);
+  const indexError = scanFailure
+    ? scanFailure.fault.message + " " + scanFailure.fault.nextAction
+    : "";
   const scanning = useRef(false),
     lastRoute = useRef("/");
   async function navigate(path: string, boardWidth?: number) {
@@ -454,7 +464,13 @@ export function LivePreview({
     if (automatic ? paddingCurrent.current?.locked : !(await padding.beforeChange())) return;
     scanning.current = true;
     try {
-      setIndexError(await onRescan());
+      const fault = await onRescan();
+      setScanFailure(previous => fault ? {
+        fault,
+        version: changeVersion,
+        attempts: automatic && previous?.version === changeVersion
+          ? previous.attempts + 1 : 1,
+      } : null);
     } finally {
       scanning.current = false;
     }
@@ -532,10 +548,18 @@ export function LivePreview({
     <span className="qmilestone" role="status">✓ First edit saved to code</span>
   ) : null;
   useEffect(() => {
-    if (!stale || connection || indexError || padding.locked) return;
-    const timer = setTimeout(() => void rescan(true), 250);
+    if (!stale || connection || padding.locked) return;
+    // A save can invalidate an in-flight scan. Retry only the read, never
+    // the edit. Keep the error visible until a fresh catalog is accepted.
+    if (scanFailure) {
+      const { code, retryable } = scanFailure.fault;
+      if (!retryable || (code !== "BUSY" && code !== "STALE_REVISION")) return;
+    }
+    const attempts = scanFailure?.version === changeVersion ? scanFailure.attempts : 0;
+    if (attempts >= 4) return;
+    const timer = setTimeout(() => void rescan(true), 250 * 2 ** attempts);
     return () => clearTimeout(timer);
-  }, [stale, connection, indexError, catalog, padding.locked]);
+  }, [stale, connection, scanFailure, changeVersion, catalog, padding.locked]);
   async function resizeViewport(next: number) {
     padding.invalidateHistoryTarget();
     if (!(await padding.beforeChange())) return;
