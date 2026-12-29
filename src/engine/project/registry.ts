@@ -115,6 +115,9 @@ function start(s: Session, watch: typeof observe) {
       (event, path) => {
         if (!active()) return;
         const name = path?.split(sep).join("/");
+        // Vite writes and renames optimizer files under node_modules/.vite
+        // during cold launches. Those files are never part of the source index.
+        if (name?.startsWith("node_modules/")) return;
         // Native Next dev may compile independently while Quil is open.
         // Its default .next tree is never authored or read by the mapper.
         // Ignore only that *root* output tree; hidden compiler configs still
@@ -180,7 +183,7 @@ function start(s: Session, watch: typeof observe) {
 }
 
 // One registry per trusted studio. Only a local host can mint a folder grant.
-export function createRegistry(watch = observe) {
+export function createRegistry(watch = observe, dependencyRoot?: string) {
   const grants = new Map<Id<"folder-grant">, Root>(),
     sessions = new Map<ProjectId, Session>();
   const get = (project: ProjectId) => requireSession(sessions.get(project));
@@ -196,7 +199,7 @@ export function createRegistry(watch = observe) {
     try {
       const old = s.candidate;
       await checkRoot(old.root);
-      const candidates = await discover(old.folder, check);
+      const candidates = await discover(old.folder, check, dependencyRoot);
       const latest = candidates.find((x) => x.relative === old.relative);
       check();
       if (
@@ -269,7 +272,7 @@ export function createRegistry(watch = observe) {
           if (grants.get(grant) !== folder) outside();
         };
         try {
-          const candidates = await discover(folder, check);
+          const candidates = await discover(folder, check, dependencyRoot);
           check();
           for (const candidate of candidates)
             sessions.set(candidate.project.id, {
@@ -433,6 +436,17 @@ export function createRegistry(watch = observe) {
         invalidate(s, false);
       });
     },
+    // Code history reads remain scoped to the selected directory while
+    // its mutable source index is invalidated by an external edit.
+    reviewDirectory(project: ProjectId) {
+      const session = get(project);
+      if (!session.selected) outside();
+      const root = session.candidate.root;
+      const st = lstatSync(root.path);
+      if (!st.isDirectory() || st.dev !== root.dev || st.ino !== root.ino ||
+          realpathSync(root.path) !== root.path) outside();
+      return root.path;
+    },
     lease(project: ProjectId) {
       const s = get(project),
         current = snapshot(s),
@@ -498,7 +512,7 @@ export function createRegistry(watch = observe) {
       let catalog: Snapshot["catalog"] | undefined;
       return {
         root: s.candidate.root.path,
-        workspaceRoot: s.candidate.folder.path,
+        workspaceRoot: s.candidate.dependencies.path,
         projectId: current.catalog.id,
         generation: current.catalog.generation,
         get authored() { return names ??= [...current.entries.keys()]; },

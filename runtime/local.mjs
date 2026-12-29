@@ -50,7 +50,7 @@ export async function startLocal(
     connector,
     review,
     now = Date.now,
-    registry = createRegistry(),
+    registry = createRegistry(undefined, studio ? undefined : review?.dependencyRoot),
     writes = false,
     hybrid = false,
     transactionCheckpoint,
@@ -92,6 +92,7 @@ export async function startLocal(
   const historyReads = new Set();
   let applyEnabled = false;
   const deliveries = new Map();
+  let setup = !studio && review?.setup;
   let agent,
     commands,
     app,
@@ -164,10 +165,23 @@ export async function startLocal(
       pairing = undefined;
       deadline = now() + 15 * minute;
       applyEnabled = hybrid && h["x-quil-version"] === "0.12";
-      return send(200, {token, ...(!studio ? {...(review?.agents ? {agentWorkspace:true}:{}),code:"session-v1",review:!!review,designBranch:review?.branch} : {}), ...(connector ? {connector: {protocol:"connect-v1", version:connector.version}} : {}), ...(applyEnabled ?
+      return send(200, {token, ...(!studio ? {...(setup ? {installMode:setup.mode}:{}),...(review?.agents ? {agentWorkspace:true}:{}),code:"session-v1",review:!!review,designBranch:review?.branch} : {}), ...(connector ? {connector: {protocol:"connect-v1", version:connector.version}} : {}), ...(applyEnabled ?
         {hybrid:"proposal-only-v1",hybridApply:"reviewed-apply-v1"} : {})});
     }
     if (!token || h.authorization !== "Bearer " + token) return send(401);
+    if (args[0] === "install") {
+      if (!setup || app.running || args.length !== 2 || args[1] !== setup.mode || h["x-quil-version"] !== "0.12" ||
+          closing || session.selected() || pending) return send(403);
+      pending = true;
+      try {
+        await setup.run();
+        setup = undefined;
+        return send(200,{ok:true,value:true});
+      } catch {
+        return send(200,{ok:false,error:{module:"project",code:"INTERNAL",
+          message:"Dependency setup failed.",nextAction:"Check the Studio terminal and retry.",retryable:true}});
+      } finally { pending = false; }
+    }
     if (args[0] === "agent_workspace") {
       const owner = session.selected();
       const active = () => !studio && !closing && owner && session.selected() === owner &&

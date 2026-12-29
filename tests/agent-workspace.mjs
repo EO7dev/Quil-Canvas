@@ -14,6 +14,10 @@ test("agent proposal to interactive artboard, browser check, merge and undo", as
     review: withAgents(root),
     hybrid: true,
   });
+  const conflicts = [];
+  page.on("response", (r) => {
+    if (r.status() === 409) conflicts.push(r.request().postDataJSON()[0]);
+  });
   await launch();
   await click("Agent");
   page.on("dialog", (d) => d.accept());
@@ -22,18 +26,16 @@ test("agent proposal to interactive artboard, browser check, merge and undo", as
   const upload = async (name, expect) => {
     await page.getByLabel("Agent request").fill("Add payment confirmation");
     await click("Prepare external handoff");
-    await page
-      .getByLabel("Agent response")
-      .fill(
-        JSON.stringify({
-          name,
-          route: "/",
-          files: [{ path: "main.jsx", content }],
-          states: [
-            { label: "Paid", route: "/", steps: [{ click: "button" }], expect },
-          ],
-        }),
-      );
+    await page.getByLabel("Agent response").fill(
+      JSON.stringify({
+        name,
+        route: "/",
+        files: [{ path: "main.jsx", content }],
+        states: [
+          { label: "Paid", route: "/", steps: [{ click: "button" }], expect },
+        ],
+      }),
+    );
     await click("Import proposal");
     await page.locator(".qaBoards strong").filter({ hasText: name }).waitFor();
   };
@@ -57,6 +59,7 @@ test("agent proposal to interactive artboard, browser check, merge and undo", as
     await page.getByText("Undo last merge").waitFor({ state: "hidden" });
     assert.equal(await get(), jsx);
     assert.deepEqual(errors, []);
+    assert.deepEqual(conflicts, []);
   } catch (e) {
     console.log(
       (

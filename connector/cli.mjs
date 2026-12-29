@@ -36,7 +36,7 @@ export async function runConnector(argv, review) {
   if (argv.length === 1 && argv[0] === "--check-update")
     return console.log(await checkVersion());
   const opt = options(argv);
-  const { root, report, prompt } = await inspect(opt.folder);
+  const { root, report, prompt } = await inspect(opt.folder, opt.studio ? undefined : review?.dependencyRoot);
   console.error("Quil Connect " + version + " · " + report);
   if (opt.doctor) {
     console.error(

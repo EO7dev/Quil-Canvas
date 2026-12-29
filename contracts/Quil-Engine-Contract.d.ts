@@ -529,6 +529,7 @@ export type ScopeFailure = {
 
 // v0.5 • Browser discovery and optional local runtime. Never expose ProjectPort.
 export interface StudioProjects {
+  readonly setup?: {mode:"ci"|"install"; run(): Task<boolean>};
   readonly runtime?: StudioRuntime;
   choose(): Task<readonly Project[]>;
   select(id: ProjectId, manager?: Manager): Task<Catalog>;
@@ -622,6 +623,7 @@ export type CommandPreviewResult =
   | {action:"finish";command:string;instance:string;sequence:number;value:CommandValue;proof:unknown}
   | {action:"cancel";command:string};
 export type StudioRequest =
+  | ["install","ci"|"install"]
   | ["code", SessionId, string]
   | ["agent_workspace", SessionId, string]
   | ["visual_review", SessionId, string]

@@ -104,7 +104,23 @@ export function changeRegistry(state) {
       }
     });
   }
+  // Detail selection and background list refresh can overlap. The worker
+  // accepts one job at a time, so serialize whole reviews, including lists.
+  // Counts do not use the worker. Drop obsolete queued reads after close.
+  let tail = Promise.resolve(), waiting = 0;
   async function review(lease, request) {
+    if (request === "count") return read(lease, request);
+    if (waiting >= 8) throw Error("Busy");
+    const generation = epoch;
+    waiting++;
+    const result = tail.then(() => {
+      if (epoch !== generation) throw Error("Expired review");
+      return read(lease, request);
+    });
+    tail = result.then(() => {}, () => {});
+    try { return await result; } finally { waiting--; }
+  }
+  async function read(lease, request) {
     const project = lease.projectId,
       version = epoch;
     if (failed || (owner !== undefined && owner !== project)) throw Error();

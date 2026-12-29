@@ -41,9 +41,10 @@ export function coordinator(
   async function reviewCode(query) {
     const project = selected();
     const pin = reviewRoot;
-    const root = pin?.root ?? lease().root;
+    const root = pin?.root ?? registry.reviewDirectory(project);
     function check() {
       if (!project || selected() !== project || pin !== reviewRoot ||
+          (!pin && registry.reviewDirectory(project) !== root) ||
           (pin && (pin.project !== project || rootKey(root) !== pin.workspace)))
         reject("STALE_REVISION");
       if (journal(root, state, receipts).busy()) reject("RECOVERY_REQUIRED");

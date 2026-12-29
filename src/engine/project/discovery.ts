@@ -1,6 +1,6 @@
 import { detectFramework, frameworkWarning } from "./frameworks.ts";
 import { lstat } from "node:fs/promises";
-import { join, posix } from "node:path";
+import { join, posix, sep } from "node:path";
 import type {
   Manager,
   Project,
@@ -145,12 +145,17 @@ export type Candidate = {
   project: Project;
   root: Root;
   folder: Root;
+  dependencies: Root;
   key: string;
   relative: string;
   workspacePackages: Set<string>;
   metadata: { root: Root; inputs: Record<string, string> }[];
 };
-export async function discover(folder: Root, cancel: () => void) {
+export async function discover(folder: Root, cancel: () => void, dependencyRoot?: string) {
+  // Only the local session launcher can supply a containing worktree.
+  // Keep discovery, indexing and edit authority rooted in the chosen app.
+  const dependencies = dependencyRoot ? await authorize(dependencyRoot) : folder;
+  if (folder.path !== dependencies.path && !folder.path.startsWith(dependencies.path + sep)) outside();
   const top = await inspect(folder, "."),
     all = [top];
   if (top.globs.length)
@@ -175,18 +180,19 @@ export async function discover(folder: Root, cancel: () => void) {
       cancel,
       true,
     );
+  const parent = dependencies.path !== folder.path ? await inspect(dependencies, ".") : top;
   const result: Candidate[] = [];
   const workspacePackages = new Set(all.map((item) => item.name));
   for (const item of all) {
     cancel();
-    const managers = [...new Set([...top.choices, ...item.choices])];
+    const managers = [...new Set([...parent.choices, ...top.choices, ...item.choices])];
     const missing: string[] = [];
     const technologies = item.deps.sort();
     for (const dep of technologies) {
       cancel();
       if (all.some((p) => p.name === dep)) continue;
       let installed = false;
-      for (const dir of new Set([item.root.path, folder.path])) {
+      for (const dir of new Set([item.root.path, folder.path, dependencies.path])) {
         try {
           if (
             (
@@ -229,13 +235,14 @@ export async function discover(folder: Root, cancel: () => void) {
       project,
       root: item.root,
       folder,
+      dependencies,
       relative: item.label,
       workspacePackages,
-      metadata: [...new Set([top, item])].map(({ root, inputs }) => ({
+      metadata: [...new Set([parent, top, item])].map(({ root, inputs }) => ({
         root,
         inputs,
       })),
-      key: hash(JSON.stringify([top.inputs, item.inputs, managers])),
+      key: hash(JSON.stringify([parent.inputs, top.inputs, item.inputs, managers])),
     });
   }
   return result;

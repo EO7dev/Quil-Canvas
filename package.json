@@ -5,6 +5,7 @@
   "type": "module",
   "main": "desktop/main.cjs",
   "scripts": {
+    "check:setup": "npm run build:connect && node --test --test-concurrency=1 tests/studio-setup.test.mjs tests/studio-install.mjs tests/agent-workspace.mjs tests/code.test.mjs tests/code-browser.mjs",
     "check:agents": "npm run build:connect && node --test --test-concurrency=1 tests/agents.test.mjs tests/agent-workspace.mjs",
     "check:compact": "node scripts/m07-compact.mjs",
     "build:connect": "npm run build && node connector/build.mjs",

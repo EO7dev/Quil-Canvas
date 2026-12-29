@@ -1,5 +1,6 @@
 import { join } from "node:path";
-import { existsSync, realpathSync, symlinkSync } from "node:fs";
+import { stageWorkspace } from "./workspace.mjs";
+import { existsSync } from "node:fs";
 import { chromium } from "playwright-core";
 import { createRegistry } from "../dist/project.cjs";
 import { supervisor } from "../runtime/supervisor.mjs";
@@ -10,8 +11,8 @@ function ok(result) {
   ensure(result.ok, "Unable to open draft project");
   return result.value;
 }
-export async function launch(root, files, origin, edit) {
-  const dir = materialize(files);
+export async function launch(root, files, origin, edit, tree = root) {
+  const base = materialize(new Map());
   let host, registry, editor;
   const close = async () => {
     await editor?.stop();
@@ -19,29 +20,34 @@ export async function launch(root, files, origin, edit) {
     await registry?.shutdown();
   };
   try {
-    symlinkSync(
-      realpathSync(join(root, "node_modules")),
-      join(dir, "node_modules"),
-      "junction",
-    );
+    const dir = stageWorkspace(base, root, tree, files);
+    registry = createRegistry(undefined, base);
     if (edit) {
-      editor = await startLocal(dir, { hybrid: true });
-      return { dir, close, link: editor.url };
+      editor = await startLocal(dir, { hybrid: true, registry });
+      return { dir, base, close, link: editor.url };
     }
-    registry = createRegistry();
-    const [{ id }] = ok(
+    const [project] = ok(
       await registry.port.discover(ok(await registry.grant(dir))),
     );
-    ok(await registry.port.selectWorkspace(id, "npm"));
+    ensure(
+      project && project.managers.length === 1,
+      "Choose a single package manager for the draft",
+    );
+    const { id } = project;
+    ok(await registry.port.selectWorkspace(id, project.managers[0]));
     host = supervisor(registry, () => id, origin);
     const ticket = await host.handle("review", id, "dev");
     const server = await host.handle("launch", id, ticket.grant);
-    return { dir, close, url: server.origin };
+    return { dir, base, close, url: server.origin };
   } catch (e) {
-    await close();
-    clean(dir);
+    try {
+      await close();
+    } finally {
+      clean(base);
+    }
     throw Error(
       e.fault?.message ||
+        (e.message?.startsWith("Choose a single") && e.message) ||
         "Draft launch failed. Check project dependencies and dev script.",
     );
   }
@@ -84,6 +90,8 @@ export async function verify(url, d, width) {
           (
             await page.goto(url + state.route, {
               waitUntil: "domcontentloaded",
+              // A cold dependency build can outlast an individual interaction.
+              timeout: Math.max(1, Math.min(15000, deadline - Date.now())),
             })
           )?.ok(),
           "Navigation failed",
@@ -115,11 +123,13 @@ export async function verify(url, d, width) {
         if ((bytes += shot.length) < 900000)
           captures.push({ label: state.label, image: shot.toString("base64") });
         reports.push(state.label + (state.expect ? " ✓" : " (render only)"));
-      } catch {
+      } catch (error) {
         throw Error(
           "Check failed: " +
             state.label +
-            " — inspect route, console and selectors",
+            (error.name === "TimeoutError"
+              ? " — timed out waiting for route or state"
+              : " — inspect route, console and selectors"),
         );
       } finally {
         await page.close();

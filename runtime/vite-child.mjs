@@ -1,4 +1,5 @@
 import { readFileSync, existsSync } from "node:fs";
+import { randomInt } from "node:crypto";
 import { createRequire } from "node:module";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -47,8 +48,10 @@ process.once(
         plugins: [plugin],
         server: {
           host: "127.0.0.1",
-          port,
-          strictPort: true,
+          // Vite 7 treats zero as its default (usually 5173). Start at
+          // a high port and allow fallback only for automatic launches.
+          port: port || randomInt(20000, 49000),
+          strictPort: Boolean(port),
           open: false,
           https: false,
           proxy: undefined,

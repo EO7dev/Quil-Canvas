@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { spawn, execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import {
   existsSync,
@@ -188,21 +188,61 @@ export function sessions(folder) {
         .map((f) => f.slice(0, 12)),
   };
 }
-export function install(tree) {
-  if (!existsSync(join(tree, "package-lock.json")))
-    throw Error(
-      "Install dependencies manually in the session worktree and resume.",
-    );
-  run(
-    tree,
-    process.execPath,
-    [
-      process.env.npm_execpath,
-      "ci",
-      "--ignore-scripts",
-      "--no-audit",
-      "--no-fund",
-    ],
-    { stdio: "inherit", timeout: 240000 },
+// Only run npm for the explicitly selected design worktree. Do not guess
+// across package managers, follow a linked manifest, or run lifecycle hooks.
+export function installMode(tree) {
+  if (realpathSync(tree) !== tree) throw Error("Session directory changed");
+  const file = (name) => {
+    const stat = lstatSync(join(tree, name), { throwIfNoEntry: false });
+    if (stat && !stat.isFile()) throw Error("Invalid " + name);
+    return !!stat;
+  };
+  if (!file("package.json")) return;
+  const pkg = JSON.parse(
+    readFileSync(join(tree, "package.json"), "utf8").replace(/^\uFEFF/, ""),
   );
+  if (
+    (pkg.packageManager && !/^npm@/.test(pkg.packageManager)) ||
+    ["pnpm-lock.yaml", "yarn.lock", "bun.lock", "bun.lockb"].some(file)
+  )
+    return;
+  const modules = lstatSync(join(tree, "node_modules"), {
+    throwIfNoEntry: false,
+  });
+  if (modules && !modules.isDirectory())
+    throw Error("Linked dependency directory");
+  return file("package-lock.json") || file("npm-shrinkwrap.json")
+    ? "ci"
+    : "install";
+}
+export async function install(tree, mode) {
+  if (!mode || mode !== installMode(tree))
+    throw Error("Review the workspace package manager again");
+  const cli = process.env.npm_execpath;
+  if (!cli || !/npm-cli\.js$/.test(realpathSync(cli)))
+    throw Error("Start Studio using npm run studio");
+  await new Promise((resolve, reject) => {
+    const child = spawn(
+      process.execPath,
+      [
+        cli,
+        mode,
+        "--ignore-scripts",
+        "--no-audit",
+        "--no-fund",
+        ...(mode === "install" ? ["--package-lock=true"] : []),
+      ],
+      {
+        cwd: tree,
+        stdio: ["ignore", "inherit", "inherit"],
+        timeout: 240000,
+      },
+    );
+    child.once("error", reject);
+    child.once("close", (code) =>
+      code === 0
+        ? resolve()
+        : reject(Error("npm failed. Check the Studio terminal and retry.")),
+    );
+  });
 }

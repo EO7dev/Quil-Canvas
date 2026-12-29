@@ -13,6 +13,10 @@ test(
     const { runtime, page, launch, click, errors } = await studio(t, f.root, {
       writes: true,
     });
+    const conflicts = [];
+    page.on("response", (r) => {
+      if (r.status() === 409) conflicts.push(r.request().postDataJSON()[0]);
+    });
     await launch();
     await runtime.agent("connect");
     await click("Code");
@@ -60,5 +64,6 @@ test(
       "/* private outside change */",
     );
     assert.deepEqual(errors, []);
+    assert.deepEqual(conflicts, []);
   },
 );

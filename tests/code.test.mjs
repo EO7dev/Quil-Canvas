@@ -184,3 +184,29 @@ test("large source collapses unchanged regions and bounds extreme inputs", () =>
   assert(compareText("a".repeat(450000), "b").limited);
   assert(compareText("a\n".repeat(5000), "b\n".repeat(5000)).limited);
 });
+
+test("concurrent file and list polls serialize and cannot cross close", async (t) => {
+  const { save, review, c } = await setup(t);
+  await save(jsx + " // update");
+  const {
+    files: [{ id }],
+  } = await review("list");
+  const [list, detail, second] = await Promise.all([
+    review("list"),
+    review(id),
+    review("list"),
+  ]);
+  assert.equal(list.files[0].id, id);
+  assert.deepEqual(second, list);
+  assert.ok(detail.rows.length);
+  const pending = [review("list"), review(id)];
+  c.clearReview();
+  for (const result of await Promise.allSettled(pending))
+    assert.equal(result.status, "rejected");
+});
+test("code badge remains readable during external source invalidation without granting writes", async (t) => {
+  const { c, write, review } = await setup(t);
+  await write("main.jsx", jsx + " // outside");
+  assert.deepEqual(await review("count"), { count: 0 });
+  assert.throws(() => c.begin("main.jsx", hash(jsx)));
+});

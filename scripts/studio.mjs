@@ -1,9 +1,10 @@
 import { claim, inspect } from "../connector/project.mjs";
-import { sessions, install } from "./sessions.mjs";
+import { sessions, install, installMode } from "./sessions.mjs";
+import { dependencyRoot } from "./workspace.mjs";
 import { withAgents, preference } from "./agents.mjs";
 import { visualReview } from "./visual-review.mjs";
 import { runConnector } from "../dist/connect/runtime/cli.mjs";
-import { realpathSync } from "node:fs";
+import { realpathSync, existsSync } from "node:fs";
 
 async function start([folder, ...args]) {
   if (!folder || folder.startsWith("-"))
@@ -43,12 +44,30 @@ async function start([folder, ...args]) {
   }
   if (action && action !== "--resume") throw Error("Unknown session option");
   const session = action ? manager.read(id) : manager.create();
-  if (!action) install(session.tree);
+  const check = () => manager.read(session.id);
+  const tree = dependencyRoot(session.root, session.tree);
+  const mode = installMode(tree);
+  let setup = mode && !existsSync(tree + "/node_modules");
+  if (!action && mode === "ci" && setup) {
+    try {
+      await install(tree, mode);
+      setup = false;
+    } catch (error) {
+      console.error(error.message);
+    }
+  }
+  const review = withAgents(session.root, session, provider, check);
+  if (setup)
+    review.setup = {
+      mode,
+      run: async () => {
+        check();
+        await install(tree, mode);
+        check();
+      },
+    };
   console.error(session.name + " · " + session.root);
-  await runConnector(
-    [session.root, ...flags],
-    withAgents(session.root, session, provider, () => manager.read(session.id)),
-  );
+  await runConnector([session.root, ...flags], review);
 }
 start(process.argv.slice(2)).catch((e) => {
   console.error(e.message);

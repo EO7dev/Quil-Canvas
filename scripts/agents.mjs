@@ -26,12 +26,17 @@ const spec = z.object({
 });
 export function withAgents(root, session, preferred, check) {
   return Object.assign(visualReview(root, session), {
-    agents: agentWorkspace(root, { preferred, target: session?.name, check }),
+    agents: agentWorkspace(root, {
+      preferred,
+      target: session?.name,
+      check,
+      tree: session?.tree,
+    }),
   });
 }
 export function agentWorkspace(
   folder,
-  { preferred, target = "practice project", check = () => {} } = {},
+  { preferred, target = "practice project", check = () => {}, tree } = {},
 ) {
   const root = realpathSync(folder),
     identity = lstatSync(root),
@@ -73,7 +78,7 @@ export function agentWorkspace(
         d.failed = false;
       }
     } finally {
-      clean(r.dir);
+      clean(r.base);
       delete d.runtime;
     }
   }
@@ -273,7 +278,7 @@ export function agentWorkspace(
         [...drafts.values()].filter((x) => x.runtime).length < 2,
         "Stop a preview first (two maximum)",
       );
-      d.runtime = await launch(root, p.after, ctx.origin, a === "edit");
+      d.runtime = await launch(root, p.after, ctx.origin, a === "edit", tree);
       d.runtime.revision = revision;
       if (a === "edit") {
         d.base = p.before;

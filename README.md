@@ -58,10 +58,24 @@ Start with a trusted React/Vite app. Quil also has limited support for conventio
    npm run studio -- "C:\Users\Alex\projects\my-app"
    ```
 
-3. Save the ID and worktree path printed by the terminal. With a root npm lockfile, Quil runs `npm ci --ignore-scripts` in the new tree. For other package managers or a failed install, install dependencies manually there and resume with the ID below. Configure any required local environment in that tree. Ignored files such as `.env` are not copied.
+3. Save the session ID and worktree path. New npm sessions with a lockfile run `npm ci --ignore-scripts` in the isolated worktree. If setup fails or the project has no lockfile, choose **Open project → Install dependencies** and review the confirmation. Without a lockfile this runs `npm install --ignore-scripts` and can create a lockfile in the session. Check the terminal if npm fails. Quil leaves the original checkout alone. Configure any required environment variables in the session because ignored files such as `.env` stay in the original checkout.
 4. Choose **Open project**, select the app and inspect its package manager. Choose **Review dev** or another supported development script. Check the folder and command before choosing **Approve and start**. The script and plugins run with your local permissions. Quil launches the server for you.
 5. Once **Live**, use **Preview** to navigate the app. In **Design**, select an element with a supported source mapping and apply an adjustment. Your project uses its own routes and states. See the [state adapter guide](docs/M03.5-Verification.md) to register repeatable scenarios.
 6. Open **Code** to review edits since connecting. The branch appears in its header. Run Git commands and coding agents in the printed worktree. Changes remain local until you explicitly submit them.
+
+### npm workspaces and draft previews
+
+For agent drafts, pass the **app directory**. For example, if the repository declares `frontend` in its root npm workspaces, use
+
+```sh
+npm run studio -- "/home/alex/projects/my-app/frontend" --agent codex
+```
+
+Quil installs at the session workspace root and checks both local and hoisted packages. Drafts and visual comparisons preserve the app’s relative location and copy referenced `tsconfig*.json` files inside the worktree. Keep the source you want to edit inside the app directory. A relative config that escapes the worktree, a linked config or a circular reference prevents staging.
+
+Automatic Vite launches can use different loopback ports. An explicit `--port` in the development script remains strict. Free that port or use a script without a fixed port for simultaneous drafts.
+
+**Setup limits.** Use your package manager in the printed worktree for Yarn, pnpm, conflicting lockfiles or custom build steps, then resume the session. For example, build local packages that export compiled files before opening the preview. Browser installation is available only in local design sessions. Direct editing and hosted connections cannot trigger it. Run `npm run check:setup` to exercise setup, draft verification and Code polling with Chromium. Set `QUIL_VITE_MODULES` to the absolute path of a separate Vite 7 React dependency directory to exercise the two-draft test against that version.
 
 ## Draft with a coding agent
 

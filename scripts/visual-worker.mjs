@@ -1,11 +1,20 @@
 // Run Vite outside the connector. Never load project plugins or env files here.
 import { createServer } from "vite";
 import { chromium } from "playwright-core";
-import { mkdir, writeFile, symlink } from "node:fs/promises";
+import { stageWorkspace } from "./workspace.mjs";
 import { existsSync } from "node:fs";
-import { join, dirname } from "node:path";
+import { join } from "node:path";
 import { randomUUID } from "node:crypto";
-async function capture({ tmp, root, baseline, files, width, route, scenario }) {
+async function capture({
+  tmp,
+  root,
+  tree,
+  baseline,
+  files,
+  width,
+  route,
+  scenario,
+}) {
   const key = randomUUID();
   let browser;
   try {
@@ -22,17 +31,7 @@ async function capture({ tmp, root, baseline, files, width, route, scenario }) {
       ].find((p) => existsSync(p));
     browser = await chromium.launch({ executablePath, timeout: 5000 });
     async function shot(name, source) {
-      const dir = join(tmp, name);
-      for (const [path, bytes] of source) {
-        const target = join(dir, path);
-        await mkdir(dirname(target), { recursive: true });
-        await writeFile(target, bytes, { flag: "wx" });
-      }
-      await symlink(
-        join(root, "node_modules"),
-        join(dir, "node_modules"),
-        "junction",
-      );
+      const dir = stageWorkspace(join(tmp, name), root, tree, source);
       const server = await createServer({
         root: dir,
         plugins: [

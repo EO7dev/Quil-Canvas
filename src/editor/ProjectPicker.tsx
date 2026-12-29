@@ -26,6 +26,7 @@ export function ProjectPicker() {
   const [changeVersion, setChangeVersion] = useState(0);
   const [error, setError] = useState("");
   const [connection, setConnection] = useState("");
+  const [installed, setInstalled] = useState(false);
   const [busy, setBusy] = useState(false);
   const [review, setReview] = useState<LaunchReview>(),
     [server, setServer] = useState<LiveServer>(),
@@ -55,12 +56,12 @@ export function ProjectPicker() {
     [api, current],
   );
   if (!api) return null;
-  async function run<T>(request: () => Task<T>, success: (data: T) => void) {
+  async function run<T>(request: () => Task<T>, success: (data: T) => void | Promise<void>) {
     setBusy(true);
     setError("");
     try {
       const result = await request();
-      if (result.ok) success(result.value);
+      if (result.ok) await success(result.value);
       else if (result.error.code !== "CANCELLED") {
         if (
           result.error.code === "BRIDGE_UNAVAILABLE" ||
@@ -91,7 +92,7 @@ export function ProjectPicker() {
   function choose() {
     setReview(undefined);
     if (!modal.current?.open) modal.current?.showModal();
-    void run(
+    return run(
       () => api!.choose(),
       (items) => {
         setProjects(items);
@@ -175,6 +176,17 @@ export function ProjectPicker() {
           <p role="alert">{error}</p>
         )}
         {busy && <p role="status"><LoaderCircle className="spin"/> Checking workspace…</p>}
+        {!current && !installed && api.setup && (
+          <section>
+            <strong>Set up design session dependencies</strong>
+            <p>Run npm {api.setup.mode} --ignore-scripts in this session’s npm project.
+            {api.setup.mode === "install" ? " This may create a package lockfile." : " This replaces session dependencies."} Only install trusted packages.</p>
+            <button disabled={busy} onClick={()=>{
+              if (!confirm("Install dependencies in this design session?")) return;
+              void run(api.setup!.run,()=>{setInstalled(true);return choose()});
+            }}>Install dependencies</button>
+          </section>
+        )}
         {!current&&!busy&&!error&&!projects.length&&<p role="status">No applications found. Check the folder and its package.json file.</p>}
         {!current &&
           projects.map((p) => (
@@ -203,7 +215,7 @@ export function ProjectPicker() {
         {current && (
           <>
             <div>
-              <button disabled={busy} onClick={() => setCurrent(undefined)}>
+              <button disabled={busy} onClick={() => api.setup && !installed ? void choose() : setCurrent(undefined)}>
                 Applications
               </button>
               <button

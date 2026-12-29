@@ -158,7 +158,7 @@ export async function connectLocal(): Promise<StudioProjects | undefined> {
       credentials: "omit",
       redirect: "error",
       cache: "no-store",
-      signal: AbortSignal.timeout(args[0] === "changes" ? 5000 : args[0] === "agent_workspace" ? 120000 : 30000),
+      signal: AbortSignal.timeout(args[0] === "install" ? 255000 : args[0] === "changes" ? 5000 : args[0] === "agent_workspace" ? 120000 : 30000),
       headers: {
         "Content-Type": "application/json",
         Authorization: "Bearer " + credential,
@@ -200,6 +200,7 @@ export async function connectLocal(): Promise<StudioProjects | undefined> {
         return result;
       if (result?.ok === true) {
         const v = result.value;
+        if(args[0]==="install" && v===true) return result;
         if(args[0]==="agent_workspace" && typeof v==="string" && v.length<=4000000) return result;
         if(args[0]==="visual_review"){
           const parsed=visualReview.safeParse(v);
@@ -399,6 +400,9 @@ export async function connectLocal(): Promise<StudioProjects | undefined> {
       status: (id) => request(["status", id]),
       stop: (id) => request(["stop", id]),
     },
+    ...((paired.installMode==="ci" || paired.installMode==="install") ? {
+      setup: {mode:paired.installMode,run:()=>request<boolean>(["install",paired.installMode])}
+    } : {}),
     choose: () => request(["choose"]),
     select: (id, manager) => request(["select", id, manager ?? null]),
     rescan: (id) => request(["rescan", id]),

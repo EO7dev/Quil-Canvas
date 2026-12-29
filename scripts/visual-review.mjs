@@ -1,3 +1,4 @@
+import { dependencyRoot } from "./workspace.mjs";
 import { createHash } from "node:crypto";
 import { execFileSync, fork } from "node:child_process";
 import { readdirSync, readFileSync, lstatSync, realpathSync } from "node:fs";
@@ -200,6 +201,7 @@ export function visualReview(folder, session) {
         };
       const images = await render({
         root,
+        tree: compare.dependencyRoot,
         baseline,
         files,
         width,
@@ -222,6 +224,7 @@ export function visualReview(folder, session) {
       busy = false;
     }
   };
+  compare.dependencyRoot = dependencyRoot(root, session?.tree);
   compare.branch = session?.name;
   return compare;
 }
