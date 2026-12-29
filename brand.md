@@ -12,7 +12,7 @@ Using AI should never cost you creative control.
 
 “When I open Quil, I know what changed, what I can still change and how to get back.”
 
-This is our working plan for the first 90 days of the demo. The founder owns publishing, pilot conversations and Friday reviews. Start with [the first four weeks](#the-first-four-weeks) and [the demo script](#the-60-second-demo).
+This is our working plan for the first 90 days of the demo. The founder owns publishing, pilot conversations and Friday reviews. Start with [the manual creation guide](#how-to-make-posts-and-videos-without-ai), [the first four weeks](#the-first-four-weeks) and [the demo script](#the-60-second-demo).
 
 ## Who we want to reach first
 
@@ -92,6 +92,87 @@ For video, open on a real interaction. Keep the pointer visible, zoom into one d
 **GitHub** is the evidence. Link to a runnable example or a test when making a technical claim. Give interested builders a way to reproduce what they watched.
 
 **Pilot calls** are where we learn. Ask people to show the last change they struggled with. Observe their first attempt quietly. Capture the point where they hesitate and ask what they expected to happen.
+
+## How to make posts and videos without AI
+
+Start with a product decision you made this week. A notebook, a screen recorder and a timer are enough. Use the formulas as scaffolding. Remove the labels before publishing.
+
+### Build a story bank in five minutes
+
+After a work session, write one line for each prompt. Leave a blank if you lack evidence.
+
+| Prompt | Example from Orbit |
+| --- | --- |
+| Who was trying to do what? | Three friends want to split a $100 dinner |
+| What did we expect? | Three equal amounts that add up to $100 |
+| What surprised us? | Three payments of $33.33 leave a cent unpaid |
+| What did we choose and give up? | Receipt shows the math clearly. Quick split uses less space on a phone |
+| What can someone verify? | Enter 100 and 3, then read $33.34, $33.33 and $33.33 |
+| What is still worth debating? | Who should pay the extra cent? |
+
+Keep the exact words people use when they have given permission. Save the screen, action and result alongside each note. When you need an idea, pick a row where something changed your mind.
+
+### Five formulas for X
+
+Choose the reader’s next action first. Write the middle line with your evidence, then write the opening. Give the reader one reason to continue and pay it off in the same post.
+
+| Goal | Fill in by hand | Why someone might care |
+| --- | --- | --- |
+| Start a conversation | “When [specific event] happens, what do you check first? I look at [detail] because [risk].” | A familiar moment makes it easy to answer from experience |
+| Teach a design lesson | “[Concrete example]. [Unexpected consequence]. We moved [element] to [place] so [person] could [task].” | A small surprise gives the reader a reason to remember the lesson |
+| Invite a decision | “You need to [job]. Would you choose A [benefit], B [benefit] or C [benefit]? What decided it?” | Readers can apply their own judgment. Give each choice a fair description |
+| Earn trust after a failure | “[Checks] passed. Then we tried [action]. [What broke]. We changed [specific detail] and retested [path].” | A reader can judge how we respond when something fails |
+| Invite a pilot | “We chose [option] because [evidence]. The trade-off is [cost]. If you [specific situation], would you [small next step]?” | A narrow invitation helps someone decide whether to respond |
+
+**Ten-minute writing drill**
+
+1. **Minutes 0–2** — Pick one reader and one incident. Say it aloud as a voice note to a friend who builds software.
+2. **Minutes 2–4** — Write three openings. Try the number, the moment something broke and the reader’s question. Keep the one that makes the next line necessary.
+3. **Minutes 4–7** — Add one observable detail. Replace “more intuitive” with what the person can now see or do. Explain why it matters.
+4. **Minutes 7–9** — Cut the introduction, repeated claims and any second request. A finished lesson can end without a question.
+5. **Minute 10** — Read it aloud, check the character count in X and confirm the claim against your notes. Rewrite anything you would feel awkward saying face to face.
+
+**Worked edit**
+
+> First draft — Quil helps you build more reliable user experiences.
+
+> Ready to publish — Our bill splitter passed every check we’d written. Then we pressed Back and the form submitted again. Now we test what happens when someone changes their mind halfway through.
+
+The second version names a failure, an action and a change in practice. The reader can try the same test today.
+
+### Three video formulas
+
+Write a two-column shot list on paper. Put the visible action on the left and the words to say on the right. If a sentence has no matching action, cut it or show the evidence.
+
+| Length and purpose | Shot sequence | Example closing line |
+| --- | --- | --- |
+| **15 seconds · teach** | 0–3 show the surprising number. 3–8 enter the inputs. 8–12 reveal the result. 12–15 hold the explanation | “That’s where the extra cent went.” |
+| **30 seconds · compare** | 0–4 name the decision. 4–14 show A and B with identical data. 14–21 repeat one interaction in both. 21–27 name the trade-off. 27–30 invite a choice | “Would you keep the receipt or the shorter screen?” |
+| **60 seconds · earn trust** | 0–6 show the failure. 6–16 show how to reproduce it. 16–30 show the change. 30–45 repeat the failed action. 45–54 inspect the diff or undo. 54–60 name the remaining limit | “Back now keeps the amount. This demo saves locally and sends no money.” |
+
+**Record once, edit by hand**
+
+- Rehearse with demo data. Hide notifications, credentials, personal tabs and private URLs. Write down the starting state so you can repeat the take.
+- Record the interaction at normal speed first. Pause briefly before each click and leave the result visible for two seconds. Capture a clean ending.
+- Record the narration after watching the footage. Keep one sentence per action. Trim pauses before speeding anything up. Label cuts, replayed proposals and accelerated waits.
+- Add captions and one periwinkle cue at the point of decision. Watch muted on your phone. If the relevant text is too small, crop closer or show the two designs in sequence.
+- Ask someone to explain what changed after one viewing. If they remember the animation but miss the decision, redo the opening shot.
+
+### One story, five posts in a day
+
+Use this on a demo day. Keep the regular one-post weekday plan for quieter weeks. These are starting slots in Lagos time (WAT), not proven peak hours.
+
+| Time | Angle | Job |
+| --- | --- | --- |
+| 8:30 am | A question about how builders review changes | Learn how readers work |
+| 11:30 am | One concrete lesson from the feature | Give people something useful immediately |
+| 2:30 pm | A choice between plausible designs | Collect reasoning before revealing our pick |
+| 5:30 pm | A failure and its fix | Show how the team works |
+| 8:30 pm | Our decision, its downside and a small invitation | Close the story and find a pilot |
+
+Make every post understandable on its own. If a reply changes your view, acknowledge it in the closing post with permission. Never imply an audience vote decided a choice we had already made.
+
+**Review the following day.** Record the opening line, time, format, impressions, replies from target builders and pilot requests. Copy one useful objection into the story bank. Next week, change either the opening or the time while keeping the topic and format comparable. One busy day cannot establish the best posting hour.
 
 ## The first four weeks
 
