@@ -645,6 +645,21 @@ function createInspection(send, live, excluded = "#root,#app", canProbe = () => 
         return m.instance === selection
           ? playback.run(m, lookup(selection))
           : { error: "STALE_TARGET" };
+      case "pick":
+        // One frame, one hit and one intent. Avoid publishing a transient
+        // empty selection between entering Edit and selecting the target.
+        if (!Number.isFinite(m.x) || !Number.isFinite(m.y))
+          return { error: "INVALID_INPUT" };
+        if (document.querySelectorAll("iframe").length > 64)
+          return { error: "UNSUPPORTED" };
+        {
+          const node = hit(m.x, m.y);
+          if (!node) return { error: "STALE_TARGET" };
+          mode = "edit";
+          opaque = Array.from(document.querySelectorAll("iframe"));
+          choose(node);
+          return { value: null };
+        }
       case "mode":
         if (!["edit", "interact"].includes(m.mode))
           return { error: "INVALID_INPUT" };

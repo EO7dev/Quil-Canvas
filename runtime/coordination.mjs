@@ -549,6 +549,23 @@ export function coordinator(
     submit,
     persistReviewed,
     reviewCode,
+    recordMerge(root, before, after, intent) {
+      // Called synchronously only after the transaction verified the full tree.
+      const project = selected();
+      try {
+        if (!project || root !== (reviewRoot?.root ?? registry.reviewDirectory(project)))
+          throw Error();
+        reviewRoot = { root, project, workspace: rootKey(root) };
+        for (const path of new Set([...before.keys(), ...after.keys()])) {
+          const a = before.get(path), b = after.get(path);
+          if (a && b && a.equals(b)) continue;
+          code.agent({
+            project, path, change: randomUUID(), at: Date.now(), intent,
+            before: hash(a ?? ""), after: hash(b ?? ""),
+          }, a?.toString() ?? "", b?.toString() ?? "");
+        }
+      } catch { code.unavailable(); }
+    },
     clearReview,
     verifyCode: code.verify,
     reset,

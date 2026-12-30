@@ -30,7 +30,7 @@ test("agent proposal to interactive artboard, browser check, merge and undo", as
       JSON.stringify({
         name,
         route: "/",
-        files: [{ path: "main.jsx", content }],
+        files: [{ path: "main.jsx", content }, {path:"extra.css", content:".paid { color: green }"}],
         states: [
           { label: "Paid", route: "/", steps: [{ click: "button" }], expect },
         ],
@@ -47,17 +47,42 @@ test("agent proposal to interactive artboard, browser check, merge and undo", as
     await upload("Checkout", 'button:has-text("Paid")');
     await action("Preview artboard");
     const frame = page.frameLocator('iframe[title="Checkout"]');
+    await page.getByText("Ready to compare").waitFor();
+    await frame.locator("body").evaluate(() => window.dispatchEvent(new Event("error")));
+    await click("Retry this preview");
+    await page.getByText("Ready to compare").waitFor();
     await frame.getByText("Pay", { exact: true }).click();
     await frame.getByText("Paid", { exact: true }).waitFor();
     assert.equal(await get(), jsx);
     await action("Check states");
     await page.getByText(/Paid ✓/).waitFor();
+    const request = page.waitForRequest(r => r.url().endsWith("/rpc") &&
+      r.postDataJSON()?.[0] === "agent_workspace" && JSON.parse(r.postDataJSON()[2]).action === "apply");
     await action("Merge selection");
+    const merge = await request;
     await page.getByText("Undo last merge").waitFor();
     assert.equal(await get(), content);
+    const code = async (query) => page.evaluate(async ({tuple, auth, query}) => {
+      const response = await fetch("/rpc", {method:"POST", headers:{
+        Authorization:auth, "X-Quil-Version":"0.12", "Content-Type":"application/json"
+      }, body:JSON.stringify(["code",tuple[1],query])});
+      return (await response.json()).value;
+    }, {tuple:merge.postDataJSON(),auth:merge.headers().authorization,query});
+    const list = (await code("list")).files;
+    assert.deepEqual(list.map(f=>f.path).sort(),["extra.css","main.jsx"]);
+    const file = list.find(f => f.path === "main.jsx");
+    assert.equal(file.history.at(-1).origin,"Agent");
+    assert.equal(file.changed,true);
+    assert.ok((await code(file.id)).rows.some(r => r.next?.includes("Paid")));
     await click("Undo last merge");
     await page.getByText("Undo last merge").waitFor({ state: "hidden" });
     assert.equal(await get(), jsx);
+    await assert.rejects(readFile(join(root,"extra.css")), {code:"ENOENT"});
+    const baseline = (await code("list")).files;
+    assert.equal(baseline.filter(f=>f.changed).length,0);
+    const restored = baseline.find(f => f.id === file.id);
+    assert.equal(restored.history.at(-1).intent,"undo");
+    assert.equal(restored.changed,false);
     assert.deepEqual(errors, []);
     assert.deepEqual(conflicts, []);
   } catch (e) {

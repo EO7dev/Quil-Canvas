@@ -771,10 +771,10 @@ export function commandSession({
     let verification = "unverified";
     if (operation.check && !closed && valid(session, operation.project)) {
       if (operation.instance) editing(operation, "verifying");
-      // A Next rebuild can take up to 15s (see next-build.mjs). Only an
+      // Next may need a compiler restart, a cold route and hydration. Only an
       // explicit waiting observation can use the additional polling budget.
       // A mismatch, missing reply or revoked session remains terminal.
-      const budget = operation.workspace.framework === "next" ? 15000 : 6000;
+      const budget = operation.workspace.framework === "next" ? 25000 : 6000;
       const pollInterval = 250;
       const deadline = performance.now() + budget;
       for (let attempt = 0; attempt < Math.ceil(budget / pollInterval); attempt++) {

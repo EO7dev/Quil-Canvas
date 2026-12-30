@@ -222,7 +222,7 @@ export function commit(root, before, after, active) {
   const done = [];
   try {
     for (const p of new Set([...after.keys(), ...before.keys()])) {
-      if (before.get(p)?.equals(after.get(p))) continue;
+      if (after.has(p) && before.get(p)?.equals(after.get(p))) continue;
       ensure(active(), "Session expired");
       replace(root, p, before.get(p), after.get(p));
       done.push(p);

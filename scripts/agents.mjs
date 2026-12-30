@@ -131,7 +131,8 @@ export function agentWorkspace(
       providers: list,
       target,
       preferred: preferred ?? list.find((p) => p.installed)?.id ?? "codex",
-      job: job?.message,
+      job: job && job.message + (Date.now() - job.activity > 20000
+        ? " · Still waiting for the CLI. Check sign-in or cancel and retry." : ""),
       problem,
       signals: [...new Set([...discovered, ...hints(snapshot(root), cases)])],
       undo: undo?.token,
@@ -195,12 +196,14 @@ export function agentWorkspace(
         list.find((p) => p.id === params.provider)?.installed,
         "CLI unavailable. Prepare an external handoff.",
       );
-      const task = (job = { controller: new AbortController() });
+      let completed = 0;
+      const task = (job = { activity: Date.now(), controller: new AbortController() });
       task.done = (async () => {
         try {
           for (let i = 1; i <= params.count; i++) {
             const label =
-              params.provider + " · variation " + i + "/" + params.count;
+              "Generating variation " + i + " of " + params.count;
+            task.activity = Date.now();
             task.message = label;
             const raw = await invoke(
               root,
@@ -208,14 +211,16 @@ export function agentWorkspace(
               source,
               brief(root, source, params, ctx.cases, i),
               task.controller.signal,
-              (n) => (task.message = label + " · " + n + " bytes"),
+              () => { task.activity = Date.now(); },
             );
             task.controller.signal.throwIfAborted();
             guard(ctx);
             add(raw, params, base, source);
+            completed++;
           }
         } catch (e) {
-          problem = task.controller.signal.aborted ? "Cancelled" : e.message;
+          problem = (completed ? completed + " of " + params.count + " completed and retained. " : "") +
+            (task.controller.signal.aborted ? "Cancelled" : e.message + " Review the request and retry.");
         } finally {
           job = undefined;
         }
@@ -225,6 +230,7 @@ export function agentWorkspace(
     if (a === "undo") {
       ensure(undo && q.token === undo.token, "No matching merge");
       commit(root, undo.after, undo.before, ctx.active);
+      ctx.record?.(root, undo.after, undo.before, "undo");
       undo = approval = undefined;
       return {};
     }
@@ -266,6 +272,7 @@ export function agentWorkspace(
       await stop(d, false);
       guard(ctx);
       commit(root, p.before, p.after, ctx.active);
+      ctx.record?.(root, p.before, p.after, "edit");
       undo = { ...p, token: randomUUID() };
       drafts.delete(d.id);
       return {};

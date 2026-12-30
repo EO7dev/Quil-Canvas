@@ -789,3 +789,25 @@
 .runtime .board-inspector .visual-size input:focus {
   background: white;
 }
+
+.runtime .qlive .board-caption {
+  font-size: 12px;
+  line-height: 1.35;
+  font-variant-numeric: tabular-nums;
+}
+.runtime .qlive .board-caption small {
+  font-size: inherit;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.runtime .qlive .board-slot { contain: layout style; }
+.runtime .inspect-panel .live-padding-actions button:only-child:enabled,
+.runtime .inspect-panel .visual-size > button:enabled:has(+ button) {
+  color: #473eb0;
+  background: #efefff;
+}
+.runtime .inspect-panel :focus-visible {
+  outline: 2px solid #6058d5;
+  outline-offset: 2px;
+}

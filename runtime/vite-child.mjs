@@ -1,4 +1,4 @@
-import { readFileSync, existsSync } from "node:fs";
+import { readFileSync, existsSync, mkdtempSync, rmSync } from "node:fs";
 import { randomInt } from "node:crypto";
 import { createRequire } from "node:module";
 import { join } from "node:path";
@@ -6,7 +6,14 @@ import { pathToFileURL } from "node:url";
 import { hash } from "../src/engine/project/disk.ts";
 import { quilVite } from "./vite-bridge.mjs";
 
-let server;
+import { tmpdir } from "node:os";
+
+let server, cacheDir;
+process.once("exit", () => {
+  if (cacheDir) {
+    try { rmSync(cacheDir, { recursive: true, force: true }); } catch {}
+  }
+});
 async function exit() {
   const timer = setTimeout(() => process.exit(1), 800);
   try {
@@ -40,7 +47,11 @@ process.once(
       const entry = createRequire(join(base, "package.json")).resolve("vite");
       const { createServer } = await import(pathToFileURL(entry).href);
       const plugin = quilVite({ studio, session, project, root, files });
+      // Staged projects may share the same node_modules symlink. Never let
+      // one optimizer rename or invalidate another server's dependency graph.
+      cacheDir = mkdtempSync(join(tmpdir(), "quil-vite-"));
       server = await createServer({
+        cacheDir,
         root,
         mode,
         logLevel: "silent",

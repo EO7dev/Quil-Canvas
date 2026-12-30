@@ -158,7 +158,7 @@ export async function connectLocal(): Promise<StudioProjects | undefined> {
       credentials: "omit",
       redirect: "error",
       cache: "no-store",
-      signal: AbortSignal.timeout(args[0] === "install" ? 255000 : args[0] === "changes" ? 5000 : args[0] === "agent_workspace" ? 120000 : 30000),
+      signal: AbortSignal.timeout(args[0] === "launch" ? 40000 : args[0] === "install" ? 255000 : args[0] === "changes" ? 5000 : args[0] === "agent_workspace" ? 120000 : 30000),
       headers: {
         "Content-Type": "application/json",
         Authorization: "Bearer " + credential,

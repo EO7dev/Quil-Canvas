@@ -96,6 +96,12 @@ export async function verify(url, d, width) {
           )?.ok(),
           "Navigation failed",
         );
+        await page.waitForFunction(() => [...document.body.querySelectorAll("*")].some(el =>
+          !el.closest("nextjs-portal,vite-error-overlay,script,style") &&
+          Object.keys(el).some(k => k.startsWith("__reactFiber$")) &&
+          el.checkVisibility({opacityProperty:true,visibilityProperty:true}) &&
+          el.getClientRects().length && el.offsetWidth && el.offsetHeight
+        ), undefined, { timeout: Math.max(1, Math.min(12000, deadline - Date.now())) });
         for (const step of state.steps ?? []) {
           ensure(Date.now() < deadline, "Timeout");
           if (step.click) await page.locator(step.click).click();

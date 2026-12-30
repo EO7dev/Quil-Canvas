@@ -74,16 +74,27 @@ export function Agents({
     [shots, capture] = useState<
       Record<string, { label: string; image: string }[]>
     >({});
+  const [stage, describe] = useState("");
   const active = useRef(false);
   async function call(action: string, fields: Record<string, unknown> = {}) {
     if (active.current) return;
     active.current = true;
-    if (action !== "status") wait(true);
+    if (action !== "status") {
+      wait(true);
+      describe(({ preview:"Preparing preview and starting application…", edit:"Starting isolated editor…",
+        verify:"Checking interactive states…", apply:"Saving reviewed files…", undo:"Restoring files…",
+        review:"Preparing source comparison…" } as Record<string,string>)[action] ?? "Working…");
+    }
     try {
       const result = await api(session, JSON.stringify({ action, ...fields }));
       if (!result.ok) throw Error(result.error.message);
       const data = JSON.parse(result.value);
       if (data.error) throw Error(data.error);
+      if (action === "status" && data.status.problem) describe("");
+      if (action === "apply" || action === "undo") {
+        capture({});
+        describe(action === "apply" ? "Saved to source. See all changed files in Code." : "Merge undone. Code history updated.");
+      } else if (action !== "status") describe("");
       set(data.status);
       pick((p) => p || data.status.preferred);
       if (action !== "status") {
@@ -104,7 +115,9 @@ export function Agents({
       }
       warn("");
     } catch (e) {
-      warn((e as Error).message);
+      describe("");
+      warn((e as Error).message + (["apply","undo"].includes(action)
+        ? " Check Code and the files before retrying." : " No merge requested. Existing drafts are retained."));
       review(undefined);
     } finally {
       active.current = false;
@@ -236,7 +249,7 @@ export function Agents({
           )}
         </div>
         <output aria-live="polite">
-          {error || s?.job || s?.problem || (pending ? "Working…" : "")}
+          {error || s?.job || stage || s?.problem}
         </output>
         {error && (
           <button onClick={() => void call("status")}>Refresh status</button>
@@ -412,6 +425,32 @@ export function Agents({
 }
 function Board({ draft: d, width }: { draft: Draft; width: number }) {
   const [state, choose] = useState(-1);
+  const frame = useRef<HTMLIFrameElement>(null);
+  const [attempt, retry] = useState(0);
+  const [health, report] = useState("loading");
+  useEffect(() => {
+    const origin = new URL(d.url!).origin, id = crypto.randomUUID();
+    let deadline = Date.now() + 20000;
+    report("loading");
+    function receive(e: MessageEvent) {
+      if (e.origin !== origin || e.source !== frame.current?.contentWindow ||
+          e.data?.kind !== "quil-draft-state" || e.data.id !== id) return;
+      if (e.data.state === "ready") {
+        deadline = Date.now() + 10000;
+        report("ready");
+      } else if (e.data.state === "failed") report("failed");
+      else if (Date.now() < deadline) report("loading");
+    }
+    window.addEventListener("message", receive);
+    const timer = setInterval(() => {
+      if (Date.now() >= deadline) report("failed");
+      frame.current?.contentWindow?.postMessage({kind:"quil-draft-probe",id},origin);
+    }, 800);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener("message", receive);
+    };
+  }, [attempt, state, d.url]);
   const selected = d.states[state];
   const route = selected?.route ?? d.route;
   return (
@@ -430,8 +469,14 @@ function Board({ draft: d, width }: { draft: Draft; width: number }) {
           for a capture.
         </small>
       )}
+      <small role="status">{health === "ready" ? "Ready to compare" :
+        health === "loading" ? "Waiting for React to render…" :
+        "No visible React view. Retry this draft or stop it and review its dependencies. Source unchanged by preview."}</small>
+      {health === "failed" && <button onClick={() => retry(n => n + 1)}>Retry this preview</button>}
       <iframe
-        key={state}
+        hidden={health === "failed"}
+        ref={frame}
+        key={state + ":" + attempt}
         style={{ position: "static", width, height: 660 }}
         title={d.name}
         width={width}

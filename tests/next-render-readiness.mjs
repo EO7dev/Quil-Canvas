@@ -103,7 +103,7 @@ async function setup(t,scenario){
   },{tuple,payload,headers:{version:headers["x-quil-version"],auth:headers.authorization}});
  };
  const settled=async id=>{
-  const deadline=Date.now()+20000;
+  const deadline=Date.now()+30000; // Allow the full 25s host verification budget.
   while(Date.now()<deadline){
    const r=await rpc({action:"status",command:id});assert.equal(r.ok,true,JSON.stringify(r.error));
    if(!["preparing","editing","saving","verifying"].includes(r.value.state))return r.value;

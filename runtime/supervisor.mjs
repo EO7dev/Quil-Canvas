@@ -273,7 +273,7 @@ export function supervisor(
       const a = (active = { info, child, adapter, lease, configuration });
       try {
         info.origin = await new Promise((resolve, reject) => {
-          const timer = setTimeout(() => reject(Error("TIMEOUT")), timeout ?? (plan.bundler === "turbopack" ? 30000 : 15000));
+          const timer = setTimeout(() => reject(Error("TIMEOUT")), timeout ?? (plan.bundler ? 30000 : 15000));
           const fail = (reason) => {
             clearTimeout(timer);
             info.phase = "failed";

@@ -43,6 +43,7 @@ async function start([folder, ...args]) {
     }
   }
   if (action && action !== "--resume") throw Error("Unknown session option");
+  console.error(action ? "Reopening the design session…" : "Preparing a separate design session…");
   const session = action ? manager.read(id) : manager.create();
   const check = () => manager.read(session.id);
   const tree = dependencyRoot(session.root, session.tree);

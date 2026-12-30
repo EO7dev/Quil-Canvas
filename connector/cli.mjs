@@ -36,6 +36,7 @@ export async function runConnector(argv, review) {
   if (argv.length === 1 && argv[0] === "--check-update")
     return console.log(await checkVersion());
   const opt = options(argv);
+  if (!opt.doctor) console.error("Checking project files and installed dependencies…");
   const { root, report, prompt } = await inspect(opt.folder, opt.studio ? undefined : review?.dependencyRoot);
   console.error("Quil Connect " + version + " · " + report);
   if (opt.doctor) {
@@ -53,6 +54,7 @@ export async function runConnector(argv, review) {
   try {
     session = await claim(root);
     await checkRoot(root);
+    console.error("Starting the local editor…");
     host = await startLocal(root.path, {
       studio: opt.studio, review,
       hybrid: true,
@@ -70,7 +72,7 @@ export async function runConnector(argv, review) {
       console.error(prompt);
     } else await session.publish({});
     console.error(
-      "Private one-time studio URL. Open within five minutes. Keep this process running. Ctrl+C to stop.",
+      "Open the Quil editor below. Private one-time studio URL. Open within five minutes. Keep this process running. Ctrl+C to stop.",
     );
     console.log(host.url);
     if (opt.open)

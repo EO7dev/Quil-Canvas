@@ -270,7 +270,7 @@ export function useLivePadding({ api, session, identity, instance, onSaved }: {
     recovering.current = work;
     try { await work; } finally { if (recovering.current === work) recovering.current = undefined; }
   }
-  async function prepare(target: string, requested: CommandProperty = "padding") {
+  async function prepare(target: string, requested: CommandProperty = "padding", instanceOnly = false) {
     if (!properties.includes(requested) || !api.command || pendingNow.current || historyRecovery(latest.current) ||
         (command.current && !terminal(latest.current) && latest.current?.state !== "available")) return;
     const token = ++epoch.current, captured = identityNow.current;
@@ -307,6 +307,7 @@ export function useLivePadding({ api, session, identity, instance, onSaved }: {
     setDraft(String(response.value.value));
     setUncertain(false);
     showOperation("edit");
+    if (instanceOnly && response.value.scopes.includes("instance")) await begin("instance");
   }
   async function begin(scope: EditScope, sharedState?: string) {
     const available = latest.current as Available | undefined;
@@ -357,14 +358,24 @@ export function useLivePadding({ api, session, identity, instance, onSaved }: {
     void work.finally(() => { if (pumping.current === work) pumping.current = undefined; });
     return work;
   }
-  function change(text: string) {
+  const previewFrame = useRef(0);
+  function change(text: string, scrub = false) {
     if (latest.current?.state !== "editing" || uncertainNow.current ||
         pendingNow.current || finishing.current || cancelRequested.current) return;
     setDraft(text);
     const value = inputValue(text);
     if (value===null) return;
     queued.current = { sequence: ++nextSequence.current, value };
-    void pump();
+    if (!scrub) {
+      void pump();
+      return;
+    }
+    // Collapse intermediate scrub positions within the same paint. Commit
+    // drains the queue directly, even if animation frames are suspended.
+    if (!previewFrame.current) previewFrame.current = requestAnimationFrame(() => {
+      previewFrame.current = 0;
+      if (mounted.current && queued.current) void pump();
+    });
   }
   function nudge(amount: number) {
     if(appearance.isTyped(property.current))return;
@@ -536,6 +547,8 @@ export function useLivePadding({ api, session, identity, instance, onSaved }: {
     return () => {
       stopped = true;
       mounted.current = false;
+      cancelAnimationFrame(previewFrame.current);
+      previewFrame.current = 0;
       invalidateHistoryTarget();
       ++epoch.current;
       queued.current = undefined;
@@ -560,8 +573,8 @@ export function useLivePadding({ api, session, identity, instance, onSaved }: {
     let stopped = false;
     const id = command.current;
     void (async () => {
-      for (let attempt = 0; attempt < 5 && !stopped; attempt++) {
-        await new Promise((resolve) => setTimeout(resolve, 600 + attempt * 300));
+      for (let attempt = 0; attempt < (result?.state === "verifying" ? 17 : 5) && !stopped; attempt++) {
+        await new Promise((resolve) => setTimeout(resolve, Math.min(1800, 600 + attempt * 300)));
         if (stopped || command.current !== id || terminal(latest.current)) return;
         await recover();
         if (!uncertainNow.current && latest.current?.state === "editing") return;

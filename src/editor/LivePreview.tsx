@@ -634,19 +634,43 @@ export function LivePreview({
             <LivePadding padding={padding} />
           </aside>
         ) : null;
+  const historyBlocked = locked || stale || status !== "Live";
+  const undoButton = useRef<HTMLButtonElement>(null);
+  const focusedReceipt = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    const result = padding.result;
+    if (!boards || historyBlocked || !activeBoard.current || result?.state !== "verified" ||
+        result.receipt.intent !== "edit" || result.receipt.transaction === focusedReceipt.current) return;
+    focusedReceipt.current = result.receipt.transaction;
+    // Restore keyboard access when the field was removed, without taking
+    // focus from a new control or a review dialog.
+    if (document.activeElement === document.body || document.activeElement?.classList.contains("boards"))
+      undoButton.current?.focus({preventScroll:true});
+  }, [boards, historyBlocked, padding.result]);
   const boardEditor:BoardEditor={
     canDraft:!!api.hybrid&&!!selection.observation&&!selection.observation.context.scenario, acknowledgement, activeRoute:activeBoard.current?.board.route,
     selectAncestor:id=>void inspect("select",id),
-    current:activeBoard.current?.link??null,selection:boardSelection,padding,locked,release,
+    current:activeBoard.current?.link??null,selection:boardSelection,padding,
+    locked:historyBlocked,release,
+    reconnect(previous, link) {
+      if (!boardMode.current || activeBoard.current?.link !== previous) return;
+      ++pickGeneration.current;
+      setPicking(false);
+      // Keep the board only. A new document must prove a fresh element binding
+      // through command_history_target before any history write can run.
+      activeBoard.current = {link, board:activeBoard.current.board};
+      selectBoard(emptySelection);
+    },
     panel:boards && (activeBoard.current||padding.locked)?panel:null,
     actions:<>
       {!activeBoard.current&&!locked&&(padding.history.undo>0||padding.history.redo>0)&&<span role="status">Select the edited element again to use history.</span>}
+      {activeBoard.current && (stale || status !== "Live") && <small role="status">Refreshing preview. History resumes after the source check.</small>}
       {boardError && <small role="alert">{boardError}</small>}
       {lastEdit?.owner&&<span role="status">{lastEdit.message}</span>}
       {lastEdit?.owner&&lastEdit.undo&&
         <button disabled={locked} onClick={()=>void visual({undo:lastEdit.undo!})}>Undo size change</button>}
-      {padding.history.undo>0&&<button disabled={locked||!activeBoard.current} onClick={()=>void padding.undo()}>Undo adjustment</button>}
-      {padding.history.redo>0&&<button disabled={locked||!activeBoard.current} onClick={()=>void padding.redo()}>Redo adjustment</button>}
+      {padding.history.undo>0&&<button ref={undoButton} disabled={historyBlocked||!activeBoard.current} onClick={()=>void padding.undo()}>Undo adjustment</button>}
+      {padding.history.redo>0&&<button disabled={historyBlocked||!activeBoard.current} onClick={()=>void padding.redo()}>Redo adjustment</button>}
     </>,
     observe(link,next){
       if(!boardMode.current||activeBoard.current?.link!==link)return;
@@ -666,13 +690,7 @@ export function LivePreview({
           const evidence=await link.inspection.scenario("verify_scenario",board.scenario);
           if(!valid()||!evidence.ok)throw Error();
         }
-        const edit=await link.inspection.mode(server.session,"edit");
-        if(!valid()||!edit.ok)throw Error();
-        const frame=await link.current(server.session);
-        if(!valid()||!frame.ok)throw Error();
-        const hit=await link.inspection.hitTest(frame.value,{x,y});
-        if(!valid()||!hit.ok||!hit.value)throw Error();
-        const result=await link.inspection.select(hit.value.instance);
+        const result=await link.inspection.pick(x,y);
         if(!result.ok||!valid())throw Error();
       }catch{
         if(token===pickGeneration.current){

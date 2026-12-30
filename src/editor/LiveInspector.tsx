@@ -86,7 +86,7 @@ const fields = {
     "grid-column",
   ],
 };
-const round = (n: number) => Math.round(n * 10) / 10;
+const round = (n: number) => Math.round(n);
 const dimensions = (b: Box) => round(b.width) + " × " + round(b.height);
 type Visual = (request: VisualRequest) => Task<VisualResult>;
 const labels = {
@@ -278,7 +278,7 @@ function ChangeSize({
         </small>
       )}
       {property === "padding" && kind === "base" && padding.supported && !padding.locked && (
-        <button disabled={busy || saving || !!pinned} onClick={() => { clear(); void padding.prepare(value.target.instance); }}>
+        <button disabled={busy || saving || !!pinned} title="Shift-click to preview just this instance when supported" onClick={event => { clear(); void padding.prepare(value.target.instance, "padding", event.shiftKey && !value.context.scenario); }}>
           Adjust padding live
         </button>
       )}
@@ -291,11 +291,13 @@ function ChangeSize({
         !padding.locked && (
           <button
             disabled={busy || saving || !!pinned}
-            onClick={() => {
+            title="Shift-click to preview just this instance when supported"
+            onClick={(event) => {
               clear();
               void padding.prepare(
                 value.target.instance,
                 property,
+                event.shiftKey && !value.context.scenario,
               );
             }}
           >
@@ -424,7 +426,7 @@ function PaddingScrubber({ padding, axis = "x", scale = 1, style, canvas = false
         const next = Math.max(0, Math.min(10000, Math.round(active.value + (position - active.start) / active.scale)));
         if (next === active.last) return;
         active.last = next;
-        controller.current.change(String(next));
+        controller.current.change(String(next), true);
       }}
       onPointerUp={(event) => {
         if (drag.current?.pointer !== event.pointerId) return;
@@ -494,16 +496,17 @@ export function LivePadding({ padding, scenario }: { padding: LivePaddingControl
       {padding.available && (
         <div className="live-padding-actions">
           {padding.available.scopes.map((scope) => (
-            <button key={scope} disabled={!!padding.pending} onClick={() => { if(allowScope(scenario,scope)) void padding.begin(scope, scope==="global" && scenario ? scenario : undefined); }}>{scenario ? stateLabel(scope) : labels[scope]}</button>
+            <button autoFocus={padding.available?.scopes.length === 1} key={scope} disabled={!!padding.pending} onClick={() => { if(allowScope(scenario,scope)) void padding.begin(scope, scope==="global" && scenario ? scenario : undefined); }}>{scenario ? stateLabel(scope) : labels[scope]}</button>
           ))}
         </div>
       )}
       {result?.state === "editing" && (
         <>
-          <small>Applies to {(scenario ? stateLabel(result.scope) : labels[result.scope]).toLowerCase()}.</small>
+          <small>Preview only. Apply saves to {(scenario ? stateLabel(result.scope) : labels[result.scope]).toLowerCase()}.</small>
           <label className="live-padding-value">
             {capital}
             <input
+              autoFocus
               list={padding.appearance&&appearance.options(padding.property).length?"quil-live-appearance-values":undefined}
               type={padding.typed?"text":"number"}
               maxLength={padding.text?appearance.TEXT_LIMIT:undefined}
@@ -537,7 +540,7 @@ export function LivePadding({ padding, scenario }: { padding: LivePaddingControl
           {!padding.valid && <small>{padding.text?"Enter nonblank single-line copy without control characters.":padding.appearance?"Choose a supported value for this property.":"Enter a whole number from 0 to 10,000."}</small>}
           {!padding.typed&&<PaddingScrubber padding={padding} />}
           <button disabled={!padding.editing || !padding.valid} onClick={() => void padding.commit()}>Apply {name}</button>
-          <small>The preview checks this element. Other routes and states have not been verified.</small>
+          <small>Enter saves · Escape cancels</small>
         </>
       )}
       {sourcePreview && <details className="live-padding-source"><summary>View source change</summary><pre>{sourcePreview}</pre></details>}
@@ -699,13 +702,12 @@ export function Inspector({
             map={map}
           />
           <div className="inspect-size">{dimensions(value.bounds)} px</div>
-          <p>
-            X {round(value.bounds.x)} &nbsp; Y {round(value.bounds.y)}
-          </p>
+
           {value.text && <p>{value.text}</p>}
           {value.text&&value.target.site&&padding.supported&&!padding.locked&&<button disabled={saving||!!value.interactionPreview} onClick={()=>void padding.prepare(value.target.instance,"text")}>Edit literal copy</button>}
 
           <details><summary>Layout evidence</summary>
+          <p>X {round(value.bounds.x)} · Y {round(value.bounds.y)}</p>
           {value.parentDisplay && (
             <p>
               Parent · {value.parentDisplay}{" "}

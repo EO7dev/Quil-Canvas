@@ -56,6 +56,7 @@ export interface BoardEditor {
   actions: ReactNode;
   locked: boolean;
   padding: LivePaddingController;
+  reconnect: (previous: Link, next: Link) => void;
   release: (active: Link | null) => void;
   observe: (active: Link, next: Selection) => void;
   pick: (active: Link, board: Board, x: number, y: number) => void;
@@ -192,11 +193,14 @@ function BoardFrame({
     };
   }, [attempt]);
   function loaded(el: HTMLIFrameElement) {
-    if (bridge.current) {
-      refuse("Route changed");
-      return;
+    const previous = bridge.current;
+    if (previous && scenario) return refuse("State unavailable");
+    if (!el.contentWindow) return refuse("No response");
+    if (previous) {
+      previous.dispose();
+      deadline.current = Date.now() + 20000;
+      setStatus("Updating");
     }
-    if (!el.contentWindow) return;
     let instance: string | undefined,
       started = false,
       checking = false,
@@ -253,6 +257,7 @@ function BoardFrame({
       },
     );
     bridge.current = active;
+    if (previous) latest.current.reconnect(previous, active);
     async function show(item: RegisteredCase) {
       const valid = () => bridge.current === active && !active.expired();
 
@@ -407,19 +412,24 @@ function Grid({
   const editor = useContext(Editing)!;
   const pane = useRef<HTMLDivElement>(null);
   const [size, measure] = useState({ top: 0, w: 0, h: 0, compact: false });
+  const factor = useContext(ZoomContext);
+  const centered = boards.length === 1;
   useLayoutEffect(() => {
     const el = pane.current!;
     let raf = 0;
     function update() {
-      cancelAnimationFrame(raf);
-      raf = requestAnimationFrame(() =>
-        measure({
-          top: Math.max(0, el.scrollTop),
-          w: el.clientWidth,
-          compact: innerWidth <= 900,
-          h: el.clientHeight,
-        }),
-      );
+      if (raf) return;
+      raf = requestAnimationFrame(() => {
+        raf = 0;
+        const top = Math.max(0, el.scrollTop), w = el.clientWidth,
+          compact = innerWidth <= 900, h = el.clientHeight;
+        // Native scrolling needs React only when the visible row range changes.
+        const row = Math.max(320, Math.ceil(h * factor / 2));
+        measure(old => old.w === w && old.h === h && old.compact === compact &&
+          (centered || (Math.floor(old.top / row) === Math.floor(top / row) &&
+          Math.ceil((old.top + h) / row) === Math.ceil((top + h) / row)))
+          ? old : {top,w,h,compact});
+      });
     }
     const observer = new ResizeObserver(update);
     observer.observe(el);
@@ -430,13 +440,11 @@ function Grid({
       el.removeEventListener("scroll", update);
       cancelAnimationFrame(raf);
     };
-  }, []);
+  }, [factor, centered]);
   // Freeze window membership while the host owns a draft or save.
   const stable = useRef(size);
   if (!editor.locked) stable.current = size;
   const windowSize = stable.current;
-  const factor = useContext(ZoomContext);
-  const centered = boards.length === 1;
   const viewport = useContext(Viewport);
   // Preserve the mounted board when the width filter changes. Release other
   // views through their ordinary disposal path, never during a locked edit.
@@ -937,11 +945,7 @@ export function Artboards({
                   }}
                 >
                   <ZoomContext.Provider value={zoom}>
-                    {blocked ? (
-                      <p role="status">
-                        Waiting for the project and preview to reconnect.
-                      </p>
-                    ) : !route ? (
+                    {!route ? (
                       <p>
                         Select a route or open a concrete path in Preview first.
                       </p>
@@ -954,10 +958,9 @@ export function Artboards({
                       <Grid
                         key={JSON.stringify([
                           server.session,
-                          catalog.generation,
+                          catalog.id,
                           route,
                           mode,
-                          states.map((s) => [s.id, s.version]),
                         ])}
                         {...{ boards, server, api, open, setZoom }}
                       />
@@ -1007,10 +1010,6 @@ export function Artboards({
                       <div className="qselected">
                         <Layers />
                         <strong>{picked.layer ?? picked.tag}</strong>
-                        <span>
-                          {Math.round(picked.bounds.width)} ×{" "}
-                          {Math.round(picked.bounds.height)}
-                        </span>
                       </div>
                     )}
                     {editor.panel}
@@ -1018,7 +1017,7 @@ export function Artboards({
                 ) : (
                   <div className="qblank">
                     <MousePointer2 />
-                    Select an element to inspect its source and available edits.
+                    Click text or a card on an artboard. Choose a property, then Adjust live to preview it. Apply saves to code.
                   </div>
                 )}
               </div>

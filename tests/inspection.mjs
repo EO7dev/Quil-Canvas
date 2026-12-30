@@ -556,3 +556,19 @@ test("active tab signals, focus, transformed fixed geometry and unknown business
   await page.locator(".inspect-outline").waitFor({ state: "detached" });
   assert.equal(await ask("get_selection"), null);
 });
+
+test("one late source-invalidated reply cannot satisfy a new request", async () => {
+  const channel = inspectionChannel();
+  const first = channel.ask("s","get_selection");
+  const old = await channel.exchange("s","poll");
+  channel.reset(true);
+  await assert.rejects(first, /STALE_TARGET/);
+  const next = channel.ask("s","get_selection");
+  const active = await channel.exchange("s","poll");
+  const late = JSON.stringify({request:old.request,value:null});
+  await assert.rejects(channel.exchange("other",late),/STALE_TARGET/);
+  assert.equal(await channel.exchange("s",late),null);
+  await assert.rejects(channel.exchange("s",late),/STALE_TARGET/);
+  await channel.exchange("s",JSON.stringify({request:active.request,value:null}));
+  assert.equal(await next,null);
+});

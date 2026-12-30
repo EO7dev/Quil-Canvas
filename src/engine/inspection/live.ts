@@ -382,7 +382,7 @@ export function liveInspection(
             return ok(bind(v, frame));
           if (
             v === null &&
-            ["mode", "point", "selected", "select", "highlight"].includes(
+            ["mode", "pick", "point", "selected", "select", "highlight"].includes(
               action,
             )
           )
@@ -505,6 +505,7 @@ export function liveInspection(
       } else if (preview.action === "begin") previews.delete(preview.command);
       return result;
     },
+    pick: (x: number, y: number) => request<void>("pick", {x,y}),
     select: (instance: string | null) => request<void>("select", { instance }),
     highlight: (instance: string) => request<void>("highlight", { instance }),
     selected: () => request<Observation | null>("selected"),

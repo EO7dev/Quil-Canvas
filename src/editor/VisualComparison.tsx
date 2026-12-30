@@ -62,7 +62,7 @@ export function VisualComparison({
             !next.choices.some((c) => c.id === id && c.version === version))
         ) {
           show(undefined);
-          report("Source or state changed. Capture again.");
+          report("This comparison is out of date. Capture the current source and state again.");
           return;
         }
         timer = window.setTimeout(poll, 2200);

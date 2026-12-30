@@ -22,6 +22,7 @@ if (
     { cwd: folder, stdio: "inherit" },
   );
 }
+console.log("Preparing Orbit and its interactive states…");
 await registerOrbit(folder);
 const { runConnector } = await import("../dist/connect/runtime/cli.mjs");
 const { withAgents, preference } = await import("./agents.mjs");

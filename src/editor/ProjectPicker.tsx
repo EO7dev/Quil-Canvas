@@ -27,6 +27,7 @@ export function ProjectPicker() {
   const [error, setError] = useState("");
   const [connection, setConnection] = useState("");
   const [installed, setInstalled] = useState(false);
+  const [progress, setProgress] = useState("");
   const [busy, setBusy] = useState(false);
   const [review, setReview] = useState<LaunchReview>(),
     [server, setServer] = useState<LiveServer>(),
@@ -56,7 +57,8 @@ export function ProjectPicker() {
     [api, current],
   );
   if (!api) return null;
-  async function run<T>(request: () => Task<T>, success: (data: T) => void | Promise<void>) {
+  async function run<T>(request: () => Task<T>, success: (data: T) => void | Promise<void>, stage = "Checking workspace…") {
+    setProgress(stage);
     setBusy(true);
     setError("");
     try {
@@ -163,7 +165,7 @@ export function ProjectPicker() {
         </header>
         <p>
           {runtime
-            ? "Choose a workspace to preview. Changes require an explicit scope choice."
+            ? "Inspect reads project files. Review shows the launch command. Approve and start runs trusted project code locally and opens the editor."
             : "Read-only discovery. The canvas still shows the demo."}
         </p>
         {connection && (
@@ -175,7 +177,7 @@ export function ProjectPicker() {
         {error && !(connection && error.startsWith(connection)) && (
           <p role="alert">{error}</p>
         )}
-        {busy && <p role="status"><LoaderCircle className="spin"/> Checking workspace…</p>}
+        {busy && <p role="status"><LoaderCircle className="spin"/> {progress}</p>}
         {!current && !installed && api.setup && (
           <section>
             <strong>Set up design session dependencies</strong>
@@ -259,7 +261,7 @@ export function ProjectPicker() {
                           setReview(undefined);
                           void run(
                             () => runtime.review(current.id, name),
-                            setReview,
+                            setReview, "Reviewing the development script…",
                           );
                         }}
                       >
@@ -278,7 +280,7 @@ export function ProjectPicker() {
                           setReview(undefined);
                           void run(
                             () => runtime.launch(current.id, review.grant),
-                            open,
+                            open, "Starting application… The editor opens when the server responds.",
                           );
                         }}
                       >

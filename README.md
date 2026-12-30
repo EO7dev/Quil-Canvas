@@ -2,6 +2,8 @@
 
 Open a local React app in your desktop browser, explore its pages and states, and make visual edits that write back to source. Start with **Orbit** for a guided demo or connect **your own repository**. Both use the local editing engine. Manual editing works without an AI agent.
 
+> **Before installing** run `node -v`. Use Node **24.11.0 through 24.x**. Earlier releases and Node 25+ cannot run this connector.
+
 ## Install Quil once
 
 You'll need Git, access to this repository, Node.js **24.11.0 or later within 24.x**, npm and a desktop Chromium browser such as Chrome or Edge on the same computer. Check your Node version with `node -v`.

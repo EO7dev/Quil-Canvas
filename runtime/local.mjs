@@ -198,6 +198,7 @@ export async function startLocal(
           if (mutation && await commands.mutationBlocked()) return send(409);
           const result = await review.agents.request(query, {
             active, origin, session: args[1], cases: agent.cases(),
+            record: agent.changes.recordMerge,
           });
           if (!active()) return send(409);
           return send(200, {ok:true, value:JSON.stringify(result)});

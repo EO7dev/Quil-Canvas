@@ -471,6 +471,20 @@ async function receive(data, port) {
 }
 addEventListener("message", (event) => {
   const m = event.data;
+  // A draft iframe has no editing channel. Reply only to its Studio parent.
+  if (event.source === parent && event.origin === settings.studio &&
+      m?.kind === "quil-draft-probe" && typeof m.id === "string") {
+    const root = previewDriver.root();
+    const mounted = root && [...root.querySelectorAll("*")].some(el =>
+      !el.closest("nextjs-portal,vite-error-overlay,script,style") &&
+      Object.keys(el).some(k => k.startsWith("__reactFiber$")) &&
+      el.checkVisibility({opacityProperty:true,visibilityProperty:true}) &&
+      el.getClientRects().length && el.offsetWidth && el.offsetHeight);
+    parent.postMessage({kind:"quil-draft-state", id:m.id,
+      state:fault || previewDriver.failed() ? "failed" : mounted ? "ready" : "loading"
+    }, settings.studio);
+    return;
+  }
   if (
     event.source !== parent ||
     event.origin !== settings.studio ||
