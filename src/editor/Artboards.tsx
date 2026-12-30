@@ -59,7 +59,7 @@ export interface BoardEditor {
   reconnect: (previous: Link, next: Link) => void;
   release: (active: Link | null) => void;
   observe: (active: Link, next: Selection) => void;
-  pick: (active: Link, board: Board, x: number, y: number) => void;
+  pick: (active: Link, board: Board, x: number, y: number) => Promise<void>;
 }
 const Editing = createContext<BoardEditor | null>(null);
 export type Board = { route: string; width: number; scenario?: RegisteredCase };
@@ -283,11 +283,33 @@ function BoardFrame({
   }
   const height = heightFor(width);
   const selected = !!bridge.current && editor.current === bridge.current;
-  function pick(x: number, y: number) {
+  async function pick(x: number, y: number) {
     const active = bridge.current;
     if (!active || editor.locked || status !== "Live" || active.expired())
       return;
-    editor.pick(active, board, x, y);
+    // Keep the lock local to the canvas dialog while the guest resolves
+    // the hit. Avoid toggling every inspector control twice per click.
+    const dialog = pane.current?.closest("dialog");
+    const button = pane.current?.querySelector<HTMLButtonElement>(".board-pick");
+    if (!dialog || dialog.hasAttribute("aria-busy")) return;
+    // Changing inert here invalidates focus and hit testing on the entire
+    // dialog. Block competing actions only until this request settles.
+    const lock = new AbortController();
+    const block = (event: Event) => {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    };
+    for (const type of ["click", "keydown", "pointerdown", "beforeinput", "submit", "cancel"])
+      dialog.addEventListener(type, block, { capture: true, signal: lock.signal });
+    dialog.setAttribute("aria-busy", "true");
+    if (button) button.disabled = true;
+    try {
+      await editor.pick(active, board, x, y);
+    } finally {
+      lock.abort();
+      dialog.removeAttribute("aria-busy");
+      if (button?.isConnected) button.disabled = latest.current.locked;
+    }
   }
   return (
     <article

@@ -1,5 +1,5 @@
 import { appearance } from "../engine/commands/appearance.mjs";
-import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { useSyncExternalStore, useEffect, useRef, useState, type CSSProperties } from "react";
 import type {
   MappingTrace,
   VisualRequest,
@@ -477,10 +477,12 @@ function allowScope(scenario: unknown, scope: EditScope) {
     window.confirm("This source is shared. Editing it can change Default and other states or routes. Continue with a shared edit?");
 }
 export function LivePadding({ padding, scenario }: { padding: LivePaddingController; scenario?: string | null }) {
+  useSyncExternalStore(padding.draftStore.subscribe, padding.draftStore.read);
   if (!padding.visible) return null;
   const result = padding.result;
   const persisting = padding.recoverable || ["commit", "undo", "redo"].includes(padding.pending ?? "");
-  const sourcePreview = result && "sourcePreview" in result ? result.sourcePreview : undefined;
+  const sourcePreview = result && "sourcePreview" in result &&
+    (result.state !== "editing" || String(result.value) === padding.draft) ? result.sourcePreview : undefined;
   const name = sizingName(padding.property);
   const capital = sizingLabel(padding.property);
   return (
@@ -777,6 +779,7 @@ export function Outlines({
   onPoint: (x: number, y: number) => void;
   padding: LivePaddingController;
 }) {
+  useSyncExternalStore(padding.draftStore.subscribe, padding.draftStore.read);
   const v = value.observation;
   const clip = value.outline;
   const handle = useRef<{ command: string; scale: number; style: CSSProperties } | null>(null);

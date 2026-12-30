@@ -187,7 +187,30 @@ test(
       await boards.locator(".board-pick").waitFor();
       const card = frame.locator(".balance");
       const box = await card.boundingBox();
+      if (process.env.QUIL_PROFILE) {
+        const flow = await frame.locator('[data-quil-layer="Cash flow"]').boundingBox();
+        console.log("Alternating element selection p95 ms", await boards.evaluate(async (el, targets) => {
+          const pick = el.querySelector(".board-pick");
+          const times = [];
+          for (let i = 0; i < 20; i++) {
+            const { x, y, height, label } = targets[i % 2];
+            const start = performance.now();
+            pick.dispatchEvent(new MouseEvent("click", {
+              bubbles: true, detail: 1, clientX: x + 10, clientY: y + height * 0.52,
+            }));
+            do {
+              await new Promise(requestAnimationFrame);
+              if (performance.now() - start > 3000) throw Error("Expected selection " + label);
+            } while (pick.disabled || el.querySelector(".qselected strong")?.textContent !== label ||
+              !el.querySelector(".inspect-outline"));
+            times.push(performance.now() - start);
+          }
+          return times.sort((a,b) => a-b)[18];
+        }, [{ ...box, label: "Balance card" }, { ...flow, label: "Cash flow" }]));
+      }
       await page.mouse.click(box.x + 10, box.y + box.height * 0.52);
+      // A previous element can still own the inspector while the pick is in flight.
+      await boards.locator(".qselected strong").filter({ hasText: /^Balance card$/ }).waitFor();
       await boards.getByLabel("Size property").selectOption("padding");
       await click("Layers");
       const layers = boards.locator(".qnavlist");
@@ -207,6 +230,25 @@ test(
       const source = () => readFile(join(root, "main.jsx"), "utf8");
       const before = await source();
       if (process.env.QUIL_PROFILE) {
+        // Use browser time origins to compare the editor with its cross-origin
+        // iframe. Also report full Playwright round trips independently.
+        await field.evaluate(el => {
+          window.previewInputs = [];
+          el.addEventListener("input", () => {
+            window.previewInputs.push([el.value, performance.timeOrigin + performance.now()]);
+          }, true);
+        });
+        await card.evaluate(el => {
+          const frames = window.previewFrames = [];
+          let previous = getComputedStyle(el).paddingTop;
+          function sample() {
+            const value = getComputedStyle(el).paddingTop;
+            if (value !== previous) frames.push([value, performance.timeOrigin + performance.now()]);
+            previous = value;
+            if (frames.length < 20) requestAnimationFrame(sample);
+          }
+          requestAnimationFrame(sample);
+        });
         const latencies = [];
         for (let i=0; i<20; i++) {
           const value = 31 + i%6;
@@ -221,6 +263,17 @@ test(
           },value);
           latencies.push(performance.now()-start);
         }
+        const inputs = await page.evaluate(() => window.previewInputs);
+        const frames = await card.evaluate(el => window.previewFrames);
+        assert.equal(inputs.length, 20);
+        assert.equal(frames.length, 20);
+        const previews = inputs.map(([value, start], i) => {
+          const [padding, end] = frames[i];
+          assert.equal(padding, value + "px");
+          assert.ok(end >= start);
+          return end - start;
+        });
+        console.log("Input to computed padding at animation frame p95 ms", previews.sort((a,b)=>a-b)[18]);
         console.log("Playwright fill to computed padding p95 ms", latencies.sort((a,b)=>a-b)[18]);
       }
       await field.fill("38");
@@ -279,6 +332,9 @@ test(
       await review.locator(".qcSplit").first().waitFor();
       await review.locator("aside:last-child button").last().click();
       await review.getByText("Selected edit").waitFor();
+      // The heading changes immediately. Wait for the selected edit's own
+      // patch before simulating an outage during the subsequent refresh.
+      await review.locator(".qcAdd").filter({ hasText: "38" }).first().waitFor();
       await shot("code");
       // Interrupt only review reads. The running app and its real source must survive.
       const interrupt = (route) =>

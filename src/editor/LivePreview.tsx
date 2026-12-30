@@ -1,3 +1,4 @@
+import { flushSync } from "react-dom";
 import { Agents } from "./Agents";
 import {PanelLeftClose,PanelLeftOpen,FileText, Smartphone,Tablet,Monitor,RefreshCw, RotateCw, Square, PenTool, Pointer, ArrowRight} from "lucide-react";
 import { Artboards, type Board, type BoardEditor } from "./Artboards";
@@ -50,8 +51,9 @@ export function LivePreview({
   const activeBoard=useRef<{link:Link;board:Board}|null>(null);
   const [boardSelection,selectBoard]=useState(emptySelection);
   const [boardError,boardFail]=useState("");
-  const [picking,setPicking]=useState(false);
+
   const pickGeneration=useRef(0);
+  const inFlightPick = useRef<{ selection?: typeof boardSelection } | null>(null);
   // No implicit fallback to the preview while comparing boards. In-flight
   // replies are also checked against the frame that originally received them.
   const targetLink=()=>boardMode.current?activeBoard.current?.link??null:bridge.current;
@@ -357,7 +359,10 @@ export function LivePreview({
       target,
       (next) => {
         observed.current = next.state;
-        setView(next);
+        setView(previous => previous && previous.routeInstance === next.routeInstance &&
+          previous.state === next.state && previous.route === next.route && previous.moving === next.moving &&
+          previous.scenarios.length === next.scenarios.length &&
+          previous.scenarios.every((s,i) => s === next.scenarios[i]) ? previous : next);
         expire(false);
         if (lastRoute.current !== next.route) {
           paddingCurrent.current?.invalidateHistoryTarget();
@@ -401,7 +406,8 @@ export function LivePreview({
         const result = await active.inspection.configure(items);
         if (stopped) return;
         if (active === bridge.current) {
-          setCases(result.ok ? items : []);
+          const nextCases = result.ok ? items : [];
+          setCases(old => JSON.stringify(old) === JSON.stringify(nextCases) ? old : nextCases);
           setPlay(
             res.value.cases === null
               ? "registry unavailable"
@@ -537,6 +543,7 @@ export function LivePreview({
         [view?.routeInstance ?? null, lastRoute.current, viewportWidth, zoom]), editing, status,
     ]),
     onSaved: () => setLastEdit(undefined),
+    previewLink: targetLink,
   });
   paddingCurrent.current = padding;
   useEffect(() => {
@@ -567,13 +574,13 @@ export function LivePreview({
     bridge.current?.invalidate();
     setWidth(next);
   }
-  function release(link:Link|null){
+  function release(link:Link|null, replacing = false){
     if(!link || activeBoard.current?.link!==link)return;
     ++pickGeneration.current;
     activeBoard.current=null;
+    inFlightPick.current=null;
     padding.invalidateHistoryTarget();
-    selectBoard(emptySelection);
-    setPicking(false);
+    if (!replacing) selectBoard(emptySelection);
     // Never leave a CSS state pin behind in a previously inspected board.
     void link.inspection.mode(server.session,"interact");
   }
@@ -583,7 +590,7 @@ export function LivePreview({
     setBoards(false);
     boardFail("");
   }
-  const locked=busy||saving||switching||padding.locked||picking;
+  const locked=busy||saving||switching||padding.locked;
   useEffect(()=>{
     const el=surface.current;
     if(!el||!fit||boards||locked)return;
@@ -655,7 +662,7 @@ export function LivePreview({
     reconnect(previous, link) {
       if (!boardMode.current || activeBoard.current?.link !== previous) return;
       ++pickGeneration.current;
-      setPicking(false);
+      inFlightPick.current=null;
       // Keep the board only. A new document must prove a fresh element binding
       // through command_history_target before any history write can run.
       activeBoard.current = {link, board:activeBoard.current.board};
@@ -675,13 +682,17 @@ export function LivePreview({
     observe(link,next){
       if(!boardMode.current||activeBoard.current?.link!==link)return;
       paddingCurrent.current?.observeSelection(next.observation?.target.instance??null,next.mode,next.lost,next.intent);
-      selectBoard(next);
+      // The guest publishes its selection before replying to pick. Commit
+      // both together rather than rebuilding a still-locked inspector.
+      if (inFlightPick.current) inFlightPick.current.selection = next;
+      else selectBoard(next);
     },
     async pick(link,board,x,y){
-      if(!boardMode.current||locked||stale||status!=="Live"||paddingCurrent.current?.locked)return;
-      if(activeBoard.current?.link!==link)release(activeBoard.current?.link??null);
+      if(inFlightPick.current||!boardMode.current||locked||stale||status!=="Live"||paddingCurrent.current?.locked)return;
+      if(activeBoard.current?.link!==link)release(activeBoard.current?.link??null, true);
       const token=++pickGeneration.current;
-      boardFail("");setPicking(true);
+      inFlightPick.current = {};
+      boardFail("");
       padding.invalidateHistoryTarget();
       activeBoard.current={link,board};
       const valid=()=>token===pickGeneration.current && link===targetLink()&&!link.expired();
@@ -697,7 +708,19 @@ export function LivePreview({
           release(link);
           boardFail("Could not select this element. Check the live view and try again.");
         }
-      }finally{if(token===pickGeneration.current)setPicking(false)}
+      }finally{
+        if (token===pickGeneration.current) {
+          const next = inFlightPick.current?.selection;
+          inFlightPick.current = null;
+          // Intent epochs have already reached the history guard. They are
+          // not display state. Ignore a repeated click only if the entire
+          // rendered selection (including frame, geometry and style) agrees.
+          const previous = boardSelection;
+          if (next && previous.intent?.document === next.intent?.document &&
+              JSON.stringify({...previous,intent:next.intent}) === JSON.stringify(next)) return;
+          flushSync(() => selectBoard(next ?? emptySelection));
+        }
+      }
     }
   };
   return (

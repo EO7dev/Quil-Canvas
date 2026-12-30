@@ -167,7 +167,11 @@ function createInspection(send, live, excluded = "#root,#app", canProbe = () => 
     return label && /^[A-Za-z][A-Za-z0-9 ._-]{0,39}$/.test(label) &&
       !el.closest("[data-quil-private]") ? { layer: label } : {};
   }
-  function observe(el) {
+  const supportedStates = [
+    "hover", "focus", "focus-visible", "focus-within", "active",
+    "checked", "disabled", "invalid", "open",
+  ].filter(name => CSS.supports("selector(:" + name + ")"));
+  function observe(el, commandOnly = false) {
     const bounds = box(el),
       parent = el.parentElement,
       css = getComputedStyle(el),
@@ -175,26 +179,7 @@ function createInspection(send, live, excluded = "#root,#app", canProbe = () => 
     const computed = Object.fromEntries(
       keys.map((k) => [k, css.getPropertyValue(k).slice(0, 256)]),
     );
-    const ancestors = [];
-    for (
-      let p = parent;
-      p && p !== document.documentElement && ancestors.length < 24;
-      p = p.parentElement
-    )
-      ancestors.push({ instance: identify(p), tag: p.localName, ...layerName(p) });
-    const states = [
-      "hover",
-      "focus",
-      "focus-visible",
-      "focus-within",
-      "active",
-      "checked",
-      "disabled",
-      "invalid",
-      "open",
-    ].filter(
-      (s) => CSS.supports("selector(:" + s + ")") && el.matches(":scope:" + s),
-    );
+    const states = supportedStates.filter(selector => el.matches(":scope:" + selector));
     for (const k of [
       "busy",
       "expanded",
@@ -246,6 +231,19 @@ function createInspection(send, live, excluded = "#root,#app", canProbe = () => 
           dynamic.add(key);
     }
     history.set(el, { computed, activeStates, dynamic });
+    // A draft validates twice per update. Preserve geometry, state epochs,
+    // identity and computed styles, skipping only inspector presentation data.
+    if (commandOnly) return {
+      computed, states, animated, confidence: layoutEvidence.confidence,
+      identity: identity.confidence(el), context: context(),
+    };
+    const ancestors = [];
+    for (
+      let p = parent;
+      p && p !== document.documentElement && ancestors.length < 24;
+      p = p.parentElement
+    )
+      ancestors.push({ instance: identify(p), tag: p.localName, ...layerName(p) });
     const text =
       el.childNodes.length === 1 &&
       el.firstChild?.nodeType === 3 &&
@@ -362,6 +360,7 @@ function createInspection(send, live, excluded = "#root,#app", canProbe = () => 
     if (raf) cancelAnimationFrame(raf);
     refresh();
   }
+  let observedParent;
   function choose(el, explicit = true) {
     if (explicit) selectionIntent++;
     invalidatePreview();
@@ -369,13 +368,19 @@ function createInspection(send, live, excluded = "#root,#app", canProbe = () => 
     selectionEpoch++;
     playback.resume();
     lost = false;
-    selection = el ? identify(el) : null;
-    hover = flash = null;
-    size.disconnect();
-    if (el) {
-      size.observe(el);
-      if (el.parentElement) size.observe(el.parentElement);
+    const next = el ? identify(el) : null;
+    // Re-observing the same pair immediately schedules another full geometry
+    // pass. Always publish the new intent and sample the current styles below.
+    if (!el || next !== selection || el.parentElement !== (observedParent?.deref() ?? null)) {
+      size.disconnect();
+      observedParent = el?.parentElement ? new WeakRef(el.parentElement) : undefined;
+      if (el) {
+        size.observe(el);
+        if (el.parentElement) size.observe(el.parentElement);
+      }
     }
+    selection = next;
+    hover = flash = null;
     force();
   }
   function reset() {
@@ -1095,7 +1100,7 @@ function createInspection(send, live, excluded = "#root,#app", canProbe = () => 
     if (interaction.node) return { error: "UNSUPPORTED" };
     const node = lookup(instance);
     if (!node || !node.parentElement) return { error: "STALE_TARGET" };
-    const view = observe(node);
+    const view = observe(node, true);
     if (view.identity === "uncertain" || !["exact", "derived"].includes(view.confidence) ||
         view.animated.length || (playback.status() && playback.status() !== "verified"))
       return { error: "UNVERIFIED" };

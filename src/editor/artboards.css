@@ -77,6 +77,7 @@
   flex-shrink: 0;
 }
 .board-pane {
+  contain: layout paint;
   container-type: size;
   position: relative;
   flex: 1;
@@ -117,6 +118,9 @@
 .board-inspector > button {
   margin: 6px 12px;
   color: #234fd2;
+}
+.board[data-editing="true"] .board-target {
+  will-change: transform;
 }
 .board-target {
   position: absolute;
