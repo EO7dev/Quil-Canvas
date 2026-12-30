@@ -1,0 +1,61 @@
+/* Studio document only. Guest styles and editable design values live separately. */
+:root {
+  --q-obsidian: #0e0e12;
+  --q-white: #fcfcff;
+  --q-ultraviolet: #a499ff;
+
+  --q-text: var(--q-obsidian);
+  --q-muted: #565665;
+  --q-surface: var(--q-white);
+  --q-canvas: #f2f2f7;
+  --q-grid: #d2d1df;
+  --q-field: #f0eff6;
+  --q-divider: #dedde7;
+  --q-control: #78768a;
+  --q-inverse: var(--q-obsidian);
+  --q-on-inverse: var(--q-white);
+  --q-preview: #fff; /* Transparent guest pages retain their white backing. */
+
+  /* The light brand fill needs dark ink. Use a deeper violet on light surfaces. */
+  --q-action: var(--q-ultraviolet);
+  --q-action-hover: #b7afff;
+  --q-on-action: var(--q-obsidian);
+  --q-link: #4938ac;
+  --q-selected: #ece9ff;
+  --q-hover: #e0dbff;
+  --q-focus: #4833b8;
+  --q-selection: #543bc7;
+  --q-selection-wash: #a499ff26;
+  --q-pulse: #a499ff80;
+  --q-padding: #43be8e42;
+  --q-margin: #ffb34152;
+
+  --q-success: #116044;
+  --q-warning: #774507;
+  --q-warning-bg: #fff4db;
+  --q-danger: #99283c;
+  --q-danger-bg: #fff0f1;
+  --q-diff-add: #e8faf1;
+  --q-diff-remove: #fff0f1;
+  --q-word-add: #adebcf;
+  --q-word-remove: #ffc9d1;
+  --q-syntax-key: var(--q-link);
+  --q-syntax-string: #145939;
+  --q-syntax-number: #853e0c;
+  --q-syntax-light: #85edc5;
+
+  --q-scrim: #0e0e1240;
+  --q-shadow: #0e0e121a;
+  --q-shadow-soft: #0e0e120a;
+  --q-shadow-deep: #0e0e1226;
+  --q-glint: #ffffff66;
+
+  --q-ui: "Atkinson Hyperlegible Next Variable", system-ui, sans-serif;
+  --q-mono:
+    "Atkinson Hyperlegible Mono Variable", ui-monospace, Consolas, monospace;
+  --q-caption: 0.75rem;
+  --q-label: 0.8125rem;
+  --q-body: 0.875rem;
+  --q-subtitle: 1rem;
+  --q-heading: 1.25rem;
+}

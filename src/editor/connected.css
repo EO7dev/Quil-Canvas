@@ -2,10 +2,9 @@
   min-height: 100dvh;
   display: flex;
   flex-direction: column;
-  background: #fcfcfe;
-  color: var(--qink);
-  letter-spacing: -0.02em;
-  --blue: #615add;
+  background: var(--q-surface);
+  color: var(--q-text);
+  letter-spacing: normal;
 }
 .start > header,
 .start > footer,
@@ -20,25 +19,25 @@
   align-items: center;
 }
 .start > header {
-  background: white;
+  background: var(--q-surface);
   padding: 0 4.5%;
   gap: 18px;
   height: 74px;
-  border-bottom: 1px solid var(--qborder);
+  border-bottom: 1px solid var(--q-divider);
 }
 .start > header svg {
   width: 29px;
   height: 29px;
 }
 .start > header strong {
-  font-size: 23px;
+  font-size: var(--q-heading);
   font-weight: 700;
-  letter-spacing: -1.25px;
+  letter-spacing: -0.04em;
   gap: 7px;
 }
 .start > header span {
-  color: #646475;
-  border-left: 1px solid #dedee7;
+  color: var(--q-muted);
+  border-left: 1px solid var(--q-divider);
   padding-left: 18px;
 }
 .start > header button {
@@ -62,7 +61,7 @@
 }
 .start-body h1 {
   font-size: clamp(36px, 3.85vw, 59px);
-  letter-spacing: -0.064em;
+  letter-spacing: -0.035em;
   line-height: 1.06;
   font-weight: 600;
   margin: 22px 0 17px;
@@ -70,41 +69,42 @@
 }
 .start-body p,
 .start .qsheet p {
-  font-size: 16px;
+  font-size: var(--q-subtitle);
   font-weight: 400;
-  color: #565767;
+  color: var(--q-muted);
   max-width: 420px;
   line-height: 1.65;
   margin: 0 0 28px;
 }
 .start .qsheet p {
-  font-size: 14px;
+  font-size: var(--q-body);
   margin: 0;
 }
 .start-status {
-  color: #514bbb;
-  font-size: 14px;
+  color: var(--q-link);
+  font-size: var(--q-body);
   gap: 8px;
 }
 .start-status[data-phase="paired"] {
-  color: #14704e;
+  color: var(--q-success);
 }
 .start-status[data-phase="failed"] {
-  color: #9b441e;
+  color: var(--q-warning);
 }
 .start-cta,
 .start .start-cta {
-  font-size: 14px;
+  font-size: var(--q-body);
   padding: 0 19px;
   border-radius: 11px;
   min-height: 49px;
-  color: white;
-  background: #6259db;
+  color: var(--q-on-action);
+  background: var(--q-action);
+  border: 1px solid var(--q-link);
   gap: 10px;
   font-weight: 600;
   box-shadow:
-    inset 0 1px 0 #ffffff33,
-    0 4px 8px #4c46911c;
+    inset 0 1px 0 var(--q-glint),
+    0 4px 8px var(--q-shadow);
   transition:
     background 0.14s,
     transform 0.14s;
@@ -114,7 +114,7 @@
 }
 .start-cta:hover:enabled,
 .start .start-cta:hover:enabled {
-  background: #5148bf;
+  background: var(--q-action-hover);
   transform: translateY(-1px);
 }
 .start-cta:active:enabled {
@@ -126,11 +126,11 @@
   align-items: center;
   margin-top: 23px;
   text-decoration: none;
-  color: #555565;
-  font-size: 13px;
+  color: var(--q-muted);
+  font-size: var(--q-label);
 }
 .start-body > section > a:hover {
-  color: #514bbb;
+  color: var(--q-link);
   text-decoration: underline;
 }
 .start-body > section > a svg {
@@ -138,11 +138,11 @@
   transform: rotate(-45deg);
 }
 .start > footer {
-  border-top: 1px solid var(--qborder);
-  font-size: 12px;
+  border-top: 1px solid var(--q-divider);
+  font-size: var(--q-caption);
   gap: 9px;
   padding: 22px 4.5%;
-  color: #606171;
+  color: var(--q-muted);
   line-height: 1.5;
 }
 .start > footer svg {
@@ -150,9 +150,9 @@
 }
 .start-command {
   gap: 12px;
-  background: #f4f4fa;
+  background: var(--q-field);
   border-radius: 9px;
-  font-size: 13px;
+  font-size: var(--q-label);
   padding: 10px;
   overflow-wrap: anywhere;
   justify-content: space-between;
@@ -162,7 +162,7 @@
   width: 46%;
   aspect-ratio: 1.08;
   container-type: inline-size;
-  background: radial-gradient(#c8c7df 1px, transparent 1.2px) center/17px 17px;
+  background: radial-gradient(var(--q-grid) 1px, transparent 1.2px) center/17px 17px;
   isolation: isolate;
 }
 .start-art:before {
@@ -171,16 +171,16 @@
   inset: -1px;
   background: radial-gradient(
     ellipse closest-side,
-    #d9d7fc66,
+    var(--q-selection-wash),
     transparent 65%,
-    #fcfcfe 105%
+    var(--q-surface) 105%
   );
 }
 .start-frame {
   inset: 17% 13% 17% 10%;
-  background: white;
-  border: 1px solid #e2e2ef;
-  box-shadow: 0 23px 50px #26255513;
+  background: var(--q-surface);
+  border: 1px solid var(--q-divider);
+  box-shadow: 0 23px 50px var(--q-shadow);
   position: absolute;
   border-radius: 2cqw;
 }
@@ -189,14 +189,14 @@
   bottom: 104%;
   font-size: 2.6cqw;
   gap: 1.3cqw;
-  color: #6c6a88;
+  color: var(--q-muted);
 }
 .start-frame > span svg {
   width: 3.4cqw;
 }
 .start-line {
   height: 13%;
-  border-bottom: 1px solid #ecebf6;
+  border-bottom: 1px solid var(--q-divider);
   display: flex;
   gap: 1cqw;
   padding-left: 4%;
@@ -205,7 +205,7 @@
 .start-line b {
   height: 1.45cqw;
   width: 1.45cqw;
-  background: #d9daea;
+  background: var(--q-divider);
   border-radius: 100%;
 }
 .start-sketch {
@@ -216,13 +216,13 @@
   gap: 3cqw;
 }
 .start-sketch div {
-  background: #e9e9f2;
+  background: var(--q-field);
   height: 2.3cqw;
   width: 55%;
   border-radius: 7px;
 }
 .start-sketch div:first-child {
-  background: #26253a;
+  background: var(--q-inverse);
   height: 3cqw;
   width: 34%;
   margin-bottom: 2cqw;
@@ -234,7 +234,7 @@
   margin-top: auto;
   width: 20%;
   height: 6cqw;
-  background: #6961df;
+  background: var(--q-action);
 }
 .start-wave,
 .start-pick {
@@ -243,22 +243,22 @@
 }
 .start-wave {
   overflow: hidden;
-  background: linear-gradient(135deg, #dcd9ff, #8880f0);
+  background: linear-gradient(135deg, var(--q-hover), var(--q-action));
   border-radius: 3cqw;
 }
 .start-wave span {
   position: absolute;
   inset: 27% -60% -28% 0;
-  border: 1.4px solid #fafaffb3;
+  border: 1.4px solid var(--q-glint);
   border-radius: 50%;
 }
 .start-pick {
-  outline: 1.6px solid #655de8;
+  outline: 1.6px solid var(--q-selection);
   outline-offset: 1cqw;
 }
 .start-pick b {
-  background: white;
-  border: 1.75px solid #635be7;
+  background: var(--q-surface);
+  border: 1.75px solid var(--q-selection);
   width: 2.1cqw;
   height: 2.1cqw;
   position: absolute;
@@ -277,21 +277,21 @@
   position: absolute;
   left: 78%;
   bottom: 7%;
-  color: #342d92;
+  color: var(--q-link);
 }
 .start-pointer svg {
   width: 8cqw;
   height: 8cqw;
   fill: currentColor;
-  stroke: white;
+  stroke: var(--q-surface);
   stroke-width: 1.2;
-  filter: drop-shadow(0px 2px 4px #26255b26);
+  filter: drop-shadow(0px 2px 4px var(--q-shadow-deep));
 }
 .start-pointer span {
   margin: -1cqw 0 0 6cqw;
   gap: 1cqw;
-  background: #342d92;
-  color: white;
+  background: var(--q-link);
+  color: var(--q-surface);
   border-radius: 1.8cqw;
   font-size: 2.7cqw;
   padding: 1.7cqw 2.4cqw;
@@ -304,22 +304,21 @@
 }
 .projects {
   width: min(610px, 94vw);
-  border: 1px solid var(--qborder);
+  border: 1px solid var(--q-divider);
   border-radius: 18px;
   padding: 24px;
-  box-shadow: 0 28px 85px #1e1d4224;
-  --blue: var(--qbrand);
+  box-shadow: 0 28px 85px var(--q-shadow-deep);
 }
 .projects::backdrop {
-  background: #16152541;
+  background: var(--q-scrim);
   backdrop-filter: blur(3px);
 }
 .projects header strong {
-  font-size: 22px;
-  letter-spacing: -0.045em;
+  font-size: var(--q-heading);
+  letter-spacing: -0.025em;
 }
 .projects header button {
-  color: #525464;
+  color: var(--q-muted);
   background: none;
   margin: 0;
 }
@@ -330,65 +329,66 @@
 }
 .discovery-progress span {
   gap: 5px;
-  color: #787888;
-  font-size: 12px;
+  color: var(--q-muted);
+  font-size: var(--q-caption);
 }
 .discovery-progress span:first-child,
 .discovery-progress [data-on="true"] {
-  color: #5449c7;
+  color: var(--q-link);
 }
 .projects section {
   padding-block: 17px;
 }
 .projects details {
-  font-size: 13px;
+  font-size: var(--q-label);
 }
 .projects summary {
   padding: 3px 0;
 }
 .projects p {
-  font-size: 13px;
+  font-size: var(--q-label);
   line-height: 1.55;
   margin: 10px 0 16px;
 }
 .projects button {
-  background: var(--qsoft);
-  color: #4e45b4;
+  background: var(--q-selected);
+  color: var(--q-link);
   font-weight: 600;
-  font-size: 13px;
+  font-size: var(--q-label);
   margin-block: 3px;
 }
 .projects button:hover {
-  background: #e3e1fc;
+  background: var(--q-hover);
 }
 .projects section > div {
-  background: #f6f6fb;
+  background: var(--q-field);
   border-radius: 10px;
   padding: 12px 16px;
   margin: 12px 0;
   overflow-wrap: anywhere;
 }
 .projects section > div button {
-  background: var(--qbrand);
-  color: white;
+  background: var(--q-action);
+  border: 1px solid var(--q-link);
+  color: var(--q-on-action);
 }
 .projects section > div button:hover {
-  background: #4e45b4;
+  background: var(--q-action-hover);
 }
 .projects p[role="status"] {
   display: flex;
   align-items: center;
   gap: 9px;
-  color: #594fb4;
+  color: var(--q-link);
 }
 .projects p[role="alert"],
 .start-body > section > p[role="alert"] {
   position: static;
-  background: #fff2ef;
+  background: var(--q-danger-bg);
   padding: 12px;
   border-radius: 8px;
-  font-size: 13px;
-  color: #913e2c;
+  font-size: var(--q-label);
+  color: var(--q-danger);
 }
 .projects input {
   width: min(315px, 100%);
@@ -396,7 +396,7 @@
 }
 :is(.start, .projects, .runtime)
   :is(button, a, input, select, summary):focus-visible {
-  outline: 2px solid #655cd7;
+  outline: 2px solid var(--q-focus);
   outline-offset: 2px;
 }
 .qsheet[open] {
@@ -404,7 +404,7 @@
 }
 .runtime > header {
   padding: 5px 16px;
-  border-bottom: 1px solid var(--qborder);
+  border-bottom: 1px solid var(--q-divider);
   gap: 8px;
 }
 .runtime > header button {
@@ -412,7 +412,7 @@
   gap: 6px;
 }
 .runtime > header span:first-child {
-  color: #4a495b;
+  color: var(--q-muted);
   display: flex;
   align-items: center;
   gap: 6px;
@@ -423,7 +423,7 @@
   width: 7px;
   height: 7px;
   border-radius: 50%;
-  background: #24865e;
+  background: var(--q-success);
 }
 .runtime > section > .routes {
   padding: 16px 12px;
@@ -432,11 +432,11 @@
 .runtime > section > .routes > div > b {
   display: block;
   padding: 6px;
-  font-size: 13px;
+  font-size: var(--q-label);
 }
 .runtime > section > .routes p {
   margin: 10px 6px;
-  font-size: 12px;
+  font-size: var(--q-caption);
 }
 .runtime > section > .routes button,
 .runtime .qlive .qleft .routes button {
@@ -450,7 +450,7 @@
 }
 .runtime > section > .routes button:hover,
 .runtime .qlive .qleft .routes button:hover {
-  background: #f5f5fa;
+  background: var(--q-field);
 }
 .runtime .qlive .qleft .routes button {
   display: flex;
@@ -459,8 +459,8 @@
 }
 .runtime > section > .routes button[aria-pressed="true"],
 .runtime .qlive .qleft .routes button[aria-pressed="true"] {
-  background: var(--qsoft);
-  color: #534abf;
+  background: var(--q-selected);
+  color: var(--q-link);
 }
 .runtime .qlive .qleft .routes button svg {
   width: 15px;
@@ -474,22 +474,22 @@
 }
 .runtime .surface form input,
 .runtime .surface form button {
-  font-size: 12px;
+  font-size: var(--q-caption);
   padding: 7px 9px;
   min-height: 31px;
 }
 .runtime .surface form button[aria-pressed="true"] {
-  color: #5249ba;
-  background: var(--qsoft);
+  color: var(--q-link);
+  background: var(--q-selected);
   box-shadow: none;
 }
 .runtime .surface .viewport {
-  background: #f5f5f9;
+  background: var(--q-canvas);
 }
 .runtime .inspect-stage iframe {
   box-shadow:
-    0 0 0 1px #30314912,
-    0 4px 8px #30314908;
+    0 0 0 1px var(--q-shadow),
+    0 4px 8px var(--q-shadow-soft);
 }
 .runtime .qlive .board-scroll {
   padding-bottom: 0;
@@ -500,48 +500,48 @@
 .runtime .qlive .board-caption {
   gap: 7px;
   height: 28px;
-  color: #555569;
+  color: var(--q-muted);
 }
 .runtime .qlive .board-caption > strong {
   font-weight: 600;
-  color: #292938;
+  color: var(--q-text);
 }
 .runtime .qlive .board-caption button {
-  color: #5148c0;
+  color: var(--q-link);
   background: transparent;
   padding: 3px 6px;
   gap: 4px;
 }
 .runtime .qlive .board-caption button:hover {
-  background: #eae9fb;
+  background: var(--q-hover);
 }
 .runtime .qlive .board-caption button svg {
   width: 14px;
 }
 .runtime .qlive .board-pane {
-  background: #e6e6f025;
+  background: var(--q-shadow-soft);
   box-shadow: none;
 }
 .runtime .qlive .board-pane iframe {
   box-shadow:
-    0 0 0 1px #2d2c411c,
-    0 6px 16px #2d2c4112;
+    0 0 0 1px var(--q-shadow),
+    0 6px 16px var(--q-shadow);
 }
 .runtime .qlive .board-tools {
   padding: 7px 12px;
   gap: 6px;
-  background: white;
+  background: var(--q-surface);
 }
 .runtime .qlive .board-tools select {
   max-width: min(128px, 20vw);
-  background: #f5f5fa;
-  border: 0;
-  color: #343442;
-  font-size: 12px;
+  background: var(--q-field);
+  border: 1px solid var(--q-control);
+  color: var(--q-text);
+  font-size: var(--q-caption);
   min-height: 31px;
 }
 .runtime .qlive .board-tools button {
-  font-size: 12px;
+  font-size: var(--q-caption);
   padding: 0 4px;
 }
 .runtime .qlive .board-tools [role="alert"] {
@@ -550,7 +550,7 @@
 .runtime .qlive .qblank svg {
   width: 23px;
   height: 23px;
-  color: #6d62ec;
+  color: var(--q-link);
 }
 .runtime .qlive .qblank {
   text-align: center;
@@ -558,63 +558,63 @@
   line-height: 1.6;
 }
 .runtime .inspect-panel h3 {
-  font-size: 15px;
+  font-size: var(--q-subtitle);
   letter-spacing: -0.04em;
   margin: 5px 0 12px;
 }
 .runtime .inspect-panel summary {
   cursor: pointer;
   padding-block: 5px;
-  color: #37364a;
+  color: var(--q-text);
   font-weight: 600;
 }
 .runtime .inspect-panel details {
   padding-block: 8px;
-  border-color: var(--qborder);
+  border-color: var(--q-divider);
 }
 .runtime .inspect-panel .visual-size {
   display: flex;
   flex-direction: column;
   gap: 9px;
   background: transparent;
-  border-top: 1px solid var(--qborder);
+  border-top: 1px solid var(--q-divider);
   padding: 14px 0;
 }
 .runtime .inspect-panel :is(input, select) {
   font: inherit;
   min-width: 0;
-  border: 1px solid var(--qborder);
+  border: 1px solid var(--q-control);
   border-radius: 7px;
   padding: 6px;
   color: inherit;
 }
 .runtime .inspect-panel .visual-size button:enabled,
 .runtime .inspect-panel .live-padding button:enabled {
-  background: var(--qsoft);
-  color: #5249c0;
+  background: var(--q-selected);
+  color: var(--q-link);
 }
 .runtime .inspect-panel .visual-size button:enabled:hover,
 .runtime .inspect-panel .live-padding button:enabled:hover {
-  background: #e1e0fa;
+  background: var(--q-hover);
 }
 .runtime .inspect-panel .inspect-size {
-  font-size: 19px;
-  letter-spacing: -0.045em;
+  font-size: var(--q-heading);
+  letter-spacing: -0.025em;
   font-weight: 600;
 }
 .runtime .inspect-panel .inspect-source {
-  border-color: var(--qborder);
+  border-color: var(--q-divider);
 }
 .runtime .inspect-panel .inspect-source button {
-  color: #544bb7;
+  color: var(--q-link);
 }
 .runtime .inspect-panel dl dd {
   font-variant-numeric: tabular-nums;
 }
 .runtime .inspect-panel .inspect-note {
   font-weight: 500;
-  font-size: 12px;
-  color: #66667b;
+  font-size: var(--q-caption);
+  color: var(--q-muted);
   line-height: 1.5;
   margin-top: 6px;
 }
@@ -686,14 +686,14 @@
 }
 .start .projects p,
 .start .runtime p {
-  font-size: 13px;
+  font-size: var(--q-label);
   max-width: none;
   line-height: 1.55;
   margin: 8px 0 12px;
 }
 .start .runtime .inspect-panel p {
-  font-size: 12px;
-  color: #494a5f;
+  font-size: var(--q-caption);
+  color: var(--q-muted);
   font-weight: 500;
 }
 .runtime .board[data-editing="true"] .board-pane,
@@ -701,11 +701,11 @@
   outline: 0;
 }
 .runtime .qlive .board[data-editing="true"] .board-caption {
-  color: #5149c3;
+  color: var(--q-link);
 }
 .runtime .qlive .board .board-pick:hover {
   background: transparent;
-  box-shadow: inset 0 0 0 1px #756bda7a;
+  box-shadow: inset 0 0 0 1px var(--q-selection);
 }
 .runtime .qselected {
   display: flex;
@@ -715,13 +715,13 @@
   overflow-wrap: anywhere;
 }
 .runtime .qselected svg {
-  color: #645bdb;
+  color: var(--q-link);
 }
 .runtime .qselected span {
   margin-left: auto;
-  font-size: 12px;
+  font-size: var(--q-caption);
   font-variant-numeric: tabular-nums;
-  color: #5c5c72;
+  color: var(--q-muted);
 }
 .runtime .qlive .qprop strong {
   margin-right: auto;
@@ -738,25 +738,29 @@
 .runtime .inspect-panel .live-padding {
   border-radius: 10px;
   padding: 12px;
-  background: #f7f7ff;
-  border: 1px solid #e4e2fb;
+  background: var(--q-selected);
+  border: 1px solid var(--q-divider);
 }
 .runtime .inspect-panel .live-padding button {
-  font-size: 12px;
+  font-size: var(--q-caption);
   border-radius: 7px;
 }
 .runtime .inspect-panel .live-padding-value input {
-  background: white;
+  background: var(--q-surface);
 }
 .runtime .inspect-panel .live-padding button:enabled:has(+ small) {
-  background: #6058d5;
-  color: white;
+  background: var(--q-action);
+  border: 1px solid var(--q-link);
+  color: var(--q-on-action);
+}
+.runtime .inspect-panel .live-padding button:enabled:has(+ small):hover {
+  background: var(--q-action-hover);
 }
 .runtime .inspect-panel .live-padding-handle {
-  border-color: #6259db;
+  border-color: var(--q-selection);
 }
 .runtime .inspect-panel .hybrid-draft summary {
-  color: #554bc2;
+  color: var(--q-link);
 }
 .runtime .surface .inspect-stage {
   height: 100%;
@@ -777,8 +781,8 @@
   flex: none;
 }
 .runtime .qsheet > div > button {
-  background: #efeeff;
-  color: #514abf;
+  background: var(--q-selected);
+  color: var(--q-link);
   padding: 10px;
 }
 .runtime > section > .routes,
@@ -787,11 +791,11 @@
   scrollbar-width: thin;
 }
 .runtime .board-inspector .visual-size input:focus {
-  background: white;
+  background: var(--q-surface);
 }
 
 .runtime .qlive .board-caption {
-  font-size: 12px;
+  font-size: var(--q-caption);
   line-height: 1.35;
   font-variant-numeric: tabular-nums;
 }
@@ -804,10 +808,10 @@
 .runtime .qlive .board-slot { contain: layout style; }
 .runtime .inspect-panel .live-padding-actions button:only-child:enabled,
 .runtime .inspect-panel .visual-size > button:enabled:has(+ button) {
-  color: #473eb0;
-  background: #efefff;
+  color: var(--q-link);
+  background: var(--q-selected);
 }
 .runtime .inspect-panel :focus-visible {
-  outline: 2px solid #6058d5;
+  outline: 2px solid var(--q-focus);
   outline-offset: 2px;
 }

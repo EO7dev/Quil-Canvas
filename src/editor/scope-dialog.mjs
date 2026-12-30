@@ -3,8 +3,7 @@ export function askScope(review) {
   return new Promise((resolve) => {
     const dialog = document.createElement("dialog");
     dialog.setAttribute("aria-label", "Where should this change apply?");
-    dialog.style.cssText =
-      "box-sizing:border-box;width:min(520px,92vw);padding:24px;border:1px solid #dadde5;border-radius:16px;color:#1d2230;background:white;font:14px/1.5 system-ui;box-shadow:0 20px 64px #1112";
+    dialog.className = "scope-dialog";
     const add = (tag, text) => {
       const el = document.createElement(tag);
       el.textContent = text;
@@ -13,7 +12,6 @@ export function askScope(review) {
     };
     const title = add("h2", "Where should this change apply?");
     title.tabIndex = -1;
-    title.style.cssText = "font-size:20px;margin:0 0 8px;outline:none";
     const identity = review.identity;
     add(
       "div",
@@ -50,8 +48,6 @@ export function askScope(review) {
     }
     function button(text, click) {
       const el = add("button", text);
-      el.style.cssText =
-        "display:block;width:100%;text-align:left;border:1px solid #d7dae0;border-radius:8px;background:#f5f6fa;font:600 14px system-ui;padding:12px;margin:14px 0 5px";
       el.onclick = click;
       return el;
     }

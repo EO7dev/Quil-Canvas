@@ -266,6 +266,7 @@ export function Agents({
               onFocus={(e) => e.target.select()}
             />
             <textarea
+              className="qa-json"
               aria-label="Agent response"
               placeholder="Paste the agent’s JSON proposal"
               value={json}

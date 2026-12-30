@@ -8,14 +8,10 @@ dialog.qc {
   height: 100dvh;
   max-width: none;
   max-height: none;
-  background: #fff;
-  color: #191927;
-  font:
-    500 13px/1.5 Inter,
-    sans-serif;
-  --line: #e8e8ef;
-  --muted: #68687c;
-  --accent: #5652c0;
+  background: var(--q-surface);
+  color: var(--q-text);
+  letter-spacing: normal;
+  font: 500 var(--q-label)/1.5 var(--q-ui);
   overflow: hidden;
 }
 .qc[open] {
@@ -29,15 +25,15 @@ dialog.qc {
   justify-content: space-between;
   padding: 0 16px;
   min-height: 58px;
-  border-bottom: 1px solid var(--line);
+  border-bottom: 1px solid var(--q-divider);
   gap: 12px;
 }
 .qc > header > span,
 .qc small,
 .qcLabels,
 .qcEmpty {
-  color: var(--muted);
-  font-size: 12px;
+  color: var(--q-muted);
+  font-size: var(--q-caption);
 }
 .qc > header nav {
   position: absolute;
@@ -47,30 +43,31 @@ dialog.qc {
 .qc nav {
   height: auto;
   border: 0;
-  background: #f2f2f6;
+  background: var(--q-field);
   border-radius: 10px;
   padding: 3px;
 }
 .qc button {
   min-height: 31px;
   padding: 4px 12px;
-  font-size: 12px;
+  font-size: var(--q-caption);
   transition: background 0.12s ease;
 }
+.qcView:focus-visible,
 .qc button:focus-visible {
-  outline: 2px solid #8582ef;
+  outline: 2px solid var(--q-focus);
   outline-offset: -2px;
 }
 .qc button:hover {
-  background: #f5f5fc;
+  background: var(--q-hover);
 }
 .qc [aria-pressed="true"] {
-  color: var(--accent);
-  background: #eeedff;
+  color: var(--q-link);
+  background: var(--q-selected);
 }
 .qc nav [aria-pressed="true"] {
-  background: white;
-  box-shadow: 0 1px 4px #1616351a;
+  background: var(--q-surface);
+  box-shadow: 0 1px 4px var(--q-shadow);
 }
 .qc main {
   display: grid;
@@ -86,12 +83,12 @@ dialog.qc {
   border-left: 0;
   overflow: auto;
   min-width: 0;
-  border-right: 1px solid var(--line);
+  border-right: 1px solid var(--q-divider);
   padding: 0 10px 16px;
 }
 .qc aside:last-child {
   border: 0;
-  border-left: 1px solid var(--line);
+  border-left: 1px solid var(--q-divider);
 }
 .qc aside button {
   text-align: left;
@@ -102,7 +99,7 @@ dialog.qc {
 }
 .qc aside button small {
   display: block;
-  font-size: 11px;
+  font-size: var(--q-caption);
   margin-top: 2px;
 }
 .qc aside button > span {
@@ -118,30 +115,30 @@ dialog.qc {
 }
 .qc aside em {
   font-style: normal;
-  color: #176445;
+  color: var(--q-success);
 }
 .qc aside button > small {
-  color: #ae3450;
+  color: var(--q-danger);
 }
 .qc aside h3 {
-  font-size: 12px;
+  font-size: var(--q-caption);
   margin: 22px 9px 12px;
 }
 .qcMeta {
   padding: 0 9px 18px;
   line-height: 1.9;
-  color: var(--muted);
+  color: var(--q-muted);
   overflow-wrap: anywhere;
-  border-bottom: 1px solid var(--line);
+  border-bottom: 1px solid var(--q-divider);
 }
 .qcMeta strong {
-  color: #191927;
-  font-size: 16px;
+  color: var(--q-text);
+  font-size: var(--q-subtitle);
 }
 .qc .qcMeta button {
   margin-top: 12px;
-  color: var(--accent);
-  background: #f1f0ff;
+  color: var(--q-link);
+  background: var(--q-selected);
   justify-content: center;
 }
 .qc article {
@@ -154,13 +151,13 @@ dialog.qc {
   min-height: 54px;
 }
 .qc article header strong {
-  font-size: 12px;
+  font-size: var(--q-caption);
 }
 .qc [role="alert"] {
-  background: #fff4db;
-  color: #795215;
+  background: var(--q-warning-bg);
+  color: var(--q-warning);
   padding: 10px 16px;
-  font-size: 12px;
+  font-size: var(--q-caption);
 }
 .qcEmpty {
   margin: auto;
@@ -179,10 +176,9 @@ dialog.qc {
   min-height: 0;
   overflow: auto;
   overscroll-behavior: contain;
-  font:
-    12px/24px ui-monospace,
-    Consolas,
-    monospace;
+  /* DiffViewer virtualizes by a fixed 24px row height. */
+  font: var(--q-label)/24px var(--q-mono);
+  letter-spacing: normal;
   tab-size: 2;
 }
 .qcView code {
@@ -210,7 +206,7 @@ dialog.qc {
   user-select: none;
   flex: none;
   text-align: right;
-  color: #74768b;
+  color: var(--q-muted);
   width: 42px;
 }
 .qcView b {
@@ -218,39 +214,40 @@ dialog.qc {
   text-align: center;
 }
 .qcSplit > div:first-child {
-  border-right: 1px solid var(--line);
+  border-right: 1px solid var(--q-divider);
 }
 .qcVoid,
 .qcSkip {
-  background: #f6f6fb;
-  color: #75758a;
+  background: var(--q-field);
+  color: var(--q-muted);
 }
 .qcSkip {
   padding-left: 18px;
-  font:
-    11px/24px Inter,
-    sans-serif;
+  font: var(--q-caption)/24px var(--q-ui);
 }
 .qcDel {
-  background: #fff0f1;
+  background: var(--q-diff-remove);
 }
 .qcAdd {
-  background: #e8faf1;
+  background: var(--q-diff-add);
+}
+.qcView mark {
+  color: var(--q-text);
 }
 .qcDel mark {
-  background: #ffc9d1;
+  background: var(--q-word-remove);
 }
 .qcAdd mark {
-  background: #adebcf;
+  background: var(--q-word-add);
 }
 .qcKey {
-  color: #674cc4;
+  color: var(--q-syntax-key);
 }
 .qcString {
-  color: #176445;
+  color: var(--q-syntax-string);
 }
 .qcNumber {
-  color: #9d4c12;
+  color: var(--q-syntax-number);
 }
 @media (max-width: 850px) {
   .qc main {
@@ -259,7 +256,7 @@ dialog.qc {
   }
   .qc aside:last-child {
     grid-column: 1/-1;
-    border-top: 1px solid var(--line);
+    border-top: 1px solid var(--q-divider);
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
     align-content: start;

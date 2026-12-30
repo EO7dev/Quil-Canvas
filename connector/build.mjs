@@ -81,7 +81,8 @@ const packages = new Set([
   "framer-motion",
   "motion-utils",
   "motion-dom",
-  "@fontsource/inter",
+  "@fontsource-variable/atkinson-hyperlegible-next",
+  "@fontsource-variable/atkinson-hyperlegible-mono",
   "@babel/parser",
   "postcss",
 ]);

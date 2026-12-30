@@ -56,7 +56,8 @@
     "check:layout-performance": "node --test tests/layout-performance.mjs"
   },
   "dependencies": {
-    "@fontsource/inter": "5.3.2",
+    "@fontsource-variable/atkinson-hyperlegible-mono": "6.0.0",
+    "@fontsource-variable/atkinson-hyperlegible-next": "6.0.0",
     "@modelcontextprotocol/sdk": "1.32.3",
     "diff": "10.0.1",
     "framer-motion": "15.0.3",
@@ -75,6 +76,7 @@
     "@emotion/react": "11.14.0",
     "@emotion/server": "11.11.0",
     "@emotion/styled": "11.14.1",
+    "@fontsource/inter": "5.3.2",
     "@jridgewell/sourcemap-codec": "1.6.0",
     "@tailwindcss/vite": "4.3.5",
     "@types/babel__traverse": "7.28.0",

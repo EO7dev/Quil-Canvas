@@ -25,14 +25,14 @@
 }
 .qaBoards section {
   flex: none;
-  background: #f6f6fe;
+  background: var(--q-field);
   border-radius: 14px;
   padding: 12px;
   box-sizing: border-box;
 }
 .qa iframe {
   border: 0;
-  background: white;
+  background: var(--q-preview);
   border-radius: 8px;
   max-width: none;
 }
@@ -40,20 +40,24 @@
 .qa select,
 .qa button {
   padding: 8px;
-  border: 1px solid #dadbe7;
+  border: 1px solid var(--q-control);
   border-radius: 8px;
-  background: white;
+  background: var(--q-surface);
 }
 .qa button[aria-pressed="true"] {
-  background: #d8dcff;
+  background: var(--q-selected);
 }
 .qa output {
-  color: #56519d;
+  color: var(--q-link);
   overflow-wrap: anywhere;
 }
+.qa textarea.qa-json {
+  font-family: var(--q-mono);
+  letter-spacing: normal;
+}
 .qa pre {
-  background: #171721;
-  color: white;
+  background: var(--q-inverse);
+  color: var(--q-on-inverse);
   padding: 14px;
   overflow: auto;
   max-height: 36vh;

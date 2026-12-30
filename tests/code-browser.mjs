@@ -33,6 +33,16 @@ test(
     await save("main.jsx", jsx, modified);
     await dialog.locator(".qcAdd").filter({ hasText: "<img" }).waitFor();
     assert.equal(await dialog.locator("img").count(), 0);
+    const line = dialog.locator(".qcAdd code").first();
+    await line.evaluate(() => document.fonts.ready);
+    assert.deepEqual(
+      await line.evaluate((el) => [
+        getComputedStyle(el).fontFamily.split(",")[0].replaceAll('"', ""),
+        getComputedStyle(el).lineHeight,
+        el.closest(".qcSplit, .qcInline").offsetHeight,
+      ]),
+      ["Atkinson Hyperlegible Mono Variable", "24px", 24],
+    );
     const bulk =
       css +
       "\n" +

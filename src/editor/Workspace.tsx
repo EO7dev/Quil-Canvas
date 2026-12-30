@@ -19,7 +19,7 @@ export function Mark() {
   return (
     <svg aria-hidden="true" viewBox="0 0 32 32" fill="none">
       <circle cx="15" cy="15" r="10.5" stroke="currentColor" strokeWidth="6" />
-      <path d="M14 17h8l10 13h-8z" fill="#8784ff" />
+      <path d="M14 17h8l10 13h-8z" fill="var(--q-ultraviolet)" />
     </svg>
   );
 }

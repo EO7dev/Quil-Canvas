@@ -159,3 +159,50 @@ test("Startup · unpaired and expired sessions never open a simulated project si
   await page.getByText("Open a fresh link", { exact: true }).waitFor();
   assert.equal(await page.locator(".ocard,.boards").count(), 0);
 });
+
+test("Studio · the dock, keyboard focus and setup guide use the packaged theme", async (t) => {
+  const { page, button } = await demo(t, 390, 844);
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  const active = page.locator('.qtools [aria-pressed="true"]');
+  assert.deepEqual(
+    await active.evaluate((el) => {
+      const css = getComputedStyle(el);
+      return [
+        css.color,
+        css.backgroundColor,
+        getComputedStyle(el.parentElement).backgroundColor,
+      ];
+    }),
+    ["rgb(14, 14, 18)", "rgb(164, 153, 255)", "rgb(14, 14, 18)"],
+  );
+  await active.focus();
+  await page.keyboard.press("Tab");
+  assert.deepEqual(
+    await page.locator(".qtools :focus-visible").evaluate((el) => {
+      const css = getComputedStyle(el);
+      return [css.outlineWidth, css.outlineColor];
+    }),
+    ["2px", "rgb(252, 252, 255)"],
+  );
+  await page.context().setOffline(true);
+  await page.goto(new URL("../dist/index.html", import.meta.url).href);
+  await button("Setup instructions").click();
+  const code = page.locator(".start-command code");
+  await code.waitFor();
+  await page.evaluate(() => document.fonts.ready);
+  for (const [locator, face] of [
+    [button("Close"), "Next"],
+    [code, "Mono"],
+  ]) {
+    const family = "Atkinson Hyperlegible " + face + " Variable";
+    const font = await locator.evaluate(async (el) => {
+      const css = getComputedStyle(el);
+      const faces = await document.fonts.load(css.font, "Quil 0O1Il");
+      return faces
+        .filter((f) => f.status === "loaded")
+        .map((f) => f.family.replaceAll('"', ""));
+    });
+    assert.ok(font.includes(family), family + " must load offline");
+  }
+  assert.ok(await code.evaluate((el) => el.scrollWidth <= el.clientWidth + 1));
+});
