@@ -14,6 +14,25 @@ test(
   { timeout: 90000 },
   async (t) => {
     const f = await fixture(t);
+    // Deliberately collide with Quil's token names and retain the guest's type.
+    const guest = `:root { --q-action: #275ef6; }
+article { width: 200px; color: var(--q-action); font: 19px serif; }`;
+    await f.write("app.css", guest);
+    async function assertGuest(locator) {
+      assert.deepEqual(
+        await locator.evaluate((el) => {
+          const style = getComputedStyle(el);
+          return [
+            style.color,
+            style.fontFamily,
+            style.fontSize,
+            style.getPropertyValue("--q-ui"),
+            document.fonts.size,
+          ];
+        }),
+        ["rgb(39, 94, 246)", "serif", "19px", "", 0],
+      );
+    }
     const home = await mkdtemp(join(tmpdir(), "quil-ui-"));
     t.after(() => rm(home, { recursive: true, force: true }));
     const studio = process.env.QUIL_TEST_STUDIO;
@@ -74,16 +93,20 @@ test(
       .locator("article");
     await article.waitFor();
     assert.equal(await article.evaluate((el) => el.offsetWidth), 200);
+    await assertGuest(article);
     await click("Artboards");
     const board = page.locator(".board").nth(2);
     await board.locator(".board-pick").waitFor();
     const item = board.frameLocator("iframe").locator("article");
     const box = await item.boundingBox();
     assert.ok(box);
+    await assertGuest(item);
     await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
     const width = page.locator(".boards").getByLabel("New size in pixels");
     await width.waitFor();
     assert.ok((await width.boundingBox()).width >= 100);
+    await assertGuest(item);
+    assert.equal(await readFile(join(f.root, "app.css"), "utf8"), guest);
     await click("Back to preview");
     const refreshed = page.waitForResponse(
       (r) =>

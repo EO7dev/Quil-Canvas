@@ -397,3 +397,26 @@ test(
     assert.equal(await s.stop(), 0);
   },
 );
+
+test("Studio and connector carry both variable font licenses", async () => {
+  const notices = await readFile("dist/connect/THIRD-PARTY.txt", "utf8");
+  const html = await readFile("dist/index.html", "utf8");
+  // The script also contains a separate sample iframe that owns its font stack.
+  const styles = html.match(/<style>([\s\S]*?)<\/style>/)?.[1];
+  assert.ok(styles);
+  for (const face of ["next", "mono"]) {
+    const name = "@fontsource-variable/atkinson-hyperlegible-" + face;
+    const license = await readFile("node_modules/" + name + "/LICENSE", "utf8");
+    assert.ok(notices.includes(name + "\n" + license), name);
+    assert.ok(styles.includes(license), name);
+    const font = await readFile(
+      `node_modules/${name}/files/atkinson-hyperlegible-${face}-latin-wght-normal.woff2`,
+    );
+    assert.ok(
+      styles.includes("data:font/woff2;base64," + font.toString("base64")),
+      name,
+    );
+  }
+  assert.doesNotMatch(notices, /@fontsource\/inter\b/);
+  assert.doesNotMatch(styles, /font-family:\s*["']?Inter\b/i);
+});

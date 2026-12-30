@@ -24,10 +24,21 @@ const studio = await bundle("src/main.tsx", {
   FRAME: JSON.stringify(frame),
   SOURCE: JSON.stringify(readFileSync("example/cards.css", "utf8")),
 });
+// The standalone HTML can be distributed separately from the connector.
+const fontNotices = ["next", "mono"]
+  .map((face) =>
+    readFileSync(
+      `node_modules/@fontsource-variable/atkinson-hyperlegible-${face}/LICENSE`,
+      "utf8",
+    )
+      .replaceAll("*/", "* /")
+      .replaceAll("<", "&lt;"),
+  )
+  .join("\n");
 mkdirSync("dist", { recursive: true });
 writeFileSync(
   "dist/index.html",
-  `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; font-src data:; connect-src http://127.0.0.1:*; frame-src 'self' about: http://127.0.0.1:*"><title>Quil · Design workspace</title><style>${studio(".css")}</style><div id="app"></div>${script(studio(".js"))}</html>`,
+  `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; font-src data:; connect-src http://127.0.0.1:*; frame-src 'self' about: http://127.0.0.1:*"><title>Quil · Design workspace</title><style>/*${fontNotices}*/${studio(".css")}</style><div id="app"></div>${script(studio(".js"))}</html>`,
 );
 // Node hosts only. Never bundle filesystem access in the studio.
 await build({

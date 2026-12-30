@@ -4,9 +4,7 @@
   background: #f7f8fb;
   color: #141521;
   height: 100%;
-  font:
-    500 15px Inter,
-    sans-serif;
+  font: 500 15px var(--q-ui);
   letter-spacing: -0.025em;
   overflow: auto;
   scrollbar-width: none;
@@ -16,10 +14,10 @@
   min-width: 0;
 }
 .orbit[data-tool="Select"] [data-part]:hover {
-  outline: 1.6px solid #817aff;
+  outline: 1.6px solid var(--q-selection);
 }
 .orbit[data-tool="Select"] [data-part][data-chosen="true"] {
-  outline: 2px solid #6654ff;
+  outline: 2px solid var(--q-selection);
   outline-offset: 2px;
   z-index: 2;
 }
@@ -104,7 +102,7 @@
   color: #453a82;
   width: 36px;
   height: 36px;
-  font: 600 13px Inter;
+  font: 600 13px var(--q-ui);
 }
 .ocontent {
   padding: 0 36px 36px;
@@ -217,7 +215,7 @@
 }
 .osub button,
 .osub select {
-  font: 500 13px Inter;
+  font: 500 13px var(--q-ui);
   letter-spacing: -0.02em;
   border: 1px solid #e4e5ed;
   padding: 7px 11px;
@@ -331,7 +329,7 @@
   height: 40px;
 }
 .orow em {
-  font: 500 12px Inter;
+  font: 500 12px var(--q-ui);
   display: flex;
   align-items: center;
   gap: 6px;

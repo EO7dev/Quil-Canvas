@@ -854,7 +854,7 @@ export function Outlines({
               >
                 <polygon
                   fill="none"
-                  stroke="#2459ed"
+                  stroke="var(--q-selection)"
                   strokeWidth="2"
                   points={v.corners
                     .map((p) =>
