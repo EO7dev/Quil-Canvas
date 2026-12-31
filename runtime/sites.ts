@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import type { Site } from "../src/engine/runtime/instrument.ts";
 import type { Plugin } from "vite";
 type Transform = Extract<Plugin["transform"], (...args: never[]) => unknown>;
@@ -59,11 +59,51 @@ export async function mark(
 export { resolveBinding } from "../src/engine/mapping/binding.ts";
 export { rank } from "../src/engine/mapping/cascade.ts";
 export { openSources };
+type Span = Site["opening"];
+type Index = {
+  text: string;
+  revision: string;
+  sites: Site[];
+  calls: Map<string, Span[]>;
+  cost: number;
+};
+const indexes = new WeakMap<object, Map<string, Index>>();
+
 export async function originalSites(
   project: ReturnType<typeof openSources>,
   name: string,
   ordinal: number,
+  scope?: object,
 ) {
+  const entry = [...project.byPath].find(([, s]) => s.file === name);
+  if (!entry) return {};
+  const [path, source] = entry;
+  const cache = scope && (indexes.get(scope) ?? new Map<string, Index>());
+  const prior = cache?.get(path);
+  function select(index: Index) {
+    const item = index.sites[ordinal];
+    if (!item) return { site: undefined, callers: [] };
+    // Never expose mutable cache entries or reuse a transform generation.
+    const site = { ...structuredClone({ ...item, source: undefined }), source };
+    site.trace.build.generation = randomUUID();
+    return {
+      site,
+      callers: structuredClone(
+        item.component ? (index.calls.get(item.component) ?? []) : [],
+      ),
+    };
+  }
+  if (
+    cache &&
+    prior &&
+    prior.text === source.text &&
+    prior.revision === source.revision
+  ) {
+    project.check();
+    cache.delete(path);
+    cache.set(path, prior);
+    return select(prior);
+  }
   const tool = developmentPlugin(
     project,
     false,
@@ -71,22 +111,64 @@ export async function originalSites(
     false,
     true,
     marker,
+    true,
   );
   const transform = tool.plugin.transform;
-  const entry = [...project.byPath].find(([, s]) => s.file === name);
-  if (!entry || typeof transform !== "function") return {};
+  if (typeof transform !== "function") return {};
   await transform.call(
     { environment: { name: "client" } } as ThisParameterType<Transform>,
-    entry[1].text,
-    entry[0],
+    source.text,
+    path,
     { ssr: false } as Parameters<Transform>[2],
   );
-  const site = [...tool.sites.values()].sort(
+  const sites = [...tool.sites.values()].sort(
     (a, b) => a.opening.start - b.opening.start,
-  )[ordinal];
-  return {
-    site,
-    callers: site ? tool.invocationCandidates(site).map((c) => c.opening) : [],
+  );
+  const site = sites[ordinal];
+  // Styled adapters register package/environment checks on this project.
+  // Do not cache those modules, even if a particular import went unused.
+  if (
+    !scope ||
+    !cache ||
+    source.text.length > 262144 ||
+    tool.usesStyled ||
+    sites.some((s) => s.style || s.trace.build.stages.length)
+  ) {
+    return {
+      site,
+      callers: site
+        ? tool.invocationCandidates(site).map((c) => c.opening)
+        : [],
+    };
+  }
+  const calls = new Map<string, Span[]>();
+  for (const c of tool.callsFor(name)) {
+    if (c.target.file !== name) continue;
+    const list = calls.get(c.target.name) ?? [];
+    list.push(c.opening);
+    calls.set(c.target.name, list);
+  }
+  const cost =
+    source.text.length + sites.length * 256 + tool.callsFor(name).length * 64;
+  const index = {
+    text: source.text,
+    revision: source.revision,
+    sites,
+    calls,
+    cost,
   };
+  if (cost <= 2_000_000) {
+    cache.delete(path);
+    cache.set(path, index);
+    indexes.set(scope, cache);
+    let total = 0;
+    for (const item of cache.values()) total += item.cost;
+    for (const [key, item] of cache) {
+      if (cache.size <= 32 && total <= 2_000_000) break;
+      cache.delete(key);
+      total -= item.cost;
+    }
+  }
+  return select(index);
 }
 export { rawSpan } from "../src/engine/mapping/cascade.ts";

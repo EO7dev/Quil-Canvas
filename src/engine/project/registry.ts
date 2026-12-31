@@ -36,6 +36,7 @@ import { page, locationPattern } from "./analysis.ts";
 
 type Notify = (change: Version | "rescan") => void;
 type Session = {
+  analysisScope: object;
   candidate: Candidate;
   selected: boolean;
   busy: boolean;
@@ -277,6 +278,7 @@ export function createRegistry(watch = observe, dependencyRoot?: string) {
           for (const candidate of candidates)
             sessions.set(candidate.project.id, {
               candidate,
+              analysisScope: {},
               busy: false,
               selected: false,
               dirty: false,
@@ -513,6 +515,7 @@ export function createRegistry(watch = observe, dependencyRoot?: string) {
       return {
         root: s.candidate.root.path,
         workspaceRoot: s.candidate.dependencies.path,
+        analysisScope: s.analysisScope,
         projectId: current.catalog.id,
         generation: current.catalog.generation,
         get authored() { return names ??= [...current.entries.keys()]; },

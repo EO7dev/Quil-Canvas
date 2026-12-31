@@ -9,7 +9,7 @@ import type {
 } from "../../../contracts/Quil-Engine-Contract";
 import type { Evidence } from "../inspection/browser.ts";
 import type { Site } from "../runtime/instrument.ts";
-import { cascade } from "./cascade.ts";
+import { cascade, type CascadeOptions } from "./cascade.ts";
 import { appearance } from "../commands/appearance.mjs";
 import { refuse } from "./result.ts";
 export const version = ({ file, revision }: Source): Version => ({
@@ -31,6 +31,7 @@ export function resolveBinding(
   data: Evidence,
   site: Site | undefined,
   sources: readonly Source[],
+  options?: CascadeOptions,
 ): Binding {
   if (!site || site.tag !== data.tag)
     refuse(
@@ -64,7 +65,7 @@ export function resolveBinding(
       span: { start, end: exact?start+value.length:site.literal.end },
       affected: data.repeated,
     };
-  } else match = cascade(data, property, sources);
+  } else match = cascade(data, property, sources, options);
   if (!match.affected.includes(data.instance))
     return refuse("STALE_TARGET", "Selected instance disappeared.");
   if (scope === "instance" && match.affected.length > 1) return requireShared();

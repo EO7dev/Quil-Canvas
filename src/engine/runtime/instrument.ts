@@ -37,6 +37,7 @@ function instrument(
   callers: Callers | undefined,
   adapter: ReturnType<typeof styleIndex> | undefined,
   marker: ((source: Source, opening: number) => Site["id"]) | undefined,
+  readOnly: boolean,
   chain: {
     record: Chain;
     resolve?: (span: Span, component: string | null) => Span[];
@@ -47,13 +48,13 @@ function instrument(
     sourceType: "module",
     plugins: ["jsx", ...(file.match(/\.tsx?$/) ? ["typescript" as const] : [])],
   });
-  const code = new MagicString(input);
+  const code = readOnly ? undefined : new MagicString(input);
   const bom = text === input ? 0 : 1;
   const collected: Site[] = [];
   const styled = chain.record.stages.length
     ? undefined
     : adapter?.collect(source, ast);
-  if (!chain.record.stages.length)
+  if (code && !chain.record.stages.length)
     callers?.collect(source, ast, code, bom, styled);
   // Collect lexical candidates only. Rendering a component never proves
   // which call site supplied its props. Never forward metadata through props.
@@ -75,7 +76,7 @@ function instrument(
   traverse(ast, (node, parents) => {
     if (node.type !== "JSXElement") return;
     const opening = node.openingElement;
-    if(marker && !chain.record.stages.length && !chain.resolve &&
+    if(code && marker && !chain.record.stages.length && !chain.resolve &&
        (opening.name.type==="JSXMemberExpression"||opening.name.type==="JSXIdentifier"&&/^[A-Z]/.test(opening.name.name))){
       traceProps(code,opening,marker(source,opening.start!),bom);
     }
@@ -137,7 +138,7 @@ function instrument(
       ...(child?.type==="JSXText"?{literalValue:child.value}:{}),
       opening: { start: opening.start!, end: opening.end! },
     });
-    code.appendLeft(
+    code?.appendLeft(
       opening.end! +
         (chain.resolve
           ? ranges[ranges.length - 1].start - element.start
@@ -148,6 +149,7 @@ function instrument(
   });
   for (const site of collected) sites.set(site.id, site);
   calls.set(file, candidates);
+  if (!code) return;
   return {
     code: code.toString(),
     map: code.generateMap({ hires: true, source: file, includeContent: true }),
@@ -168,6 +170,7 @@ export function developmentPlugin(
   react = false,
   cssInJs = false,
   marker?: (source: Source, opening: number) => Site["id"],
+  readOnly = false,
 ) {
   const adapter = cssInJs ? styleIndex(project) : undefined;
   const callers = react ? callerIndex(project) : undefined;
@@ -244,6 +247,7 @@ export function developmentPlugin(
           callers,
           adapter,
           marker,
+          readOnly,
           chain,
         );
       } catch (error) {
@@ -263,6 +267,8 @@ export function developmentPlugin(
     sites,
     nonce,
     invocationCandidates,
+    get usesStyled() { return adapter?.usesStyled; },
+    callsFor: (file: string) => calls.get(file) ?? [],
     trackTransform: traces.trackTransform,
     traceFor: traces.inspect,
     clear() {

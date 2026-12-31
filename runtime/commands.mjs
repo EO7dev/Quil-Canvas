@@ -631,7 +631,7 @@ export function commandSession({
   function bind(lease, proof, plan, operation) {
     let parent = null;
     if (proof.parent) {
-      const path = lease.authored.find(
+      const path = lease.pathFor ? lease.pathFor(proof.parent.file) : lease.authored.find(
         (name) => lease.resolve(name).file === proof.parent.file,
       );
       if (!path) fail("STALE_TARGET");
@@ -641,7 +641,7 @@ export function commandSession({
       parent = {
         path,
         siteBefore: proof.parent.site,
-        siteAfter: remapVisualSite(source, proof.parent.site, after),
+        siteAfter: remapVisualSite(source, proof.parent.site, after, lease.analysisScope),
       };
     }
     let page;
@@ -727,6 +727,7 @@ export function commandSession({
     }
   }
   function release(operation) {
+    operation.gesture = undefined;
     changes.release(operation.command);
     if (active === operation) active = undefined;
   }
@@ -937,14 +938,18 @@ export function commandSession({
       );
       operation.workspace.outstanding = operation.command;
     }
+    // A local preview can render before its host update is acknowledged.
+    // Preserve the requested value for recovery only. Never advance the
+    // acknowledged sequence, source plan or history on a rejected update.
+    const desired = operation.requestedValue ?? operation.value;
     operation.result =
       clean && operation.cancelled
         ? { state: "unchanged", command: operation.command, reason: "cancel" }
         : {
             state: "rejected",
             command: operation.command,
-            ...(appearance.validCommandValue(operation.property??"padding",operation.value)
-              ? { value: operation.value }
+            ...(appearance.validCommandValue(operation.property??"padding",desired)
+              ? { value: desired }
               : {}),
             error: fault(
               clean ? error : { reason: "RESET_FAILED" },
@@ -1187,6 +1192,7 @@ export function commandSession({
     )
       fail("STALE_TARGET");
     if (input.sequence === operation.sequence) return result(operation);
+    operation.requestedValue = input.value;
     const lease = await changes.refreshedLease();
     if ((lease.generation ?? lease.catalog.generation) !== operation.generation)
       fail("STALE_REVISION");
@@ -1196,6 +1202,7 @@ export function commandSession({
     const plan = visualSourcePlan(
       lease,
       sourceInput(operation.proof, operation.property, input.value),
+      operation.gesture ??= {},
     ).get(operation.scope);
     if (
       !plan ||
@@ -1222,6 +1229,7 @@ export function commandSession({
     assertLive(operation);
     operation.sequence = input.sequence;
     operation.value = input.value;
+    operation.requestedValue = undefined;
     operation.updates.set(input.sequence, input.value);
     operation.plan = plan;
     operation.sourcePreview = previewText(plan);
@@ -1803,7 +1811,7 @@ export function commandSession({
     )
       fail("UNVERIFIED");
     const deps = await dependencies(lease, data.dependencies);
-    const path = lease.authored.find(
+    const path = lease.pathFor ? lease.pathFor(proof.target.file) : lease.authored.find(
       (name) => lease.resolve(name).file === proof.target.file,
     );
     if (!path || lease.resolve(path).revision !== proof.target.revision)

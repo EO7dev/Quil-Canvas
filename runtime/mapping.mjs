@@ -5,7 +5,6 @@ import { z } from "zod";
 import {
   openSources,
   originalSites,
-  rank,
   resolveBinding,
 } from "../dist/sites.mjs";
 import { hash } from "../src/engine/project/disk.ts";
@@ -108,8 +107,8 @@ export function mappingSession(now = Date.now) {
     const { data, loaded, activation } = proof;
     const fingerprint = hash(
       JSON.stringify([
-        lease.catalog.id,
-        lease.catalog.generation,
+        lease.projectId ?? lease.catalog.id,
+        lease.generation ?? lease.catalog.generation,
         session,
         property,
         proof,
@@ -184,6 +183,7 @@ export function mappingSession(now = Date.now) {
         project,
         files[0],
         proof.ordinal,
+        lease.analysisScope,
       );
       if (!site || site.id !== data.site)
         refuse("UNMAPPED", "The marker does not match this source revision.");
@@ -207,7 +207,7 @@ export function mappingSession(now = Date.now) {
         const c = compiledOwner(
           proof.compiled,
           site.source,
-          locate(site.source, site.id),
+          locate(site.source, site.id, lease.analysisScope),
           project.sources,
           data.computed.width,
         );
@@ -221,6 +221,7 @@ export function mappingSession(now = Date.now) {
           })),
         };
       }
+      let cssWinner;
       const binding =
         generated ??
         resolveBinding(
@@ -230,6 +231,7 @@ export function mappingSession(now = Date.now) {
           data,
           site,
           project.sources,
+          { scope: lease.analysisScope, winner: w => { cssWinner = w; } },
         );
       const winner = generated
         ? {
@@ -238,7 +240,7 @@ export function mappingSession(now = Date.now) {
           }
         : property === "text"
           ? null
-          : rank(data, property, project.sources).owner(data.instance);
+          : cssWinner;
       project.check();
       const affected = generated
           ? generated.syntax === "tailwind"

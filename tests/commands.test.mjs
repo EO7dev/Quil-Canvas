@@ -838,7 +838,11 @@ test("same-value pin/native/source substitutions are refused without writes; rep
       sequence: 1,
       value: 24,
     });
-    if (phase === "update") assert.equal(update.state, "rejected");
+    if (phase === "update") {
+      assert.equal(update.state, "rejected");
+      assert.equal(update.value, 24);
+      assert.equal((await f.request({action:"status", command:b.command})).value,24);
+    }
     else {
       f.hooks.wrongFinishInstance = true;
       assert.equal(
