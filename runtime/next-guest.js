@@ -76,6 +76,13 @@ const previewDriver = {
   failed: () => !!document.querySelector("#__next_error__"),
   modules: nextModules,
   styles: () => [],
+  globalOwner(rule, item, revision) {
+    const marker=rule.style.getPropertyValue("--quil-global-rule-proof").trim();
+    const record=records.get(item.owner);
+    return record?.revision===revision && record.nextGlobals?.some(entry=>
+      entry.token===marker&&entry.scope===item.scope&&entry.names.includes(item.name)) === true &&
+      !rule.style.getPropertyPriority("--quil-global-rule-proof");
+  },
   ruleOwner(rule, modules) {
     const item = modules.find(([, m]) => m.nextCss && m.rules?.includes(rule));
     return item && [item[0], {...item[1], local:item[1].nextCss[item[1].rules.indexOf(rule)].local}];

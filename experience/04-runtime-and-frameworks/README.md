@@ -17,3 +17,5 @@ Capture the authored dev script, approved config, route, viewport, property and 
 [scripts/m07-compact.mjs](../../scripts/m07-compact.mjs) · [tests/next-config-preview.mjs](../../tests/next-config-preview.mjs) · [tests/next-render-readiness.mjs](../../tests/next-render-readiness.mjs)
 
 [Separate startup, compilation and proof](../playbooks/framework.md) · [Task index](../MEMORY.md)
+
+- [E031 · The imported theme and the opaque font were different problems](../experiences/E031-imported-global-owner.md): source map identity and inaccessible cascade coverage are separate.

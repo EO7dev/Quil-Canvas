@@ -38,3 +38,5 @@ The separate font-readiness test did not establish fixes for the two compact aud
 Related accounts · [E027](../experiences/E027-next-retries.md) · [E028](../experiences/E028-undo-without-reselection.md)
 
 Further reading · [runtime-and-frameworks](../04-runtime-and-frameworks/README.md) · [user-experience](../06-user-experience/README.md)
+
+Follow-up: [E033](E033-settled-global-render.md) verifies a bounded Globals transition/held-font path and keeps a durable save separate from the compiler's new mounted generation.

@@ -6,7 +6,7 @@ import {
   Play,
   PenTool,
   Settings2,
-  Sparkles,
+  Sparkles, Palette,
   Undo2,
   Redo2,
   MousePointer2,
@@ -59,7 +59,7 @@ export function Top({
   status,
   settings,
   projects,
-  agent,
+  agent, globals,
   connected = false,
   offline = false,
   locked = false,
@@ -73,6 +73,7 @@ export function Top({
   settings: () => void;
   projects: () => void;
   agent: () => void;
+  globals?:()=>void;
   connected?: boolean;
   offline?: boolean;
   locked?: boolean;
@@ -124,6 +125,7 @@ export function Top({
           <span />
           {offline ? "Unavailable" : connected ? "Connected" : "Demo"}
         </span>
+        {globals&&<button aria-label="Globals" title="Globals" disabled={locked} onClick={globals}><Palette/><span className="qglobalname">Globals</span></button>}
         <button className="qagent" onClick={agent}>
           <Sparkles />
           Agent

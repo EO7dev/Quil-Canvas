@@ -422,6 +422,24 @@ export function supervisor(
   }
   return {
     handle,
+    // Private IPC only after the local writer has a durable receipt. Vite's
+    // watcher can coalesce rapid rename/link cycles; request its normal
+    // change path explicitly rather than guessing that a frame is current.
+    async sourceChanged(session,files){
+      const a=active;
+      if(!a||a.info.session!==session||a.info.project!==selected()||!a.info.owned||!validateConfiguration(a))return false;
+      if(a.lease?.catalog.framework!=="react-vite")return true; // Next owns its generation barrier.
+      if(!a.child?.connected)return false;
+      const request=randomUUID();
+      return new Promise(resolve=>{
+        const finish=ok=>{clearTimeout(timer);a.child.off("message",receive);a.child.off("exit",exited);resolve(ok&&active===a&&a.info.session===session);};
+        const receive=message=>{if(message?.sourceSync===request)finish(message.ok===true)};
+        const exited=()=>finish(false);
+        const timer=setTimeout(()=>finish(false),3000);
+        a.child.on("message",receive);a.child.once("exit",exited);
+        a.child.send({type:"quil-source-sync",session,request,files},error=>{if(error)finish(false)});
+      });
+    },
     // Read-only access must not contend with a slow external health probe.
     snapshot(project) {
       if (

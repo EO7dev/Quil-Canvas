@@ -17,3 +17,5 @@ In a new writer, inject a competing rename after validation and kill the process
 [docs/M09-Verification.md](../../docs/M09-Verification.md) · [tests/coordination.mjs](../../tests/coordination.mjs) · [docs/M10-Verification.md](../../docs/M10-Verification.md)
 
 [Diagnose a missing undo or a lost reply](../playbooks/recovery.md) · [Task index](../MEMORY.md)
+
+- [E032 · A batch needed the same honesty as a one-file write](../experiences/E032-group-capture-recovery.md): exclusive grouped publication and dead-writer claims.

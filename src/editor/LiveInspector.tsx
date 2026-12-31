@@ -643,6 +643,7 @@ function Source({ instance, map }: { instance: string; map: Mapper }) {
   );
 }
 export function Inspector({
+  globals,
   hybrid,
   visual,
   saving,
@@ -658,6 +659,7 @@ export function Inspector({
   interaction: PreviewInteraction;
   padding: LivePaddingController;
   map: Mapper;
+  globals?:()=>void;
   hybrid?: React.ReactNode;
   value: Observation | null;
   lost: boolean;
@@ -697,6 +699,7 @@ export function Inspector({
               padding={padding}
             />
           )}
+          {globals&&<button disabled={saving} onClick={globals}>Compare in Globals</button>}
           {hybrid}
           <Source
             key={"source" + value.target.instance}

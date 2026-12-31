@@ -596,3 +596,22 @@ test("real Studio MessagePort plays selected Motion in isolation and commits a r
   );
   assert.match(await source("main.jsx"), /scale:1.2/);
 });
+
+test("rapid component history changes keep the mounted Vite module and source in agreement",async t=>{
+  const {root,write}=await fixture(t);
+  const initial='import React from "react";import {createRoot} from "react-dom/client";import {ArrowRight} from "lucide-react";createRoot(document.getElementById("root")).render(<button><ArrowRight size={24}/></button>)';
+  await write("main.jsx",initial);
+  const {page,frame,launch}=await studio(t,root);const {rpc}=await connect(page,launch);
+  const scan=ok(await rpc({op:"scan"})),icon=scan.rows.find(x=>x.kind==="icon");
+  const plan=ok(await rpc({op:"plan",version:scan.version,edit:{id:icon.id,scope:"site",action:"swap",value:"Check"}}));
+  let result=ok(await rpc({op:"commit",token:plan.token,confirm:true}));
+  const read=()=>readFile(join(root,"main.jsx"),"utf8");
+  const changed=await read();assert.match(changed,/<Check size=\{24\}/);
+  await frame.locator("button svg.lucide-check").waitFor();
+  for(let i=0;i<6;i++){
+    result=ok(await rpc({op:"undo",token:result.undo,confirm:true}));assert.equal(await read(),initial);
+    await frame.locator("button svg.lucide-arrow-right").waitFor();
+    result=ok(await rpc({op:"redo",token:result.redo,confirm:true}));assert.equal(await read(),changed);
+    await frame.locator("button svg.lucide-check").waitFor();
+  }
+});

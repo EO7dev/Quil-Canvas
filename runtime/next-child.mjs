@@ -16,7 +16,7 @@ import { join, dirname } from "node:path";
 import { hash, safe } from "../src/engine/project/disk.ts";
 import { mark } from "../dist/sites.mjs";
 import { previewModule } from "./preview-module.mjs";
-import { markNextCss } from "./next-css.mjs";
+import { markNextCss, markNextGlobals } from "./next-css.mjs";
 import { nextAssets } from "./next-assets.mjs";
 import { nextSource } from "./next-source.mjs";
 import { nextBuildBarrier } from "./next-build.mjs";
@@ -157,11 +157,13 @@ process.once(
               { ssr: false },
             );
             const css = name.endsWith(".module.css") ? markNextCss(text) : null;
-            const code = css?.code ?? marked?.code ?? text;
+            const globals = name.endsWith(".css") && !name.endsWith(".module.css") ? markNextGlobals(text) : null;
+            const code = css?.code ?? globals?.code ?? marked?.code ?? text;
             const sites = [
               ...code.matchAll(/data-quil-site="([a-f0-9-]{36})"/g),
             ].map((m) => m[1]);
             if (css) registry.set(file, { css: true, moduleCss: true, nextCss: css.entries, revision: hash(text), output: hash(code) });
+            else if (globals) registry.set(file, {css:true,nextGlobals:globals.entries,revision:hash(text),output:hash(code)});
             else if (sites.length)
               registry.set(file, {
                 sites,

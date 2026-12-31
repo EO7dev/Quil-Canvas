@@ -47,6 +47,8 @@ import type { LivePaddingController } from "./useLivePadding";
 
 type Link = ReturnType<typeof connectFrame>;
 export interface BoardEditor {
+  globals?:()=>void;
+  globalBoard?: (link:Link,board:Board,ready:boolean)=>void;
   current: Link | null;
   activeRoute?: string;
   acknowledgement: ReactNode;
@@ -150,6 +152,7 @@ function BoardFrame({
     "State unavailable",
   ].includes(status);
   function retire() {
+    if (bridge.current) latest.current.globalBoard?.(bridge.current,board,false);
     if (bridge.current) latest.current.release(bridge.current);
     bridge.current?.dispose();
     bridge.current = null;
@@ -198,6 +201,7 @@ function BoardFrame({
     if (previous && scenario) return refuse("State unavailable");
     if (!el.contentWindow) return refuse("No response");
     if (previous) {
+      latest.current.globalBoard?.(previous,board,false);
       previous.dispose();
       deadline.current = Date.now() + 20000;
       setStatus("Updating");
@@ -224,6 +228,7 @@ function BoardFrame({
         }
         instance = next.routeInstance;
         if (next.state !== "live") {
+          latest.current.globalBoard?.(active,board,false);
           if (!Number.isFinite(deadline.current))
             deadline.current = Date.now() + 12000;
           setStatus(next.state === "rebuilding" ? "Updating" : "Loading");
@@ -231,6 +236,7 @@ function BoardFrame({
         }
         if (!scenario) {
           deadline.current = Infinity;
+          latest.current.globalBoard?.(active,board,true);
           setStatus("Live");
           return;
         }
@@ -754,7 +760,7 @@ export function Artboards({
         }}
       >
         <div className="quil qlive">
-          <Top
+          <Top globals={editor.globals}
             code={{
               api, session: server.session,
               route: (path, state, version) => {

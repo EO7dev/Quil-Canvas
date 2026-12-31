@@ -271,8 +271,14 @@ test("plan authority expires, cancellation consumes a ticket and lost save ackno
     },
     outcome: async () => receipt,
   };
+  let notifications=0;
   const request = componentSession(() => time),
-    call = (q, s = "one") => request(s, q, changes, () => true);
+    call = (q, s = "one") => request(s, q, changes, () => true, async files=>{
+      notifications++;
+      assert.deepEqual(files,[{path:"view.jsx",revision:hash(text)}]);
+      // Compiler notification cannot convert known persistence to a failure.
+      return false;
+    });
   const view = await call({ op: "scan" });
   assert.ok(!JSON.stringify(view).includes("do not send"));
   const plan = () =>
@@ -304,6 +310,8 @@ test("plan authority expires, cancellation consumes a ticket and lost save ackno
   assert.equal(done.render, "unverified");
   assert.deepEqual(await commit(third), done);
   assert.equal(attempts, 1);
+  assert.equal(notifications,1);
+  assert.equal(done.refreshRequired,true);
   await assert.rejects(call({ op: "status", token: third.token }, "two"));
 });
 test("layout and presence pair by logical key, reject cross-role or ambiguous snapshots, order overlapping tracks", () => {
@@ -466,4 +474,71 @@ test("dead writer after first rename recovers the whole group and refuses third-
   assert.throws(() => log.recover(), /RECOVERY_REQUIRED/);
   assert.equal(fs.readFileSync(path("b.css"), "utf8"), "external");
   assert.equal(log.busy(), true);
+});
+
+test("group publication never overwrites an external save arriving at capture or install", async t=>{
+  const fs=await import("node:fs");
+  const {tmpdir}=await import("node:os");
+  const {join}=await import("node:path");
+  const {spawnSync}=await import("node:child_process");
+  const root=fs.mkdtempSync(join(tmpdir(),"quil-group-race-"));
+  t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+  for(const race of ["capture","install"]){
+    const dir=join(root,race);fs.mkdirSync(dir);
+    const result=spawnSync(process.execPath,["--input-type=module","-e",`
+      import fs from "node:fs";import {syncBuiltinESMExports} from "node:module";
+      import assert from "node:assert/strict";import {join} from "node:path";
+      import {commit} from "./runtime/file-group.mjs";
+      const dir=${JSON.stringify(dir)},race=${JSON.stringify(race)},file=join(dir,"a.css");
+      fs.writeFileSync(file,"original");
+      const rename=fs.renameSync,link=fs.linkSync;
+      let fired=false;
+      fs.renameSync=(a,b)=>{if(!fired&&race==="capture"&&a===file){fired=true;fs.writeFileSync(file,"external");}return rename(a,b)};
+      fs.linkSync=(a,b)=>{if(!fired&&race==="install"&&b===file&&a.endsWith("candidate")){fired=true;fs.writeFileSync(file,"external",{flag:"wx"});}return link(a,b)};
+      syncBuiltinESMExports();
+      const read=()=>new Map([["a.css",fs.readFileSync(file)]]);
+      assert.throws(()=>commit(dir,new Map([["a.css",Buffer.from("original")]]),new Map([["a.css",Buffer.from("candidate")]]),()=>true,read),race==="capture"?/Source changed/:/Rollback conflict/);
+      assert.equal(fired,true);assert.equal(fs.readFileSync(file,"utf8"),"external");
+      if(race==="install"){
+        const [folder]=fs.readdirSync(dir).filter(n=>n.startsWith(".quil-group-"));
+        assert.equal(fs.readFileSync(join(dir,folder,"prior"),"utf8"),"original");
+      }
+    `],{encoding:"utf8"});
+    assert.equal(result.status,0,result.stderr);
+  }
+});
+
+test("group journal recovers dead writer between capture and install and after exclusive link",async t=>{
+  const fs=await import("node:fs");const {tmpdir}=await import("node:os");const {join}=await import("node:path");
+  const {spawnSync}=await import("node:child_process");const {journal}=await import("../runtime/recovery.mjs");
+  const base=fs.mkdtempSync(join(tmpdir(),"quil-group-claim-"));
+  t.after(()=>fs.rmSync(base,{recursive:true,force:true}));
+  for(const phase of ["capture","linked","uncertain"]){
+    const root=join(base,phase),state=join(base,phase+"-state");fs.mkdirSync(root);
+    for(const p of ["a.css","b.css"])fs.writeFileSync(join(root,p),"old");
+    const child=spawnSync(process.execPath,["--input-type=module","-e",`
+      import fs from "node:fs";import {syncBuiltinESMExports} from "node:module";import {join} from "node:path";import {journal} from "./runtime/recovery.mjs";
+      const root=${JSON.stringify(root)},state=${JSON.stringify(state)},phase=${JSON.stringify(phase)},file=join(root,"a.css");
+      const read=()=>new Map(["a.css","b.css"].map(p=>[p,fs.readFileSync(join(root,p))]));
+      const rename=fs.renameSync,link=fs.linkSync;
+      fs.renameSync=(a,b)=>{const r=rename(a,b);if(phase==="capture"&&a===file&&b.endsWith("/prior"))process.exit(77);return r};
+      fs.linkSync=(a,b)=>{if(b===file&&a.endsWith("/candidate")&&phase==="uncertain")process.exit(77);const r=link(a,b);if(b===file&&a.endsWith("/candidate")&&phase==="linked")process.exit(77);return r};
+      syncBuiltinESMExports();
+      journal(root,state).batch(crypto.randomUUID(),read(),new Map(["a.css","b.css"].map(p=>[p,Buffer.from("new")])),()=>true,read);
+    `],{encoding:"utf8"});
+    assert.equal(child.status,77,child.stderr);
+    const log=journal(root,state);
+    if(phase==="uncertain"){
+      assert.throws(()=>log.recover(),/RECOVERY_REQUIRED/);
+      assert.equal(fs.existsSync(join(root,"a.css")),false);
+      const claim=fs.readdirSync(root).find(p=>p.startsWith(".quil-group-"));
+      assert.equal(fs.readFileSync(join(root,claim,"prior"),"utf8"),"old");
+      assert.equal(log.busy(),true);
+    }else{
+      assert.equal(log.recover().outcome,"unchanged");
+      for(const p of ["a.css","b.css"])assert.equal(fs.readFileSync(join(root,p),"utf8"),"old");
+      assert.equal(log.busy(),false);
+      assert.equal(fs.readdirSync(root).some(p=>p.startsWith(".quil-group-")),false);
+    }
+  }
 });

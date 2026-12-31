@@ -44,3 +44,5 @@ Only tested transform/utility/CSS-in-JS profiles were established. General arbit
 Related accounts · [E002](../experiences/E002-the-right-number-was-not-proof-of-the-right-owner.md) · [E012](../experiences/E012-199-failures-were-two-architectural-problems.md)
 
 Further reading · [code-native-editing](../03-code-native-editing/README.md)
+
+Follow-up: [E031](E031-imported-global-owner.md) separates an exact imported CSS compiler mapping from opacity elsewhere in the rendered cascade.

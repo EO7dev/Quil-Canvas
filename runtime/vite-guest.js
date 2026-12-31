@@ -11,6 +11,16 @@ const previewDriver = {
       (el) => settings.styles[el.getAttribute("data-vite-dev-id")] === file,
     );
   },
+  globalOwner(rule,item,revision) {
+    const records=globalThis.__quilLoaded;
+    if(!records)return false;
+    for(const [owner,record] of records){
+      if(!record.css||record.moduleCss||record.style!==rule.parentStyleSheet?.ownerNode||record.text!==record.style?.textContent)continue;
+      if(owner===item.owner&&record.revision===revision&&record.direct)return true;
+      if(record.globals?.some(e=>e.owner===item.owner&&e.revision===revision&&e.scope===item.scope&&e.name===item.name))return true;
+    }
+    return false;
+  },
   subscribe({ failed, before, after }) {
     hot.on("vite:error", failed);
     hot.on("vite:ws:disconnect", failed);

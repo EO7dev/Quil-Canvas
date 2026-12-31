@@ -28,7 +28,7 @@ async function port() {
   return p;
 }
 test(
-  "TLS database, real Auth.js, original fonts, protected edit and undo",
+  process.env.QUIL_GLOBALS_AUTH_ONLY === "1" ? "Globals · real Auth.js and TLS PostgreSQL, private route preview, save and undo" : "TLS database, real Auth.js, original fonts, protected edit and undo",
   { timeout: 420000 },
   async (t) => {
     const src = resolve(process.env.QUIL_DASHBOARD),
@@ -193,6 +193,46 @@ test(
           textWidth: range.getBoundingClientRect().width,
         };
       });
+    }
+    if(process.env.QUIL_GLOBALS_AUTH_ONLY==="1") {
+      // Separate Globals-only acceptance lane. Use real app authentication and
+      // database state; stub network fonts only in this disposable copy. This
+      // does not replace the original font and native-app comparison lane.
+      await writeFile(join(app,"app/ui/fonts.ts"),'export const inter={className:""},lusitana={className:""};');
+      const cssFile=join(app,"app/ui/globals-test.css");
+      const css=":root{--quil-test-brand:#635bff}.globals-control{color:var(--quil-test-brand)}.globals-protected{color:#008800}";
+      await writeFile(cssFile,css);
+      const layout=join(app,"app/layout.tsx");
+      await writeFile(layout,'import "@/app/ui/globals-test.css";\n'+await readFile(layout,"utf8"));
+      const privatePage=join(app,"app/dashboard/invoices/[id]/edit/page.tsx");
+      await writeFile(privatePage,(await readFile(privatePage,"utf8")).replace("<main>",'<main><p className="globals-control">Shared style</p><p className="globals-protected">Protected style</p>'));
+      await writeFile(join(app,"quil.next.json"),JSON.stringify({allowProxy:true,ephemeralAuthSecret:true}));
+      const {page,live,frame,click,button,launch}=await studio({after:fn=>cleanup.push(fn)},app,{nextServices:nextServices({postgres:serviceUrl})});
+      page.setDefaultTimeout(60000);
+      await launch();
+      const path=live.getByLabel("Local route");await path.fill(route);await path.press("Enter");
+      await frame.locator("#email").waitFor();assert.equal(await frame.locator(".globals-control").count(),0);
+      await frame.locator("#email").fill(email);await frame.locator("#password").fill("incorrect-password");await frame.getByRole("button",{name:/Log in/}).click();await frame.getByText(/Invalid credentials/i).waitFor();
+      await frame.locator("#email").fill(email);await frame.locator("#password").fill(login);await frame.getByRole("button",{name:/Log in/}).click();
+      await frame.getByRole("button",{name:"Sign Out"}).waitFor();await path.fill(route);await path.press("Enter");await frame.locator(label).waitFor();assert.equal(await frame.locator("#amount").inputValue(),"12");
+      const colours=()=>frame.locator(".globals-control,.globals-protected").evaluateAll(els=>els.map(el=>getComputedStyle(el).color));
+      assert.deepEqual(await colours(),["rgb(99, 91, 255)","rgb(0, 136, 0)"]);
+      let posts=0;const host=await frame.locator(label).evaluate(()=>location.origin);
+      page.on("request",r=>{if(r.url().startsWith(host+"/")&&r.method()==="POST"&&r.headers()["next-action"])posts++;});
+      await button("Edit").click();await button("Globals").click();
+      const panel=page.getByRole("dialog",{name:"Globals"});
+      await panel.getByRole("searchbox").fill("--quil-test-brand");
+      await panel.getByRole("button").filter({hasText:"--quil-test-brand"}).filter({hasText:":root"}).first().click();
+      await panel.getByLabel(":root --quil-test-brand").fill("#a499ff");await panel.getByRole("button",{name:"Preview changes"}).click();
+      await panel.getByText(/nodes changed/).waitFor();assert.deepEqual(await colours(),["rgb(164, 153, 255)","rgb(0, 136, 0)"]);assert.equal(await readFile(cssFile,"utf8"),css);
+      await panel.getByRole("button",{name:"Apply globals"}).click();await panel.getByText(/Saved ·/).waitFor();
+      console.log("Authenticated Globals receipt",await panel.getByRole("status").innerText());
+      assert.equal(await readFile(cssFile,"utf8"),css.replace("#635bff","#a499ff"));
+      const fresh=await page.context().browser().newPage();cleanup.push(()=>fresh.close());await fresh.goto(host+route);await fresh.locator("#email").waitFor();assert.equal(await fresh.locator(".globals-control").count(),0);
+      await fresh.goto(host+"/login?callbackUrl="+encodeURIComponent(route));await fresh.locator("#email").fill(email);await fresh.locator("#password").fill(login);await fresh.getByRole("button",{name:/Log in/}).click();await fresh.getByRole("button",{name:"Sign Out"}).waitFor();await fresh.goto(host+route);await fresh.locator(label).waitFor();assert.equal(await fresh.locator(".globals-control").evaluate(el=>getComputedStyle(el).color),"rgb(164, 153, 255)");
+      await panel.getByRole("button",{name:"Undo global"}).click();await panel.getByText(/Undone ·/).waitFor();assert.equal(await readFile(cssFile,"utf8"),css);
+      await fresh.reload();await fresh.locator(".globals-control").waitFor();assert.equal(await fresh.locator(".globals-control").evaluate(el=>getComputedStyle(el).color),"rgb(99, 91, 255)");
+      assert.equal(await rows(),original);assert.equal(posts,0);return;
     }
     if (process.env.QUIL_ISOLATED_REVIEW === "1") {
       const { visualReview } = await import("../scripts/visual-review.mjs");

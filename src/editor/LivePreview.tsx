@@ -1,3 +1,4 @@
+import { Globals,type GlobalHistory,type GlobalBoard } from "./Globals";
 import { PlaybackControls } from "./PlaybackControls";
 import { mountedPath } from "../engine/runtime/mounted";
 import { NextRoute } from "./NextRoute";
@@ -47,6 +48,10 @@ export function LivePreview({
 }) {
   const dialog = useRef<HTMLDialogElement>(null),
     frame = useRef<HTMLIFrameElement>(null);
+  const globalHistory=useRef<GlobalHistory>({});
+  const globalHistorySession=useRef(server.session);
+  if(globalHistorySession.current!==server.session){globalHistorySession.current=server.session;globalHistory.current={};}
+  const globalBoards=useRef(new Map<string,GlobalBoard>());
   const [workspaceSheet, showSheet] = useState("");
   const [boards, setBoards] = useState(false);
   type Link=ReturnType<typeof connectFrame>;
@@ -623,7 +628,7 @@ export function LivePreview({
   }
   const scales=<><option value="fit">Fit · {Math.round(zoom*100)}%</option>{[0.25,0.5,0.75,1,1.25,1.5,2].map(z=><option key={z} value={z}>{z*100}%</option>)}</>;
   const panel=editing ? (
-          <Inspector key={boards?boardSelection.intent?.document:"primary"}
+          <Inspector globals={api.components && server.owned && server.instrumented && !padding.visible ? ()=>showSheet("Selection globals"):undefined} key={boards?boardSelection.intent?.document:"primary"}
             hybrid={api.hybrid && selection.observation && !selection.observation.context.scenario && status==="Live" ?
               <HybridDraft key={server.session+selection.observation.target.instance}
                 apply={api.hybridApply && server.owned && server.instrumented && catalog.framework==="react-vite"
@@ -666,7 +671,23 @@ export function LivePreview({
     if (document.activeElement === document.body || document.activeElement?.classList.contains("boards"))
       undoButton.current?.focus({preventScroll:true});
   }, [boards, historyBlocked, padding.result]);
+  const boardId=(board:Board)=>JSON.stringify([board.route,board.width,board.scenario?.id??null,board.scenario?.version??null]);
+  const globalBoard=(link:Link, board:Board):GlobalBoard=>({link,key:boardId(board),label:board.route+" · "+board.width+"px"+(board.scenario?" · "+board.scenario.label:"")});
+  function selectedGlobalBoard():GlobalBoard|null {
+    if(boardMode.current) {const active=activeBoard.current;return active?globalBoard(active.link,active.board):null;}
+    return bridge.current?globalBoard(bridge.current,{route:lastRoute.current,width:viewportWidth}):null;
+  }
+  function availableGlobalBoards(){
+    if(!boardMode.current){const selected=selectedGlobalBoard();return selected?[selected]:[];}
+    return [...globalBoards.current.values()].filter(b=>!b.link.expired()).sort((a,b)=>a.key.localeCompare(b.key));
+  }
   const boardEditor:BoardEditor={
+    globalBoard(link,board,ready){
+      const key=boardId(board);
+      if(ready&&!board.scenario)globalBoards.current.set(key,globalBoard(link,board));
+      else if(globalBoards.current.get(key)?.link===link)globalBoards.current.delete(key);
+    },
+    globals:api.components&&server.owned&&server.instrumented&&!padding.visible?()=>showSheet("Globals"):undefined,
     canDraft:!!api.hybrid&&!!selection.observation&&!selection.observation.context.scenario, acknowledgement, activeRoute:activeBoard.current?.board.route,
     selectAncestor:id=>void inspect("select",id),
     current:activeBoard.current?.link??null,selection:boardSelection,padding,
@@ -766,11 +787,11 @@ export function LivePreview({
         />
       )}
       <div className="quil qpreviewtop">
-        <Top code={boards?undefined:{api,session:server.session}} name={catalog.label} preview connected offline={status==="Unavailable"} status={boards?null:acknowledgement}
+        <Top globals={server.owned && server.instrumented && api.components && !padding.visible?()=>showSheet("Globals"):undefined} code={boards?undefined:{api,session:server.session}} name={catalog.label} preview connected offline={status==="Unavailable"} status={boards?null:acknowledgement}
           locked={!server.instrumented || locked || status !== "Live" || stale}
           projects={()=>showSheet("Projects")} settings={()=>showSheet("Preview settings")} agent={()=>showSheet("Agent")}
           change={preview=>{if(!preview){padding.invalidateHistoryTarget();boardMode.current=true;setBoards(true)}}}/>
-        {workspaceSheet==="Agent" && api.agentWorkspace ? <Agents
+        {(workspaceSheet==="Globals"||workspaceSheet==="Selection globals")?<Globals observed={workspaceSheet==="Selection globals"} historyLocked={locked||status!=="Live"} key={server.session} api={api} session={server.session} target={targetLink} currentBoard={selectedGlobalBoard} availableBoards={availableGlobalBoards} canExtract={catalog.framework==="react-vite"} history={globalHistory.current} editable={editing&&!locked&&!stale} close={()=>showSheet("")}/>:workspaceSheet==="Agent" && api.agentWorkspace ? <Agents
           api={api.agentWorkspace} session={server.session} path={lastRoute.current}
           context={[catalog.label,lastRoute.current,selection.observation?.tag??"Page",
             selection.observation?.target.site,selection.observation?.context.scenario,

@@ -527,7 +527,7 @@ export async function startLocal(
         if(studio||h["x-quil-version"]!=="0.12"||args.length!==3||!active())return send(403);
         try{
           const input=JSON.parse(args[2]);
-          const value=await components(args[1],input,agent.changes,active);
+          const value=await components(args[1],input,agent.changes,active,files=>app.sourceChanged(args[1],files));
           if(JSON.stringify(value).length>2000000)throw Object.assign(Error(),{reason:"PROJECT_LIMIT"});
           return send(200,{ok:true,value});
         }catch(e){
