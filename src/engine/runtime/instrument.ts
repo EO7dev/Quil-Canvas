@@ -1,3 +1,4 @@
+import {traceProps} from "./probe-props.ts";
 import { styleIndex, type StyleDefinition } from "./css-in-js.ts";
 import { callerIndex, type Callers } from "./callers.ts";
 import { utilityIndex } from "./tailwind.ts";
@@ -74,6 +75,10 @@ function instrument(
   traverse(ast, (node, parents) => {
     if (node.type !== "JSXElement") return;
     const opening = node.openingElement;
+    if(marker && !chain.record.stages.length && !chain.resolve &&
+       (opening.name.type==="JSXMemberExpression"||opening.name.type==="JSXIdentifier"&&/^[A-Z]/.test(opening.name.name))){
+      traceProps(code,opening,marker(source,opening.start!),bom);
+    }
     if (opening.name.type !== "JSXIdentifier") return;
     const style = styled?.get(opening.start!);
     const tag = style?.tag ?? opening.name.name;

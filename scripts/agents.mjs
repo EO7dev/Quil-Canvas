@@ -24,10 +24,10 @@ const spec = z.object({
   parent: z.string().max(40),
   prompt: z.string().trim().min(1).max(8000),
 });
-export function withAgents(root, session, preferred, check) {
+export function withAgents(root, session, preferred, check, protectedPreview=false) {
   return Object.assign(visualReview(root, session), {
     agents: agentWorkspace(root, {
-      preferred,
+      preferred, protectedPreview,
       target: session?.name,
       check,
       tree: session?.tree,
@@ -36,7 +36,7 @@ export function withAgents(root, session, preferred, check) {
 }
 export function agentWorkspace(
   folder,
-  { preferred, target = "practice project", check = () => {}, tree } = {},
+  { preferred, protectedPreview=false, target = "practice project", check = () => {}, tree } = {},
 ) {
   const root = realpathSync(folder),
     identity = lstatSync(root),
@@ -278,6 +278,7 @@ export function agentWorkspace(
       return {};
     }
     ensure(["preview", "verify", "edit"].includes(a), "Unknown action");
+    ensure(!protectedPreview, "Agent previews require a separate isolated database seed.");
     if (d.runtime && (a === "edit" || d.runtime.revision !== revision))
       await stop(d, false);
     if (!d.runtime) {

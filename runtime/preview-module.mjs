@@ -11,6 +11,8 @@ const core =
     "geometry",
     "layout-guest",
     "playback",
+    "scenes",
+    "transport",
     "inspection",
     "draft-guest",
     "guest",

@@ -16,7 +16,7 @@ const allowed = (path) =>
         ["dist", "build", "coverage", "node_modules"].includes(s),
     ) &&
   !path.includes("\\") &&
-  /\.(?:[mc]?[jt]sx?|html|css|json|svg|png|webp|jpe?g|gif|woff2?|ttf|ico)$/i.test(
+  /\.(?:[mc]?[jt]sx?|html|css|json|svg|png|webp|avif|jpe?g|gif|woff2?|ttf|otf|ico)$/i.test(
     path,
   );
 const limit = 32 * 1024 * 1024;
@@ -100,10 +100,13 @@ async function render(payload) {
         stdio: ["ignore", "ignore", "inherit", "ipc"],
         execArgv: [],
       });
-      const timer = setTimeout(() => {
-        child.kill("SIGKILL");
-        reject(Error("Timed out"));
-      }, 24000);
+      const timer = setTimeout(
+        () => {
+          child.kill("SIGKILL");
+          reject(Error("Timed out"));
+        },
+        payload.nextOrigin ? 45000 : 24000,
+      );
       child.once("error", reject);
       child.once("exit", () => {
         clearTimeout(timer);
@@ -140,11 +143,19 @@ export function visualReview(folder, session) {
   const label = session
     ? session.name + " · " + session.base.slice(0, 8)
     : "Launch baseline";
+  const nextProject = (files) => {
+    try {
+      const pkg = JSON.parse(files.get("package.json").toString());
+      return !!(pkg.dependencies?.next || pkg.devDependencies?.next);
+    } catch {
+      return false;
+    }
+  };
+  const next = nextProject(baseline);
   const compare = async (query, cases, authorize) => {
-    if (!baseline?.has("index.html"))
+    if (!next && !baseline?.has("index.html"))
       return {
-        error:
-          "Comparison requires a small, plain Vite app with index.html at its root.",
+        error: "Comparison requires a supported Next.js or Vite project.",
       };
     if (busy) return { error: "A capture is already running." };
     busy = true;
@@ -167,7 +178,17 @@ export function visualReview(folder, session) {
           label: label || id,
           version,
         }));
-      if (query === "status") return { label, revision, choices };
+      if (next && compare.services?.database && !compare.isolate)
+        return {error:"Comparison disabled. Protected previews require isolated copies of the same database seed."};
+      if (next !== nextProject(files))
+        return { error: "Framework changed. Restart the session." };
+      if (query === "status")
+        return { label, revision, choices, ...(next ? { next: true } : {}) };
+      if (next && JSON.parse(query).approveNext !== revision)
+        return {
+          error:
+            "Review the current revision before running both Next.js snapshots.",
+        };
       const { route, width, id, version } = JSON.parse(query);
       if (
         typeof route !== "string" ||
@@ -199,15 +220,54 @@ export function visualReview(folder, session) {
         return {
           error: "Dependencies changed. Start a new comparison baseline.",
         };
-      const images = await render({
-        root,
-        tree: compare.dependencyRoot,
-        baseline,
-        files,
-        width,
-        route,
-        scenario,
-      });
+      // Keep the supervisor in the parent so a killed screenshot worker
+      // cannot orphan the dev server. Run one disposable build at a time.
+      async function nextShot(source) {
+        const { launch } = await import("./agent-preview.mjs");
+        const { clean } = await import("./agent-files.mjs");
+        const draft = await launch(
+          root,
+          source,
+          "http://127.0.0.1:4200",
+          false,
+          compare.dependencyRoot,
+        );
+        try {
+          const home=draft.basePath+(draft.trailingSlash||!draft.basePath?"/":"");
+          const target=route==="/"?home:route;
+          if(draft.basePath && target!==home && !target.startsWith(draft.basePath+"/"))throw Error("Unexpected mount");
+          return await render({
+            nextOrigin: draft.url,
+            mount:draft.basePath,
+            width,
+            route:target,
+            scenario,
+          });
+        } finally {
+          try {
+            await draft.close();
+          } finally {
+            clean(draft.base);
+          }
+        }
+      }
+      if (next && compare.services?.database && id) throw Error("Protected scenarios require a local fixture");
+      const images = next && compare.services?.database
+        ? await (await import("./protected-review.mjs")).protectedReview({
+          root,tree:compare.dependencyRoot,baseline,files,route,width,
+          fixture:compare.isolate,live:compare.services,
+        })
+        : next
+        ? { before: await nextShot(baseline), after: await nextShot(files) }
+        : await render({
+            root,
+            tree: compare.dependencyRoot,
+            baseline,
+            files,
+            width,
+            route,
+            scenario,
+          });
       check();
       if (
         digest(snapshot(root)) !== revision ||
@@ -218,7 +278,7 @@ export function visualReview(folder, session) {
     } catch {
       return {
         error:
-          "Could not verify both renders. Check Chromium, route, offline state and Vite dependencies.",
+          "Could not verify both renders. Check Chromium, route, offline state and project dependencies.",
       };
     } finally {
       busy = false;

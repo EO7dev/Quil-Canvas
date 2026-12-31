@@ -28,7 +28,11 @@ function createInspection(send, live, excluded = "#root,#app", canProbe = () => 
       " ",
     );
   const identity = createIdentity();
+  let transport;
+  const scenes=typeof createScenes==="function"?createScenes():null;
+  const captured=()=>playback.status()==="verified"&&scenes?.tracks(playback.mappingState()?.activation);
   function invalidatePreview() {
+    transport?.dispose();
     try {
       if (preview.invalidate?.() === false) layoutResetFailed = true;
     } catch {
@@ -384,6 +388,7 @@ function createInspection(send, live, excluded = "#root,#app", canProbe = () => 
     force();
   }
   function reset() {
+    scenes?.clear();
     invalidatePreview();
     clearInteraction();
     selectionEpoch++;
@@ -544,6 +549,10 @@ function createInspection(send, live, excluded = "#root,#app", canProbe = () => 
     "keypress",
     "keyup",
     "beforeinput",
+    "input",
+    "change",
+    "reset",
+    "dragover",
     "submit",
     "dragstart",
     "drop",
@@ -594,12 +603,38 @@ function createInspection(send, live, excluded = "#root,#app", canProbe = () => 
     }
     // The parent authorizes own-save continuity before this private lookup.
     // Preserve an existing interaction pin when history cannot be restored.
+    if(transport?.active() && !["transport","configure","select","pick","point","mode","context","selected","reset_scenario","inspect","highlight"].includes(m.action))
+      return {error:"BUSY"};
     if (m.action === "history-target") return restoreHistory(m.history, m.intent);
     if(!checkInteraction()&&["visual","visual-preflight","layout-probe","interaction-preview"].includes(m.action)){
       force();
       return {error:layoutResetFailed?"RESET_FAILED":"STALE_TARGET"};
     }
     const el = lookup(m.instance);
+    if (m.action === "transport") {
+      const transition=m.instance==="scenario";
+      const node=transition?document.body:el;
+      const valid = target => live() && canProbe() && !interaction.node &&
+        !interaction.blocked && !layoutResetFailed &&
+        (target===document.body ? !!captured() :
+        mode==="edit" && lookup(selection)===target &&
+        (!playback.status()&&!context().scenario || playback.status()==="verified"&&!!playback.mappingState()));
+      if (!node || (!transition && (node===document.body || lookup(selection)!==node))) return {error:"STALE_TARGET"};
+      if (!valid(node)) return {error:transition?"UNSUPPORTED":"BUSY"};
+      try {
+        if(transition && (m.input.simulation||m.input.targetIds))return {error:"INVALID_INPUT"};
+        transport ??= createTransport(valid, playback.motionFor,scenes);
+        const tracks=transition?captured():null;
+        if(m.input.op==="samples"){
+          if(transition||typeof m.input.probe!=="string"||!preview.samples)return {error:"UNSUPPORTED"};
+          return {value:{protocol:"transport-v1",state:"idle",epoch:0,samples:preview.samples(m.input.probe)}}
+        }
+        return {value:{protocol:"transport-v1",...transport.run(node,m.input,tracks),
+          ...(tracks?{transition:tracks.map(t=>t.kind)}:{})}};
+      } catch(e) {
+        return {error:["UNSUPPORTED","STALE_TARGET","RESET_FAILED","BUSY"].includes(e.code)?e.code:"INVALID_INPUT"};
+      }
+    }
     switch (m.action) {
       case "configure":
         renew();
@@ -622,9 +657,15 @@ function createInspection(send, live, excluded = "#root,#app", canProbe = () => 
           if(!clearInteraction())return {error:"RESET_FAILED"};
         }
         renew();
-        return playback.run({ ...m, scenario }, el);
+        const before=m.action==="activate_scenario"?scenes?.begin():null;
+        return playback.run({ ...m, scenario }, el).then(result=>{
+          if(before&&result.value==="verified"&&playback.status()==="verified")
+            scenes.finish(before,playback.mappingState()?.activation);
+          return result;
+        });
       }
       case "reset_scenario":
+        scenes?.clear();
         invalidatePreview();
         if(!clearInteraction())return {error:"RESET_FAILED"};
         return playback.run(m, el);
@@ -783,6 +824,16 @@ function createInspection(send, live, excluded = "#root,#app", canProbe = () => 
         // verification loop wait, without relaxing any source or value proof.
         if (appearance.isAppearance(check.property) && document.fonts?.status === "loading")
           return { value: "waiting" };
+        if (document.fonts) {
+          const stack=getComputedStyle(node).fontFamily.split(",").map(s=>s.trim().replace(/["']/g,""));
+          const faces=[...document.fonts];
+          for(const face of faces){
+            const family=face.family.replace(/["']/g,"");
+            if(face.status!=="error"||!stack.includes(family))continue;
+            if(family===stack[0]+" Fallback"&&faces.some(f=>f.status==="loaded"&&f.style===face.style&&f.family.replace(/["']/g,"")===stack[0]))continue;
+            return {value:"waiting"};
+          }
+        }
         const c = check.context;
         const intent=layoutIntent("assess_layout_change",{property:check.property,value:check.value,strategy:check.strategy});
         if(!intent)return {error:"INVALID_INPUT"};
@@ -1142,6 +1193,7 @@ function createInspection(send, live, excluded = "#root,#app", canProbe = () => 
   }
   return {
     request,
+    transporting:()=>!!transport?.active(),
     commandSnapshot,
     commandProof(instance, property = "padding") {
       if (!liveCommandProperties.includes(property))
@@ -1150,6 +1202,7 @@ function createInspection(send, live, excluded = "#root,#app", canProbe = () => 
     },
     blockPreview() { layoutResetFailed = true; },
     rollback() {
+      scenes?.clear();
       invalidatePreview();
       // A rebuild can replace a declaration without changing a single pixel.
       clearInteraction();

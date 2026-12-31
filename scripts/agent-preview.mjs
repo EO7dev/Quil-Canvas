@@ -11,7 +11,7 @@ function ok(result) {
   ensure(result.ok, "Unable to open draft project");
   return result.value;
 }
-export async function launch(root, files, origin, edit, tree = root) {
+export async function launch(root, files, origin, edit, tree = root, services) {
   const base = materialize(new Map());
   let host, registry, editor;
   const close = async () => {
@@ -30,15 +30,18 @@ export async function launch(root, files, origin, edit, tree = root) {
       await registry.port.discover(ok(await registry.grant(dir))),
     );
     ensure(
-      project && project.managers.length === 1,
+      // Snapshot filters omit pnpm/yarn lockfiles. A reviewed Next launch
+      // calls the installed compiler directly, without invoking a manager.
+      project && (project.managers.length === 1 ||
+        (project.framework==="next" && project.managers.length===0)),
       "Choose a single package manager for the draft",
     );
     const { id } = project;
     ok(await registry.port.selectWorkspace(id, project.managers[0]));
-    host = supervisor(registry, () => id, origin);
+    host = supervisor(registry, () => id, origin, {services});
     const ticket = await host.handle("review", id, "dev");
     const server = await host.handle("launch", id, ticket.grant);
-    return { dir, base, close, url: server.origin };
+    return { dir, base, close, url: server.origin, basePath:server.basePath??"", trailingSlash:!!server.trailingSlash };
   } catch (e) {
     try {
       await close();
@@ -102,6 +105,7 @@ export async function verify(url, d, width) {
           el.checkVisibility({opacityProperty:true,visibilityProperty:true}) &&
           el.getClientRects().length && el.offsetWidth && el.offsetHeight
         ), undefined, { timeout: Math.max(1, Math.min(12000, deadline - Date.now())) });
+        ensure(page.url()===url+state.route, "Unexpected redirect");
         for (const step of state.steps ?? []) {
           ensure(Date.now() < deadline, "Timeout");
           if (step.click) await page.locator(step.click).click();
@@ -117,7 +121,7 @@ export async function verify(url, d, width) {
         ensure(
           !error &&
             new URL(page.url()).origin === url &&
-            !(await page.locator("vite-error-overlay").count()),
+            !(await page.locator("vite-error-overlay,#__next_error__,nextjs-portal [data-nextjs-dialog-overlay]").count()),
           "Render failed",
         );
         const shot = await page.screenshot({

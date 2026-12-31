@@ -310,7 +310,7 @@ export function inspectionChannel() {
     // without evaluating the payload or touching the current request.
     if (retired.has(reply?.request) && retired.get(reply.request) === session) {
       retired.delete(reply.request);
-      return null;
+      throw Object.assign(Error("STALE_TARGET"),{reason:"STALE_TARGET",retired:true});
     }
     if (
       !job ||

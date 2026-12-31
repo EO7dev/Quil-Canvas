@@ -6,7 +6,11 @@ import { visualReview } from "./visual-review.mjs";
 import { runConnector } from "../dist/connect/runtime/cli.mjs";
 import { realpathSync, existsSync } from "node:fs";
 
+import { nextServices } from "../runtime/next-services.mjs";
 async function start([folder, ...args]) {
+  const services=nextServices({postgres:process.env.QUIL_NEXT_POSTGRES_URL,network:process.env.QUIL_NEXT_SYSTEM_NETWORK==="1"});
+  delete process.env.QUIL_NEXT_POSTGRES_URL;
+  delete process.env.QUIL_NEXT_SYSTEM_NETWORK;
   if (!folder || folder.startsWith("-"))
     throw Error("Pass the project folder first.");
   const provider = preference(args);
@@ -21,7 +25,7 @@ async function start([folder, ...args]) {
   if (provider && action === "--direct")
     throw Error("Use a design session with --agent");
   if (action === "--direct" && !id)
-    return runConnector([folder, ...flags], visualReview(realpathSync(folder)));
+    return runConnector([folder, ...flags], Object.assign(visualReview(realpathSync(folder)),{services}));
   if (
     (flags.includes("--mcp") && flags.includes("--claude")) ||
     flags.length !== new Set(flags).size
@@ -57,7 +61,8 @@ async function start([folder, ...args]) {
       console.error(error.message);
     }
   }
-  const review = withAgents(session.root, session, provider, check);
+  const review = withAgents(session.root, session, provider, check, services.database);
+  review.services=services;
   if (setup)
     review.setup = {
       mode,

@@ -151,14 +151,21 @@ export async function connectLocal(): Promise<StudioProjects | undefined> {
   const url = "http://127.0.0.1:" + link[1] + "/rpc";
   let credential = link[2],
     expired = false;
+  const polls = new Map<unknown,AbortController>();
   async function call(args: StudioRequest) {
     if (expired) throw Error(restart);
+    const session=args[1];
+    const polling=args[0]==="inspection" && args[2]==="poll";
+    if(args[0]==="stop")polls.get(session)?.abort();
+    const control=polling?new AbortController():undefined;
+    if(control)polls.set(session,control);
+    try {
     const response = await fetch(url, {
       method: "POST",
       credentials: "omit",
       redirect: "error",
       cache: "no-store",
-      signal: AbortSignal.timeout(args[0] === "launch" ? 40000 : args[0] === "install" ? 255000 : args[0] === "changes" ? 5000 : args[0] === "agent_workspace" ? 120000 : 30000),
+      signal: control ? AbortSignal.any([control.signal,AbortSignal.timeout(30000)]) : AbortSignal.timeout(args[0] === "visual_review" ? 180000 : args[0] === "launch" ? 40000 : args[0] === "install" ? 255000 : args[0] === "changes" ? 5000 : args[0] === "agent_workspace" ? 120000 : 30000),
       headers: {
         "Content-Type": "application/json",
         Authorization: "Bearer " + credential,
@@ -168,7 +175,8 @@ export async function connectLocal(): Promise<StudioProjects | undefined> {
     });
     if (response.status === 401) expired = true;
     if (!response.ok) throw Error(expired ? restart : interrupted);
-    return response.json();
+    return await response.json();
+    }finally{if(control && polls.get(session)===control)polls.delete(session);}
   }
   const paired = await call(link[3] ? ["pair", "connect-v1"] : ["pair"]);
   if (link[3] && (paired?.connector?.protocol !== "connect-v1" ||
@@ -200,6 +208,7 @@ export async function connectLocal(): Promise<StudioProjects | undefined> {
         return result;
       if (result?.ok === true) {
         const v = result.value;
+        if(args[0]==="components" && ["indexed","planned","uncertain","saved","cancelled"].includes(v?.state))return result;
         if(args[0]==="install" && v===true) return result;
         if(args[0]==="agent_workspace" && typeof v==="string" && v.length<=4000000) return result;
         if(args[0]==="visual_review"){
@@ -304,6 +313,9 @@ export async function connectLocal(): Promise<StudioProjects | undefined> {
         if (
           args[0] === "review" &&
           typeof v?.grant === "string" &&
+          (v.next===undefined || (["webpack","turbopack"].includes(v.next?.compiler) &&
+            typeof v.next.home==="string" && ["disabled","isolated"].includes(v.next.comparison) &&
+            Array.isArray(v.next.packages) && v.next.packages.every((name:unknown)=>typeof name==="string"))) &&
           typeof v.script === "string" &&
           typeof v.label === "string" &&
           typeof v.manifest === "string" &&
@@ -330,6 +342,8 @@ export async function connectLocal(): Promise<StudioProjects | undefined> {
             ? v.session === args[1]
             : v.project === args[1]) &&
           typeof v.owned === "boolean" &&
+          (v.basePath===undefined || typeof v.basePath==="string" && /^(?:\/[A-Za-z0-9_-]+)*$/.test(v.basePath)) &&
+          (v.trailingSlash===undefined || typeof v.trailingSlash==="boolean") &&
           typeof v.instrumented === "boolean" &&
           (!v.instrumented ||
             v.owned ||
@@ -387,6 +401,7 @@ export async function connectLocal(): Promise<StudioProjects | undefined> {
       authorizeCase: (session, id, target) => target === "artboard"
         ? request(["authorize_artboard", session, id])
         : request(["authorize_case", session, id]),
+      components:(session,payload)=>request(["components",session,payload]),
       visual: (session, payload) => request(["visual", session, payload]),
       mapping: (session, payload) => request(["mapping", session, payload]),
       inspection: (session, payload) =>

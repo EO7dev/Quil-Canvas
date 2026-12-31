@@ -83,13 +83,16 @@ const previewDriver = {
   subscribe({ before, failed }) {
     if (settings.bundler === "turbopack") {
       let pending = false;
+      const lifetime = new AbortController();
       const timer = setInterval(async () => {
         if (pending) return;
         pending = true;
         try {
-          const response = await fetch(settings.generationPath, {cache:"no-store",signal:AbortSignal.timeout(15000)});
+          const response = await fetch(settings.generationPath, {headers:{"X-Quil-Mounted":String(settings.generation)},cache:"no-store",signal:AbortSignal.any([lifetime.signal,AbortSignal.timeout(15000)])});
+          if(lifetime.signal.aborted)return;
           if (!response.ok) throw Error();
           const current = await response.json();
+          if(lifetime.signal.aborted)return;
           if (!Number.isInteger(current.generation) || current.generation < settings.generation)
             throw Error();
           if (current.generation !== settings.generation) {
@@ -97,10 +100,10 @@ const previewDriver = {
             before();
             location.reload();
           }
-        } catch { failed(); }
+        } catch { if (!lifetime.signal.aborted) failed(); }
         finally { pending = false; }
       },500);
-      window.addEventListener("pagehide",()=>clearInterval(timer),{once:true});
+      window.addEventListener("pagehide",()=>{lifetime.abort();clearInterval(timer);},{once:true});
     }
     // Webpack can replace the whole document without disposing this module.
     // Retire its bridge before the replacement loads, so the host never

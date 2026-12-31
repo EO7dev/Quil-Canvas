@@ -628,10 +628,19 @@ function literalTextChild(path,source,scenario) {
   if(!path||!path.isJSXOpeningElement()||!safe(path.node)||!appearance.textTag(path.node.name.name))return null;
   const element=path.parentPath;
   if(!element.isJSXElement()||element.node.children.length!==1)return null;
-  const child=element.node.children[0];
-  if(child.type!=="JSXText"||!appearance.validText(child.value))return null;
-  const raw=source.text.slice(child.start,child.end);
-  if(!raw||/[\r\n\t]/.test(raw))return null;
+  let child=element.node.children[0];
+  if(child.type!=="JSXText")return null;
+  let raw=source.text.slice(child.start,child.end);
+  // JSX drops indentation around a single text line. Keep that whitespace
+  // byte-for-byte and refuse multiple content lines or embedded tabs.
+  if(/[\r\n]/.test(raw)){
+    const match=/^([ \t]*\r?\n[ \t]*)([^\r\n\t]+?)([ \t]*\r?\n[ \t]*)$/.exec(raw);
+    if(!match)return null;
+    const value=child.value.replace(/^[ \t]*\r?\n[ \t]*/,"").replace(/[ \t]*\r?\n[ \t]*$/,"");
+    child={...child,start:child.start+match[1].length,end:child.end-match[3].length,value};
+    raw=match[2];
+  }
+  if(!appearance.validText(child.value)||!raw||/[\r\n\t]/.test(raw))return null;
   const fn=path.getFunctionParent();
   if(fn){
     const parent=fn.parentPath;

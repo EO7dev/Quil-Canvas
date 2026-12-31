@@ -567,8 +567,9 @@ test("one late source-invalidated reply cannot satisfy a new request", async () 
   const active = await channel.exchange("s","poll");
   const late = JSON.stringify({request:old.request,value:null});
   await assert.rejects(channel.exchange("other",late),/STALE_TARGET/);
-  assert.equal(await channel.exchange("s",late),null);
-  await assert.rejects(channel.exchange("s",late),/STALE_TARGET/);
+  // Only the authenticated HTTP adapter acknowledges this first retired response.
+  await assert.rejects(channel.exchange("s",late),e=>e.reason==="STALE_TARGET"&&e.retired===true);
+  await assert.rejects(channel.exchange("s",late),e=>e.reason==="STALE_TARGET"&&!e.retired);
   await channel.exchange("s",JSON.stringify({request:active.request,value:null}));
   assert.equal(await next,null);
 });

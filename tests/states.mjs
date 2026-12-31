@@ -168,6 +168,13 @@ for (const external of [false, true])
       assert.equal(await frame.locator("article").innerText(), "Ready");
       assert.equal(await play("empty"), "verified");
       assert.equal(await ask("verify_scenario", { id: sample.id }), "verified");
+      await button("Play transition").waitFor();
+      await click("Play transition");
+      await button("Reset playback").waitFor();
+      await click("Replay");
+      await click("Reset playback");
+      await button("Play transition").waitFor();
+      assert.equal(await ask("verify_scenario", { id: sample.id }), "verified");
       await assert.rejects(play("loading"), /BUSY/);
       await assert.rejects(reset("loading"), /STALE_TARGET/);
       assert.equal(await reset("empty"), "restored");

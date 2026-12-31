@@ -459,7 +459,7 @@ export function createRegistry(watch = observe, dependencyRoot?: string) {
       function inputsCurrent() {
         if (!valid()) return false;
         try {
-          if (current.nextStamp !== undefined && nextConfigStamp(s.candidate.root.path) !== current.nextStamp) return false;
+          if (current.nextStamp !== undefined && nextConfigStamp(s.candidate.root.path, s.candidate.dependencies.path) !== current.nextStamp) return false;
           // Detect new config files and conflicting lockfiles even if their
           // creation event was dropped. Never evaluate a configuration.
           for (const { root, inputs } of s.candidate.metadata) {

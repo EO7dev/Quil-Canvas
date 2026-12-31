@@ -361,6 +361,9 @@ export function liveInspection(
           if(action==="interaction-preview" &&
             (fields.state==="clear"?v===null:v?.kind===fields.state&&typeof v.authored==="boolean"))
             return ok(v);
+          if(action==="transport" && v?.protocol==="transport-v1" &&
+            Number.isSafeInteger(v.epoch) && ["idle","playing","paused","finished"].includes(v.state))
+            return ok(v);
           if (action === "motion" && ["paused", "resumed"].includes(v))
             return ok(v);
           if (
@@ -467,6 +470,8 @@ export function liveInspection(
       request<string>("configure", { cases }),
     scenario: (action: ScenarioAction, scenario?: RegisteredCase) =>
       request<string>(action, { scenario }),
+    transport: (instance:string,input:Record<string,unknown>) =>
+      request<Record<string,unknown>>("transport",{instance,input}),
     motion: (instance: string) => request<string>("motion", { instance }),
     interaction:(instance:string,state:InteractionState|"clear")=>
       request<InteractionPreview|null>("interaction-preview",{instance,state}),

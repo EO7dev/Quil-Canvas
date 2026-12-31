@@ -1,12 +1,14 @@
+import { nextAssets } from "./next-assets.mjs";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { hash } from "../src/engine/project/disk.ts";
 import { nextConfiguration, assertNextConfiguration } from "./next-config.mjs";
 
-const plan = (script) =>
-  /^next dev(?: --(?:webpack|turbo|turbopack))?$/.test(script)
-    ? {bundler:script.endsWith(" --webpack")?"webpack":"turbopack"}
-    : undefined;
+function plan(script) {
+  const m=/^next dev(?: --(webpack|turbo|turbopack))?(?: (?:--port|-p) ([1-9]\d{0,4}))?$/.exec(script);
+  if(!m || (m[2] && (+m[2]>65535 || +m[2]<1024)))return;
+  return {bundler:m[1]==="webpack"?"webpack":"turbopack"};
+}
 function installed(lease) {
   return [lease.root, lease.workspaceRoot].find((root)=>
     existsSync(join(root,"node_modules/next/package.json")));
@@ -17,6 +19,7 @@ function supportedVersion(lease){
 }
 function configuration(lease){
   const config=nextConfiguration(lease.root,lease.workspaceRoot);
+  if(config.hooks.some(n=>!lease.authored.includes(n)))throw Object.assign(Error("Next request hook was not indexed."),{code:"NEXT_CONFIG_UNSUPPORTED"});
   if(lease.authored.some(n=>/\.(?:tsx?|mts|cts)$/i.test(n))&&!config.files.some(([n])=>n==="tsconfig.json"))
     throw Object.assign(Error("TypeScript source requires a reviewed tsconfig.json and installed compiler dependencies."),{code:"NEXT_CONFIG_UNSUPPORTED"});
   return config;
@@ -27,7 +30,7 @@ export function supportsNext(lease) {
   } catch { return false; }
 }
 export const nextDriver = {
-  plan, configuration,
+  plan, configuration: lease => ({...configuration(lease),assets:nextAssets(lease.root)}),
   current: (lease,snapshot)=>assertNextConfiguration(lease.root,snapshot,lease.workspaceRoot),
   inspect(lease, script, { fault, trust }) {
     if(!lease.inputsCurrent()) trust();
@@ -43,6 +46,12 @@ export const nextDriver = {
     }
     if(!lease.inputsCurrent()) trust();
     return scripts[script];
+  },
+  environment(configuration,services) {
+    const env = {};
+    for(const key of ["PATH","Path","HOME","USERPROFILE","SystemRoot","WINDIR","TEMP","TMP","TMPDIR","LANG","LC_ALL","PATHEXT","ComSpec"])
+      if(process.env[key]!==undefined)env[key]=process.env[key];
+    return {...env,...configuration.options.env,...services?.environment()};
   },
   child: new URL("./next-child.mjs", import.meta.url),
   bridgeOptions: (lease) => ({

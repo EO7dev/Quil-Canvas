@@ -61,6 +61,8 @@ for (const name of [
   "geometry",
   "layout-guest",
   "playback",
+    "scenes",
+    "transport",
   "inspection",
   "draft-guest",
   "guest",

@@ -1,3 +1,4 @@
+import {componentSession} from "./components.mjs";
 import { hybridSession, applyInput } from "./hybrid.mjs";
 import { visualSession } from "./visual.mjs";
 import { appearance } from "../src/engine/commands/appearance.mjs";
@@ -31,7 +32,7 @@ async function body(req) {
     const tuple = JSON.parse(Buffer.concat(chunks).toString());
     if (
       Array.isArray(tuple) &&
-      (bytes <= 4096 || (tuple[0]==="agent_workspace" && bytes<=262144) || tuple[0] === "mapping" ||
+      (bytes <= 4096 || (tuple[0]==="components"&&bytes<=32768) || (tuple[0]==="agent_workspace" && bytes<=262144) || tuple[0] === "mapping" ||
         (tuple[0]==="inspection"&&bytes<=262144)) &&
       tuple.length >= 1 &&
       tuple.length <= 3 &&
@@ -54,6 +55,8 @@ export async function startLocal(
     writes = false,
     hybrid = false,
     transactionCheckpoint,
+    nextServices,
+    trace,
     state,
   } = {},
 ) {
@@ -64,6 +67,7 @@ export async function startLocal(
     throw Error("Expected a trusted HTTPS origin without a path.");
   if (hybrid && writes) throw Error("Hybrid proposals require a read-only agent");
   const map = mappingSession(now);
+  const components=componentSession(now);
   const visual = visualSession(now);
   const pinned = connector?.root ?? await authorize(folder);
   if (connector) await checkRoot(pinned);
@@ -284,7 +288,10 @@ export async function startLocal(
         );
         if (!token) return send(401);
         return send(200, { ok: true, value });
-      } catch {
+      } catch (error) {
+        // Acknowledge a known retired reply only at the transport boundary.
+        if (token && error.retired && error.reason==="STALE_TARGET")
+          return send(200,{ok:true,value:null});
         return send(400);
       }
     }
@@ -477,7 +484,8 @@ export async function startLocal(
         nextAction:"Refresh the project after the command finishes.",retryable:true,
       }});
     }
-    if (healthCheck && ["stop", "visual", "authorize_case", "authorize_artboard"].includes(args[0])) {
+    if(args[0]==="components" && pendingRead) await pendingRead.promise;
+    if (healthCheck && ["stop", "components", "visual", "authorize_case", "authorize_artboard"].includes(args[0])) {
       await healthCheck.promise;
       if (closing || now() >= deadline) return send(401);
     }
@@ -486,7 +494,7 @@ export async function startLocal(
     const boardRead = args[0] === "authorize_artboard";
     if (boardRead && (h["x-quil-version"] !== "0.12" || args.length !== 3)) return send(400);
     if (["visual","authorize_case","stop"].includes(args[0])) drafts?.reset();
-    const commandBlocked = ["visual", "authorize_case", "authorize_artboard"].includes(args[0]) &&
+    const commandBlocked = ["components", "visual", "authorize_case", "authorize_artboard"].includes(args[0]) &&
       await commands.mutationBlocked();
     if (closing) return send(401);
     if (pending || commandBlocked)
@@ -513,6 +521,19 @@ export async function startLocal(
     let result;
     pending = true;
     try {
+      if(args[0]==="components"){
+        const project=session.selected();
+        const active=()=>!closing&&now()<deadline&&validCommand(args[1],project)&&app.snapshot(project)?.owned;
+        if(studio||h["x-quil-version"]!=="0.12"||args.length!==3||!active())return send(403);
+        try{
+          const input=JSON.parse(args[2]);
+          const value=await components(args[1],input,agent.changes,active);
+          if(JSON.stringify(value).length>2000000)throw Object.assign(Error(),{reason:"PROJECT_LIMIT"});
+          return send(200,{ok:true,value});
+        }catch(e){
+          return send(200,{ok:false,error:{module:"runtime",code:e.reason??e.fault?.code??"INVALID_INPUT",message:"Component request could not be completed.",nextAction:"Check the transaction status and refresh the source index.",retryable:false}});
+        }
+      }
       if (
         args.length === 3 &&
         args[0] === "visual" &&
@@ -692,7 +713,7 @@ export async function startLocal(
   const { port } = server.address();
   host = loopback + ":" + port;
   origin = studio ?? "http://" + host;
-  app = supervisor(registry, session.selected, origin, { now });
+  app = supervisor(registry, session.selected, origin, { now, trace, services:studio ? undefined : nextServices });
   const drafts = hybrid ? hybridSession({
     now, valid:runtime=>now()<deadline && validCommand(runtime,session.selected()),
     check:(...args)=>commands.hybridCheck(...args),

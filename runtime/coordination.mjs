@@ -549,6 +549,16 @@ export function coordinator(
     submit,
     persistReviewed,
     reviewCode,
+    batch(change,before,after,active,read){
+      const l=lease();
+      if(!owned(change))reject("STALE_TARGET");
+      return journal(l.root,state,receipts).batch(change,before,after,active,read)
+    },
+    async refreshBatch(project) {
+      if(project!==selected())reject("STALE_TARGET");
+      const res=await registry.port.rescan(project);
+      if(!res.ok)reject(res.error.code);
+    },
     recordMerge(root, before, after, intent) {
       // Called synchronously only after the transaction verified the full tree.
       const project = selected();

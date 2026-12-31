@@ -1,3 +1,6 @@
+import { PlaybackControls } from "./PlaybackControls";
+import { mountedPath } from "../engine/runtime/mounted";
+import { NextRoute } from "./NextRoute";
 import { flushSync } from "react-dom";
 import { Agents } from "./Agents";
 import {PanelLeftClose,PanelLeftOpen,FileText, Smartphone,Tablet,Monitor,RefreshCw, RotateCw, Square, PenTool, Pointer, ArrowRight} from "lucide-react";
@@ -61,6 +64,7 @@ export function LivePreview({
   const observed = useRef("unavailable");
   const failedOwnedSession = useRef<string | undefined>(undefined);
   const continuity = useRef<ReloadSlot>({});
+  const [stopping,setStopping]=useState(false);
   const bridge = useRef<ReturnType<typeof connectFrame> | null>(null);
   const paddingCurrent = useRef<LivePaddingController | null>(null);
   const historyRestoreGuard = useRef((command: string) =>
@@ -256,7 +260,7 @@ export function LivePreview({
     setSwitching(false);
   }
   useEffect(() => {
-    if (!server.instrumented || !api.inspection) return;
+    if (stopping || !server.instrumented || !api.inspection) return;
     const exchange = api.inspection;
     let stopped = false;
     async function listen() {
@@ -291,9 +295,11 @@ export function LivePreview({
     return () => {
       stopped = true;
     };
-  }, [api, server]);
-  const [route, setRoute] = useState("/"),
-    [input, setInput] = useState("/"),
+  }, [api, server, stopping]);
+  const home=mountedPath(server,"/");
+  const pages=catalog.pages.map(p=>({...p,pattern:p.pattern && mountedPath(server,p.pattern)}));
+  const [route, setRoute] = useState(home),
+    [input, setInput] = useState(home),
     [width, setWidth] = useState(1280);
   const viewportWidth = Math.min(3840, Math.max(240, width));
   const [view, setView] = useState<View>(),
@@ -312,7 +318,7 @@ export function LivePreview({
     ? scanFailure.fault.message + " " + scanFailure.fault.nextAction
     : "";
   const scanning = useRef(false),
-    lastRoute = useRef("/");
+    lastRoute = useRef(home);
   async function navigate(path: string, boardWidth?: number) {
     if (
       !localRoute(path) ||
@@ -378,6 +384,7 @@ export function LivePreview({
     );
   }
   useEffect(() => {
+    if (stopping) return;
     const el = dialog.current!;
     el.showModal();
     let stopped = false,
@@ -446,8 +453,9 @@ export function LivePreview({
       bridge.current?.dispose();
       el.close();
     };
-  }, [api, server]);
+  }, [api, server, stopping]);
   useEffect(() => {
+    if(stopping)return;
     setBlank(false);
     const slow = setTimeout(() => setBlank(true), 8000);
     const start = Date.now();
@@ -462,7 +470,7 @@ export function LivePreview({
       clearInterval(timer);
       clearTimeout(slow);
     };
-  }, [server, version]);
+  }, [server, version, stopping]);
   async function rescan(automatic = false) {
     if (scanning.current) return;
     // A catalog notification from our previous save is not a new user
@@ -494,6 +502,9 @@ export function LivePreview({
       failedOwnedSession.current = server.session;
     }
     setBusy(true);
+    // Retire the frame and both polling effects before the supervisor
+    // revokes this session. A refused stop remounts a fresh bridge.
+    flushSync(()=>setStopping(true));
     let result = await api.stop(server.session);
     // BUSY means the operation was refused before dispatch. Never replay a
     // stop whose outcome is unknown, including a lost network response.
@@ -505,6 +516,7 @@ export function LivePreview({
     }
     if (result.ok) onStop();
     else {
+      setStopping(false);
       fail(result.error.message + " " + result.error.nextAction);
       setBusy(false);
     }
@@ -723,6 +735,7 @@ export function LivePreview({
       }
     }
   };
+  if(stopping)return <dialog key="shutdown" ref={dialog} open className="runtime" aria-label="Application preview"><p role="status">Stopping preview…</p></dialog>;
   return (
     <dialog
       ref={dialog}
@@ -825,8 +838,9 @@ export function LivePreview({
       <section data-pages={pagesVisible} className={primarySelection.mode==="edit" || (!boards && padding.visible) ? "inspecting" : ""}>
         <div className="routes">
           <div className="qbetween"><b>Pages</b><button disabled={locked} aria-label="Hide pages" onClick={()=>showPages(false)}><PanelLeftClose/></button></div>
-          {!catalog.pages.some(p=>p.pattern==="/")&&<button aria-pressed={lastRoute.current==="/"} onClick={()=>navigate("/")}><FileText/>/</button>}
-          {catalog.pages.map((p) => (
+          {!pages.some(p=>p.pattern===home)&&<button aria-pressed={lastRoute.current===home} onClick={()=>navigate(home)}><FileText/>{home}</button>}
+          {pages.map((p) => catalog.framework==="next" && p.pattern && /\/[:*]/.test(p.pattern) ?
+            <NextRoute key={p.id+p.pattern} pattern={p.pattern} open={navigate}/> : (
             <button
               key={p.id}
               aria-pressed={p.pattern===lastRoute.current} disabled={!p.pattern}
@@ -878,6 +892,8 @@ export function LivePreview({
                   </button>
                 </>
               )}
+              {play==="verified" && bridge.current && <PlaybackControls key="scenario" link={bridge.current} api={api} session={server.session} instance="scenario" prepare={()=>padding.beforeChange()}/>}
+              {editing && selection.observation && targetLink() && <PlaybackControls key={selection.observation.target.instance} link={targetLink()!} api={api} session={server.session} instance={selection.observation.target.instance} prepare={()=>padding.beforeChange()}/>}
               {editing && selection.observation && (
                 <button
                   onClick={async () => {

@@ -5,9 +5,9 @@ import postcss from "postcss";
 
 export const markerProperty = "--quil-next-rule-proof";
 export function markNextCss(text) {
-  // Refuse the entire sheet rather than certify a subset of an ambiguous
-  // cascade. This profile deliberately excludes nesting, composition,
-  // conditional rules and authored use of the reserved property.
+  // Keep single-class states and breakpoints in the mirror, but never
+  // certify a class with a conditional cascade. Only unrelated flat
+  // siblings remain eligible for direct edits.
   if (text.toLowerCase().includes(markerProperty)) return null;
   let tree;
   try { tree = postcss.parse(text, { from: undefined }); }
@@ -15,7 +15,26 @@ export function markNextCss(text) {
   const entries = [];
   let total = 0;
   const selectors = new Set();
+  const conditional = new Set();
+  const skipped = new Set();
+  function isolate(rule) {
+    if(rule.type!=="rule" || !/^\.[A-Za-z_][\w-]*(?::(?:hover|focus|active|disabled|focus-visible))?$/.test(rule.selector) ||
+      rule.nodes.some(n=>n.type!=="comment" && (n.type!=="decl" || /^(?:composes|all)$/i.test(n.prop) || /\\/.test(n.prop))))return false;
+    conditional.add(rule.selector.split(":")[0]);
+    return true;
+  }
+  for(const rule of tree.nodes){
+    if(rule.type==="atrule" && rule.name==="media" && /^\(\s*(min|max)-width\s*:\s*[1-9]\d{0,3}px\s*\)$/.test(rule.params)){
+      if(!rule.nodes?.every(n=>n.type==="comment"||isolate(n)))return null;
+      skipped.add(rule);
+    } else if(rule.type==="rule" && rule.selector.includes(":")){
+      if(!isolate(rule))return null;
+      skipped.add(rule);
+    }
+  }
+  if(skipped.size>128 || conditional.size>128 || text.length>128000)return null;
   for (const rule of tree.nodes) {
+    if(skipped.has(rule))continue;
     if (rule.type === "comment") continue;
     if (rule.type !== "rule" || !/^\.[A-Za-z_][\w-]*$/.test(rule.selector) ||
         selectors.has(rule.selector) || entries.length >= 128 ||
@@ -24,6 +43,7 @@ export function markNextCss(text) {
       return null;
     if ((total += rule.toString().length) > 128000) return null;
     selectors.add(rule.selector);
+    if(conditional.has(rule.selector))continue;
     const token = "q" + randomBytes(24).toString("hex");
     entries.push({ token, local:rule.selector.slice(1), declarations: rule.nodes.filter(n => n.type === "decl").map(n => [n.prop, n.value, !!n.important]) });
     rule.append({ prop: markerProperty, value: token });

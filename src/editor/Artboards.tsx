@@ -1,3 +1,4 @@
+import { mountedPath } from "../engine/runtime/mounted";
 import {
   useLayoutEffect,
   useRef,
@@ -689,10 +690,10 @@ export function Artboards({
     () => [
       ...new Set<string>([
         ...JSON.parse(extras),
-        ...catalog.pages.map((p) => p.pattern).filter(concrete),
+        ...catalog.pages.map((p) => p.pattern && mountedPath(server,p.pattern)).filter(concrete),
       ]),
     ],
-    [extras, catalog],
+    [extras, catalog, server],
   );
   const onSelect = useMemo(
     () => (r: string) => {

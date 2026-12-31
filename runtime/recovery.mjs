@@ -1,3 +1,4 @@
+import {commit as commitGroup} from "./file-group.mjs";
 // Private coordinator storage. Source bytes and inverse inputs never cross RPC.
 import { appearance } from "../src/engine/commands/appearance.mjs";
 import { isDeepStrictEqual } from "node:util";
@@ -427,6 +428,65 @@ export function journal(root, state, owner = {}) {
     )
       failed();
   }
+  // The same exclusive pending path serializes a batch against single-file
+  // writes, including those from other hosts. Until durable close, recover
+  // only known candidates. An unrelated revision is never rolled back.
+  function groupRecord() {
+    ensure();
+    const data=read(pending,max,"RECOVERY_REQUIRED",true);
+    if(!data.bytes.subarray(0,32).toString().startsWith('{"group":"components-v1",'))return;
+    const raw=JSON.parse(data.bytes.toString("utf8"));
+    if(!z.strictObject({
+      group:z.literal("components-v1"),pid:z.int().positive(),change:uuid,
+      workspace:z.string(),files:z.array(z.tuple([filePath,z.string(),z.string()])).min(2).max(32),checksum:digest
+    }).safeParse(raw).success || raw.workspace!==rootKey(root) ||
+      checksum(raw)!==raw.checksum || new Set(raw.files.map(f=>f[0])).size!==raw.files.length)failed();
+    return raw;
+  }
+  function closeGroup(record){
+    if(!isDeepStrictEqual(groupRecord(),record))failed();
+    for(const folder of new Set(record.files.map(([file])=>dirname(join(root,file)))))flushDir(folder);
+    unlinkSync(pending);flushDir(dir)
+  }
+  function batch(change,before,after,active,readSet){
+    ensure();
+    if(!active()||exists(pending))failed("BUSY");
+    const entry={group:"components-v1",pid:process.pid,change,workspace:rootKey(root),
+      files:[...before].map(([file,bytes])=>[file,bytes.toString("utf8"),after.get(file).toString("utf8")])};
+    entry.checksum=checksum(entry);
+    const encoded=JSON.stringify(entry);
+    if(Buffer.byteLength(encoded)>max)failed("PROJECT_LIMIT");
+    flushDir(state);create(pending,encoded);
+    try {
+      flushDir(dir);
+      commitGroup(root,before,after,active,readSet);
+    }catch(error){
+      if(error.message?.includes("Rollback conflict"))failed();
+      closeGroup(entry);
+      throw error;
+    }
+    closeGroup(entry)
+  }
+  function recoverGroup(entry){
+    try{process.kill(entry.pid,0);failed("BUSY")}catch(e){if(e.code!=="ESRCH")throw e}
+    const lock=join(dir,"group-recovery");
+    mkdirSync(lock,{mode:0o700});
+    try{
+      if(!isDeepStrictEqual(groupRecord(),entry))failed();
+      const desired=new Map(),disk=new Map();
+      const reread=()=>new Map(entry.files.map(([path])=>[path,current(root,path).bytes]));
+      for(const [path,original,candidate] of entry.files){
+        const target=current(root,path);
+        writable(target);
+        if(!target.bytes.equals(Buffer.from(original))&&!target.bytes.equals(Buffer.from(candidate)))failed();
+        disk.set(path,target.bytes);
+        desired.set(path,Buffer.from(original))
+      }
+      commitGroup(root,disk,desired,()=>isDeepStrictEqual(groupRecord(),entry),reread);
+      closeGroup(entry);
+      return {change:entry.change,outcome:"unchanged"}
+    }finally{rmdirSync(lock)}
+  }
   function start(entry, previous) {
     ensure();
     if (
@@ -724,6 +784,7 @@ export function journal(root, state, owner = {}) {
   }
   return {
     start,
+    batch,
     install,
     detach,
     stage,
@@ -768,6 +829,8 @@ export function journal(root, state, owner = {}) {
     },
     recover(claimOnly = false) {
       if (!exists(pending)) return;
+      const batch=groupRecord();
+      if(batch)return recoverGroup(batch);
       const entry = load(pending);
       if (claimOnly && (!(entry.version >= 3) || !entry.claim)) return;
       try {

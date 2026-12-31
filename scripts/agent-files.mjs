@@ -2,7 +2,7 @@ import * as fs from "node:fs";
 import { join, dirname } from "node:path";
 import { tmpdir } from "node:os";
 import { execFileSync } from "node:child_process";
-import { randomUUID } from "node:crypto";
+import {commit as commitGroup,ensure,valid} from "../runtime/file-group.mjs";
 import { createPatch } from "diff";
 import { z } from "zod";
 import { snapshot, digest } from "./visual-review.mjs";
@@ -35,28 +35,9 @@ const proposal = z.strictObject({
     .min(1)
     .max(24),
 });
-export function ensure(ok, msg) {
-  if (!ok) throw Error(msg);
-}
-function valid(path) {
-  ensure(
-    path.length <= 240 &&
-      path
-        .split("/")
-        .every(
-          (p) =>
-            /^[a-zA-Z0-9_@()[\]-][a-zA-Z0-9_@.()[\]-]*$/.test(p) &&
-            !p.endsWith(".") &&
-            !/^(node_modules|dist|build|coverage|scripts|\.git|con|prn|aux|nul|com\d|lpt\d)(\.|$)/i.test(
-              p,
-            ),
-        ) &&
-      /\.(?:[jt]sx?|css)$/.test(path) &&
-      !/(^|\/)(?:[^/]*\.config|middleware|instrumentation|proxy|server)\./i.test(
-        path,
-      ),
-    "Unsupported source path",
-  );
+export {ensure};
+export function commit(root,before,after,active){
+  return commitGroup(root,before,after,active,snapshot)
 }
 export function changes(base, files) {
   let bytes = 0;
@@ -184,65 +165,4 @@ export function plan(root, d) {
       files,
     },
   };
-}
-function replace(root, p, old, next) {
-  valid(p);
-  let dir = root;
-  for (const component of p.split("/").slice(0, -1)) {
-    dir = join(dir, component);
-    if (!fs.lstatSync(dir, { throwIfNoEntry: false })) fs.mkdirSync(dir);
-    ensure(
-      fs.lstatSync(dir).isDirectory() && fs.realpathSync(dir) === dir,
-      "Unsafe directory",
-    );
-  }
-  const target = join(root, p),
-    temp = join(dir, ".quil-" + randomUUID());
-  const check = () => {
-    const stat = fs.lstatSync(target, { throwIfNoEntry: false });
-    ensure(
-      old ? stat?.isFile() && fs.readFileSync(target).equals(old) : !stat,
-      "Source changed during merge",
-    );
-    return stat?.mode;
-  };
-  const mode = check();
-  if (!next) return fs.unlinkSync(target);
-  try {
-    fs.writeFileSync(temp, next, { flag: "wx", mode });
-    check();
-    if (old) fs.renameSync(temp, target);
-    else fs.linkSync(temp, target);
-  } finally {
-    fs.rmSync(temp, { force: true });
-  }
-}
-export function commit(root, before, after, active) {
-  ensure(active() && digest(snapshot(root)) === digest(before), "Stale source");
-  const done = [];
-  try {
-    for (const p of new Set([...after.keys(), ...before.keys()])) {
-      if (after.has(p) && before.get(p)?.equals(after.get(p))) continue;
-      ensure(active(), "Session expired");
-      replace(root, p, before.get(p), after.get(p));
-      done.push(p);
-    }
-    ensure(
-      active() && digest(snapshot(root)) === digest(after),
-      "Concurrent source change",
-    );
-  } catch (e) {
-    let failed = false;
-    for (const p of done.reverse())
-      try {
-        replace(root, p, after.get(p), before.get(p));
-      } catch {
-        failed = true;
-      }
-    ensure(
-      !failed,
-      "Rollback conflict. Inspect the session files before continuing.",
-    );
-    throw e;
-  }
 }

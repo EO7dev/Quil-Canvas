@@ -56,7 +56,7 @@ export async function runConnector(argv, review) {
     await checkRoot(root);
     console.error("Starting the local editor…");
     host = await startLocal(root.path, {
-      studio: opt.studio, review,
+      studio: opt.studio, review, nextServices: review?.services,
       hybrid: true,
       connector: { version, root, closed: end.resolve },
     });

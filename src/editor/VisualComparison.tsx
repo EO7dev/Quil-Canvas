@@ -78,12 +78,13 @@ export function VisualComparison({
     };
   }, [session, api, pair, offline, id, version, busy]);
   async function capture() {
+    if (status?.next && !window.confirm("Run the baseline and current Next.js server code locally? Only continue if you trust both revisions and their dependencies.")) return;
     wait(true);
     report("");
     show(undefined);
     const result = await api.visualReview!(
       session,
-      JSON.stringify({ width, route, id, version }),
+      JSON.stringify({ width, route, id, version, approveNext: status?.next ? status.revision : undefined }),
     ).catch(() => null);
     if (!result?.ok || !("before" in result.value))
       report(

@@ -83,7 +83,11 @@ import { connect } from "node:net";
 export function nextTurboServer(dir) {
   let active;
   let closed = false;
-  async function stop() {
+  let retiring;
+  function stop() {
+    return retiring ??= retire().finally(()=>{retiring=undefined;});
+  }
+  async function retire() {
     const a = active;
     active = undefined;
     if (!a) return;
@@ -111,7 +115,7 @@ export function nextTurboServer(dir) {
         cwd: dir, stdio: ["ignore","ignore","ignore","ipc"], execArgv: [],
         env: { ...process.env, NODE_OPTIONS: "", NEXT_TELEMETRY_DISABLED: "1" },
       });
-      const a = active = { child, sockets: new Set() };
+      const a = active = { child, sockets: new Set(), upgrades:new Set() };
       try {
         await new Promise((resolve, reject) => {
           const timer = setTimeout(() => reject(Error("NEXT_BUILD_TIMEOUT")), 12000);
@@ -131,7 +135,7 @@ export function nextTurboServer(dir) {
         throw error;
       }
     },
-    request(req, res) {
+    request(req, res, servingFrame) {
       const a = active;
       if (!a?.port || a.child.exitCode !== null || a.child.signalCode !== null)
         throw Error("NEXT_BUILD_FAILED");
@@ -144,6 +148,11 @@ export function nextTurboServer(dir) {
           res.destroy();
           return;
         }
+        // The Next custom server installs its upgrade handler lazily on
+        // the first HTTP request. Readiness of the listener is insufficient.
+        if(response.statusCode===200 && response.headers["content-type"]?.includes("text/html"))servingFrame?.();
+        a.ready=true;
+        for(const resume of a.upgrades)resume();
         res.writeHead(response.statusCode, response.headers);
         response.once("aborted",()=>res.destroy());
         response.once("error",()=>res.destroy());
@@ -168,6 +177,25 @@ export function nextTurboServer(dir) {
       const a = active;
       if (!a?.port || a.child.exitCode !== null || a.child.signalCode !== null) {
         socket.destroy();
+        return;
+      }
+      if(!a.ready){
+        if(a.upgrades.size>=32)return socket.destroy();
+        const timer=setTimeout(()=>socket.destroy(),15000);
+        const release=()=>{
+          clearTimeout(timer);
+          a.upgrades.delete(resume);
+          a.sockets.delete(socket);
+          socket.off("close",release);
+        };
+        const resume=()=>{
+          release();
+          if(active===a&&!socket.destroyed)this.upgrade(req,socket,head);
+          else socket.destroy();
+        };
+        a.upgrades.add(resume);
+        a.sockets.add(socket);
+        socket.once("close",release);
         return;
       }
       const target = connect(a.port, "127.0.0.1");

@@ -65,7 +65,7 @@ export async function index(
 ): Promise<Snapshot> {
   const { project, root } = candidate;
   const nextStamp =
-    project.framework === "next" ? nextConfigStamp(root.path) : undefined;
+    project.framework === "next" ? nextConfigStamp(root.path, candidate.dependencies.path) : undefined;
   const entries = new Map<string, Entry>(),
     reverse = new Map<string, Set<string>>(),
     changed = new Set<string>();
@@ -268,7 +268,7 @@ export async function index(
     components,
     unresolved: [...unknown],
   };
-  if (nextStamp !== undefined && nextConfigStamp(root.path) !== nextStamp)
+  if (nextStamp !== undefined && nextConfigStamp(root.path, candidate.dependencies.path) !== nextStamp)
     stale("Next configuration");
   return {
     stamps,

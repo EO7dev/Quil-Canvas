@@ -274,6 +274,12 @@ export function ProjectPicker() {
                         {review.label} · {review.manager} · {review.script} ·{" "}
                         {review.manifest.slice(0, 10)}
                       </p>
+                      {review.next && <p>
+                        Launch with {review.next.compiler} at {review.next.home}. Inspect mounted elements.
+                        Edit only verified project sources.
+                        {review.next.packages.length>0 && " Read-only packages include "+review.next.packages.join(", ")+ "."}
+                        {review.next.comparison==="disabled" ? " Database preview. Agent previews and comparisons are disabled." : " Comparisons use separate snapshots."}
+                      </p>}
                       <button
                         disabled={busy || stale || !!connection}
                         onClick={() => {
@@ -292,8 +298,8 @@ export function ProjectPicker() {
                     <p>
                       The Next.js preview uses the approved compiler in a temporary
                       copy of indexed code and supported configuration. It excludes
-                      local environment files and unindexed assets; unsupported
-                      configuration is refused.
+                      local environment files and unindexed assets. Only approve trusted
+                      code. It runs with your local permissions and can access approved services.
                     </p>
                   ) : (
                     <>
