@@ -5,6 +5,8 @@
   "type": "module",
   "main": "desktop/main.cjs",
   "scripts": {
+    "check:globals": "npm run build:connect && node --test --test-concurrency=1 tests/globals.test.mjs tests/globals-browser.mjs tests/globals-routers.mjs tests/globals-shadcn.mjs tests/globals-selection.mjs tests/globals-adversarial.mjs tests/globals-workspaces.mjs",
+    "check:globals:perf": "npm run build:connect && node --test tests/globals-performance.mjs",
     "check:components": "npm run build:connect && node --test --test-concurrency=1 tests/components.test.mjs tests/component-browser.mjs",
     "check:setup": "npm run build:connect && node --test --test-concurrency=1 tests/studio-setup.test.mjs tests/studio-install.mjs tests/agent-workspace.mjs tests/code.test.mjs tests/code-browser.mjs",
     "check:agents": "npm run build:connect && node --test --test-concurrency=1 tests/agents.test.mjs tests/agent-workspace.mjs",
@@ -65,6 +67,7 @@
     "framer-motion": "15.0.3",
     "lucide-react": "1.94.0",
     "postcss": "8.5.35",
+    "postcss-value-parser": "4.2.0",
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "zod": "4.6.7"

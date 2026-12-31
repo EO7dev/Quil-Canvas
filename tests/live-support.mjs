@@ -76,7 +76,8 @@ async function studio(t, root, options) {
   const click = (name) => button(name).click();
   await page.goto(runtime.url);
   await click("Open project");
-  await click("Inspect npm");
+  if(options?.projectLabel) await page.getByText(options.projectLabel,{exact:true}).locator("..").getByRole("button",{name:"Inspect npm",exact:true}).click();
+  else await click("Inspect npm");
   const live = page.getByRole("dialog", { name: "Application preview" });
   const frame = page.frameLocator('iframe[title="Imported application"]');
   const launch = async () => {

@@ -1,0 +1,121 @@
+.qsheet:has(.qglobals) {
+  margin: auto 12px auto auto;
+  width: min(410px, calc(100vw - 24px));
+  max-height: 94dvh;
+  background: var(--q-surface);
+}
+.qsheet:has(.qglobals)::backdrop {
+  background: transparent;
+}
+.qglobals {
+  display: grid;
+  gap: 10px;
+  overflow-wrap: anywhere;
+  grid-template-columns: minmax(0, 1fr);
+}
+.qglobals input,
+.qglobals select {
+  background: var(--q-field);
+  padding: 7px;
+  border: 1px solid var(--q-control);
+  border-radius: 7px;
+  min-width: 0;
+}
+.qglobals small,
+.qglobals label {
+  display: block;
+  color: var(--q-muted);
+}
+.qglobals label input {
+  display: block;
+  width: 100%;
+  margin-top: 5px;
+}
+.qglobals code {
+  font: 500 var(--q-caption)/1.5 var(--q-mono);
+}
+.qglobals [role="status"]:empty {
+  display: none;
+}
+.qglobals summary {
+  cursor: pointer;
+  color: var(--q-link);
+}
+.qglobals .qlist {
+  overflow: auto;
+  max-height: 56dvh;
+  scrollbar-gutter: stable;
+}
+.qglobals .qlist button {
+  display: flex;
+  align-items: center;
+  text-align: left;
+  width: 100%;
+  padding: 9px 6px;
+  border-bottom: 1px solid var(--q-divider);
+  border-radius: 0;
+}
+.qglobals .qlist :is(i, b) {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  text-align: center;
+}
+.qglobals .qlist i {
+  box-shadow: inset 0 0 0 1px var(--q-control);
+}
+.qglobals .qlist code {
+  margin-left: auto;
+  max-width: 43%;
+}
+.qglobals .qlist :is(span, small, code) {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+@media (max-width: 1150px) {
+  .qglobalname {
+    display: none;
+  }
+}
+.runtime .qglobals input[type="search"] {
+  width: 100%;
+  min-height: 36px;
+}
+.qglobals .qlist code {
+  letter-spacing: 0;
+  text-align: right;
+}
+.qglobals .qspecimen {
+  line-height: 1.25;
+  padding: 12px;
+  border-radius: 8px;
+  background: var(--q-field);
+}
+.qglobals .qbetween {
+  flex-wrap: wrap;
+  row-gap: 6px;
+}
+.qglobals .qlist button:focus-visible {
+  outline-offset: -2px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .qsheet:has(.qglobals)[open] {
+    animation: none;
+  }
+  .qglobals button {
+    transition: none;
+  }
+}
+
+.qglobals .qglobal-title {font-size:var(--q-heading);line-height:1.2;}
+.qglobals .qlist span {min-width:0;flex:1;}
+.qglobals .qlist small {margin-top:3px;font-size:var(--q-caption);}
+.qglobals [role="status"]:not(:empty) {border-inline-start:2px solid var(--q-link);padding-inline-start:8px;}
+
+.qglobals .qglobal-compare {display:flex;gap:8px;align-items:center;}
+.qglobals .qglobal-compare input {width:auto;margin:0;}
+
+.qglobals .qglobal-swatch {display:block;height:30px;border-radius:5px;border:1px solid var(--q-control);margin-top:6px;}
+.qglobals label input[type="color"] {width:38px;height:30px;padding:2px;}

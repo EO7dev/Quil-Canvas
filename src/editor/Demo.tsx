@@ -115,8 +115,12 @@ function Field({
   min?: number;
   max?: number;
 }) {
-  const [v, set] = useState("" + value);
-  useEffect(() => set("" + value), [value]);
+  // Synchronize the displayed value in the same render as history/preview.
+  // An effect leaves a frame in which the inspector shows the old value.
+  const [field, setField] = useState({ source: value, text: String(value) });
+  const v = field.source === value ? field.text : String(value);
+  if (field.source !== value) setField({ source: value, text: v });
+  const set = (text: string) => setField({ source: value, text });
   return (
     <label className="qfield" title={label}>
       {prefix}
@@ -423,21 +427,23 @@ export function Demo() {
     };
     host.current!.setPointerCapture(e.pointerId);
   }
+  function dragPatch(e: PointerEvent) {
+    const a = drag.current;
+    if (!a || a.kind === "pan") return null;
+    return {
+      ...(a.dir.includes("e")
+        ? { width: clamp(Math.round(a.w + (e.clientX - a.x) / z), 285, 550) }
+        : {}),
+      ...(a.dir.includes("s")
+        ? { height: clamp(Math.round(a.h + (e.clientY - a.y) / z), 210, 410) }
+        : {}),
+    };
+  }
   function moving(e: PointerEvent) {
-    let a = drag.current;
+    const a = drag.current;
     if (!a) return;
-    let x = e.clientX - a.x,
-      y = e.clientY - a.y;
-    if (a.kind === "pan") move({ x: a.dx + x, y: a.dy + y });
-    else
-      stage({
-        ...(a.dir.includes("e")
-          ? { width: clamp(Math.round(a.w + x / z), 285, 550) }
-          : {}),
-        ...(a.dir.includes("s")
-          ? { height: clamp(Math.round(a.h + y / z), 210, 410) }
-          : {}),
-      });
+    if (a.kind === "pan") move({ x: a.dx + e.clientX - a.x, y: a.dy + e.clientY - a.y });
+    else stage(dragPatch(e));
   }
   useEffect(() => {
     const listener = (e: KeyboardEvent) => {
@@ -711,12 +717,15 @@ export function Demo() {
               else if (e.target === host.current) select("");
             }}
             onPointerMove={moving}
-            onPointerUp={() => {
-              if (!drag.current) return;
-              if (draft) commit(draft);
+            onPointerUp={(e) => {
+              const a = drag.current;
+              if (!a) return;
+              const patch = dragPatch(e);
+              if (patch && Object.entries(patch).some(([k, value]) => value !== (k === "width" ? a.w : a.h))) commit(patch);
               cancel();
             }}
             onPointerCancel={cancel}
+            onLostPointerCapture={cancel}
             onWheel={(e) => {
               if (!preview && (e.ctrlKey || e.metaKey || tool === "Pan")) {
                 const r = e.currentTarget.getBoundingClientRect();

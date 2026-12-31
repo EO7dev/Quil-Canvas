@@ -27,6 +27,7 @@ export type SourceEdit = {
   value?: unknown;
 };
 export type SourceRequest =
+  | {op:"globals"; start?:number; limit?:number; version?:string}
   | {
       op: "scan";
       version?: string;
@@ -36,10 +37,11 @@ export type SourceRequest =
       anchor?: string;
       icons?: boolean;
     }
-  | { op: "plan"; version: string; edits: SourceEdit[] }
+  | { op: "plan"; version: string; edits: SourceEdit[]; globals?:boolean }
   | { op: "plan"; version: string; edit: SourceEdit }
-  | { op: "commit" | "undo" | "redo"; token: string; confirm: true }
-  | { op: "status" | "cancel"; token: string };
+  | {op:"plan";globals:true;version:string;extract:{name:string;ids:string[];destination?:string}}
+  | { op: "commit" | "undo" | "redo"; token: string; confirm: true; globals?:boolean }
+  | { op: "status" | "cancel"; token: string; globals?:boolean };
 const hash = z.string().regex(/^[a-f0-9]{64}$/),
   row = z.looseObject({
     id: hash,
@@ -56,9 +58,12 @@ const sourceResult = z.discriminatedUnion("state", [
     issues: z.array(z.object({ file: z.string(), reason: z.string() })),
     total: z.int().nonnegative(),
     icons: z.array(z.string()).optional(),
+    globalHistory:z.object({undo:z.uuid().optional(),redo:z.uuid().optional(),stale:z.boolean()}).optional(),
   }),
   z.object({
     state: z.literal("planned"),
+    globalRevisions: z.array(z.object({file:z.string(),before:hash,after:hash})).max(32).optional(),
+    extraction:z.array(z.object({name:z.string(),scope:z.string(),value:z.string(),next:z.string(),owner:z.string(),revision:hash,nextRevision:hash,extraction:z.literal(true),insert:z.boolean().optional()})).max(33).optional(),
     token: z.uuid(),
     expires: z.number(),
     file: z.string(),
@@ -95,6 +100,7 @@ const sourceResult = z.discriminatedUnion("state", [
   }),
   z.object({ state: z.literal("cancelled") }),
   z.object({ state: z.literal("uncertain"), transaction: z.uuid() }),
+  z.object({ state: z.literal("unchanged"), transaction: z.uuid() }),
   z.object({
     state: z.literal("saved"),
     version: hash,
@@ -160,6 +166,14 @@ async function unwrap<T>(task: Task<T>) {
     });
   return result.value;
 }
+export async function sourceRequest(host:StudioRuntime,session:SessionId,input:SourceRequest){
+  if(!host.components)throw Error("UNSUPPORTED");
+  const result=await unwrap(host.components(session,JSON.stringify(input)));
+  if(input.op==="globals"){
+    return z.object({state:z.literal("indexed"),version:hash,rows:z.array(row).max(1000),issues:z.array(z.object({file:z.string(),reason:z.string()})).max(32),total:z.int().min(0).max(25000),globalHistory:z.object({undo:z.uuid().optional(),redo:z.uuid().optional(),stale:z.boolean()}).optional()}).parse(result);
+  }
+  return sourceResult.parse(result);
+}
 // One client per selected mount. No source method runs as a side effect of transport.
 export function componentTools(
   host: StudioRuntime,
@@ -184,9 +198,7 @@ export function componentTools(
       if (!host.components) throw Error("UNSUPPORTED");
       if (active && ["commit", "redo", "undo"].includes(input.op))
         throw Error("BUSY");
-      return sourceResult.parse(
-        await unwrap(host.components(session, JSON.stringify(input))),
-      );
+      return sourceRequest(host,session,input);
     },
     async trace(site: z.infer<typeof row>) {
       if (typeof site.probe !== "string") throw Error("UNSUPPORTED");

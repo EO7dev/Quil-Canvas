@@ -28,6 +28,7 @@ await mkdir(join(dest, "dist"));
 const entries = [
   "connector/cli",
   "runtime/diff-worker",
+  "runtime/globals-worker",
   "runtime/vite-child",
   "runtime/vite-bridge",
   "runtime/next-child",

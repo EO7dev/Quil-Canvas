@@ -519,6 +519,7 @@ export function createRegistry(watch = observe, dependencyRoot?: string) {
         get catalog() { return catalog ??= structuredClone(current.catalog); },
         valid,
         inputsCurrent,
+        inputFingerprint:hash(JSON.stringify([current.nextStamp??null,[...new Set(metadata.map(({root,inputs})=>JSON.stringify([root.path,Object.entries(inputs).sort(([a],[b])=>a.localeCompare(b))])))].sort()])),
         allowsInput(name: string) {
           return (
             valid() &&

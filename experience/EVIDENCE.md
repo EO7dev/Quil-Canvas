@@ -49,3 +49,9 @@ E022–E024 describe the [performance change](https://github.com/EO7dev/Quil-Can
 | Cached board switch | 43.5 | 54.6 | 71.5 |
 
 Both selection measurements met the sub-50 ms target in these three runs. Preview missed once in the browser and three times using driver timing. Cached switching missed twice. An animation callback cannot confirm display presentation. Physical hardware, three unfamiliar users, full matrix qualification and hosted CI remain separate work.
+
+## Globals hardening follow-up
+
+The December 31 local candidate is based on Studio revision `9669af1f9952990cc2964dd05324cc542c885758`. [Globals release evidence](../docs/Globals.md) records first failures, candidate changes and exact verification. E031 is bounded to reviewed style definitions and mounted samples; E032 records verified competing-writer and process-death cases, not universal filesystem guarantees.
+
+E033 records the independently installed candidate's passed Tailwind, CSS transition and delayed-font paths after first-pass failures. This does not certify arbitrary asynchronous application states or every framework generation.

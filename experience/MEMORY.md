@@ -51,3 +51,6 @@ IDs are stable references. Follow-up accounts group related investigations. Thei
 | [E028 · Correct undo still interrupted every edit](experiences/E028-undo-without-reselection.md) | Observed | undo, redo, HMR, HTTP 400, selection, history, focus |
 | [E029 · The previous card still owned the property menu](experiences/E029-inspector-race.md) | Observed | automation, stale inspector, balance card, race, property menu |
 | [E030 · A selected edit could still be loading](experiences/E030-interrupted-diff.md) | Observed | diff, outage, Code review, selected edit, patch, retry |
+| [E031 · The imported theme and the opaque font were different problems](experiences/E031-imported-global-owner.md) | Observed | imported CSS, Vite source maps, Tailwind, shadcn, opaque CSSOM, ownership |
+| [E032 · A batch needed the same honesty as a one-file write](experiences/E032-group-capture-recovery.md) | Verified | grouped journal, exclusive publication, external writer, kill recovery |
+| [E033 · A correct preview was not a settled frame](experiences/E033-settled-global-render.md) | Verified | CSS transitions, delayed fonts, HMR, compiler generation, read-only verification |

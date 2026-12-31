@@ -103,6 +103,14 @@ test(
         await click(name);
       await page.getByText("Live", { exact: true }).waitFor();
       await shot("primary");
+      await click("Globals");
+      const globals=page.getByRole("dialog",{name:"Globals"});
+      await globals.getByLabel("Category").selectOption("Colours");
+      await globals.getByRole("button").filter({hasText:"#171925"}).first().waitFor();
+      await globals.locator('[aria-busy="false"]').waitFor();
+      await shot("globals");
+      await globals.getByRole("button",{name:"Close",exact:true}).click();
+      await globals.waitFor({state:"detached"});
       await click("Code");
       await page.getByText("No saved edits in this session.").waitFor();
       await page.keyboard.press("Escape");

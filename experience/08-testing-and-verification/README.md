@@ -17,3 +17,5 @@ Write down the expected effect, an effect that must remain absent, and a positiv
 [scripts/m07-compact.mjs](../../scripts/m07-compact.mjs) · [tests/workspace.mjs](../../tests/workspace.mjs) · [tests/draft-stress.mjs](../../tests/draft-stress.mjs)
 
 [Separate startup, compilation and proof](../playbooks/framework.md) · [Task index](../MEMORY.md)
+
+- [E033 · A correct preview was not a settled frame](../experiences/E033-settled-global-render.md): real transitions and delayed-resource verification after a saved edit.

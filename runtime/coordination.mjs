@@ -327,6 +327,7 @@ export function coordinator(
           ...(liveCommand ? { liveCommand } : {}),
           ...(reviewed ? { reviewed, liveCommand: options.history } : {}),
           ...(snapshot ? { snapshot } : {}),
+          ...(options.globals ? {globals:options.globals}:{}),
         };
         checkpoint("journal");
         recheck();
@@ -549,10 +550,32 @@ export function coordinator(
     submit,
     persistReviewed,
     reviewCode,
-    batch(change,before,after,active,read){
+    batch(change,before,after,active,read,globals){
       const l=lease();
       if(!owned(change))reject("STALE_TARGET");
-      return journal(l.root,state,receipts).batch(change,before,after,active,read)
+      return journal(l.root,state,receipts).batch(change,before,after,active,read,globals)
+    },
+    globalEntries(){
+      // Receipt lookup does not need a live mutable index. An authored write
+      // can invalidate the catalog before its acknowledgement is delivered.
+      const project=selected(),pin=reviewRoot;
+      const root=pin?.root??registry.reviewDirectory(project);
+      if(!project||!root||(pin&&(pin.project!==project||pin.workspace!==rootKey(root))))reject("STALE_TARGET");
+      const log=journal(root,state,receipts);if(log.busy())reject("RECOVERY_REQUIRED");
+      const events=log.globalEntries();
+      if(project!==selected()||pin!==reviewRoot||(!pin&&registry.reviewDirectory(project)!==root))reject("STALE_TARGET");
+      return events;
+    },
+    globalOutcome(ticket){
+      // Receipt lookup does not need a live mutable index. An authored write
+      // can invalidate the catalog before its acknowledgement is delivered.
+      const project=selected(),pin=reviewRoot;
+      const root=pin?.root??registry.reviewDirectory(project);
+      if(!project||!root||(pin&&(pin.project!==project||pin.workspace!==rootKey(root))))reject("STALE_TARGET");
+      const log=journal(root,state,receipts);if(log.busy())reject("RECOVERY_REQUIRED");
+      const events=log.globalOutcome(ticket);
+      if(project!==selected()||pin!==reviewRoot||(!pin&&registry.reviewDirectory(project)!==root))reject("STALE_TARGET");
+      return events;
     },
     async refreshBatch(project) {
       if(project!==selected())reject("STALE_TARGET");

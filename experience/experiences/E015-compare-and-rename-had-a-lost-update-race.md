@@ -42,3 +42,5 @@ The exclusive publication mechanism could briefly expose a missing path and did 
 Related accounts · [E016](../experiences/E016-saved-verified-and-recoverable-were-different-facts.md) · [E028](../experiences/E028-undo-without-reselection.md)
 
 Further reading · [production-engineering](../01-production-engineering/README.md) · [architecture](../09-architecture/README.md)
+
+Follow-up: [E032](E032-group-capture-recovery.md) applies create-if-absent publication and process-death recovery to grouped source writes; power-loss and uncertain external deletion remain distinct.

@@ -1,9 +1,11 @@
 import { readFileSync } from "node:fs";
+import {globalValueDefinitions} from "./globals-values.mjs";
 import { appearanceDefinitions } from "../src/engine/commands/appearance.mjs";
 // Drivers supply browser code from the trusted Quil package only.
 const core =
   readFileSync(new URL("../dist/live-probe.js", import.meta.url), "utf8") +
   "\nconst appearance = ("+appearanceDefinitions.toString()+")();\n" +
+  "const globalValues = ("+globalValueDefinitions.toString()+")();\n" +
   [
     "style-guest",
     "mapping-guest",
