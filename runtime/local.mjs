@@ -169,7 +169,7 @@ export async function startLocal(
       pairing = undefined;
       deadline = now() + 15 * minute;
       applyEnabled = hybrid && h["x-quil-version"] === "0.12";
-      return send(200, {token, ...(!studio ? {...(setup ? {installMode:setup.mode}:{}),...(review?.agents ? {agentWorkspace:true}:{}),components:"components-v1",code:"session-v1",review:!!review,designBranch:review?.branch} : {}), ...(connector ? {connector: {protocol:"connect-v1", version:connector.version}} : {}), ...(applyEnabled ?
+      return send(200, {token, replyPoll:"inspection-v1", ...(!studio ? {...(setup ? {installMode:setup.mode}:{}),...(review?.agents ? {agentWorkspace:true}:{}),components:"components-v1",code:"session-v1",review:!!review,designBranch:review?.branch} : {}), ...(connector ? {connector: {protocol:"connect-v1", version:connector.version}} : {}), ...(applyEnabled ?
         {hybrid:"proposal-only-v1",hybridApply:"reviewed-apply-v1"} : {})});
     }
     if (!token || h.authorization !== "Bearer " + token) return send(401);

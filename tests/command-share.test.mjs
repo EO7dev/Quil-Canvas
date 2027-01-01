@@ -114,3 +114,23 @@ test("a single live layout read retains selection refusal and rejects retired fr
   retire=true;
   assert.equal((await share(bridge,"session",request,{})).error,"BRIDGE_UNAVAILABLE");
 });
+
+test("layout replies can reserve one poll without replay or cross-session delivery", async () => {
+  const { inspectionChannel } = await import("../runtime/inspection-channel.mjs");
+  const channel = inspectionChannel();
+  const first = channel.ask("session", "get_layout_context", "instance", undefined, undefined, {});
+  const query = await channel.exchange("session", "poll");
+  const combined = "poll:" + JSON.stringify({ request: query.request, error: "STALE_TARGET" });
+  await assert.rejects(channel.exchange("other", combined), /STALE_TARGET/);
+  const refused = assert.rejects(first, /STALE_TARGET/);
+  const poll = channel.exchange("session", combined);
+  await refused;
+  const second = channel.ask("session", "get_selection");
+  const next = await poll;
+  assert.equal(next.tool, "get_selection");
+  await assert.rejects(channel.exchange("session", combined), /STALE_TARGET/);
+  const response = JSON.stringify({ request: next.request, value: null });
+  await assert.rejects(channel.exchange("session", "poll:" + response), /INVALID_INPUT/);
+  assert.equal(await channel.exchange("session", response), null);
+  assert.equal(await second, null);
+});

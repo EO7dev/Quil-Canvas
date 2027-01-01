@@ -291,8 +291,10 @@ export function LivePreview({
     const exchange = api.inspection;
     let stopped = false;
     async function listen() {
+      let payload = "poll";
       while (!stopped) {
-        const res = await exchange(server.session, "poll");
+        const res = await exchange(server.session, payload);
+        payload = "poll"; // Never resend a reply after a lost response.
         if (stopped) return;
         if (!res.ok) {
           await new Promise((r) => setTimeout(r, 800));
@@ -302,18 +304,20 @@ export function LivePreview({
         const active = targetLink();
         const reply = await share(active, server.session, res.value, api, historyRestoreGuard.current);
         if (stopped) return;
-        await exchange(
-          server.session,
-          JSON.stringify(
-            active === targetLink()
-              ? reply
-              : res.value.tool === "command_verify"
-                ? { request: reply.request, value: "waiting" }
-                : ["get_selection", "command_capture", "command_history_target"].includes(res.value.tool)
-                  ? { request: reply.request, error: "BRIDGE_UNAVAILABLE" }
-                  : { request: reply.request, error: "STALE_TARGET" },
-          ),
+        const serialized = JSON.stringify(
+          active === targetLink()
+            ? reply
+            : res.value.tool === "command_verify"
+              ? { request: reply.request, value: "waiting" }
+              : ["get_selection", "command_capture", "command_history_target"].includes(res.value.tool)
+                ? { request: reply.request, error: "BRIDGE_UNAVAILABLE" }
+                : { request: reply.request, error: "STALE_TARGET" },
         );
+        if (api.replyPoll && [
+          "get_layout_context", "get_layout_constraints", "get_layout_issues",
+          "get_editable_properties", "assess_layout_change", "get_layout_impact", "verify_layout",
+        ].includes(res.value.tool)) payload = "poll:" + serialized;
+        else await exchange(server.session, serialized);
       }
     }
     void listen().catch(() => {

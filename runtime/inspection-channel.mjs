@@ -305,7 +305,9 @@ export function inspectionChannel() {
         dispatch();
       });
     }
-    const reply = JSON.parse(payload);
+    // Reserve the next read only after consuming a matching layout reply.
+    const combined = typeof payload === "string" && payload.startsWith("poll:{");
+    const reply = JSON.parse(combined ? payload.slice(5) : payload);
     // The watcher already rejected this read. Discard its late response once,
     // without evaluating the payload or touching the current request.
     if (retired.has(reply?.request) && retired.get(reply.request) === session) {
@@ -319,6 +321,7 @@ export function inspectionChannel() {
       reply?.request !== job.query.request
     )
       reject("STALE_TARGET");
+    if (combined && !Object.hasOwn(layoutTools, job.query.tool)) reject("INVALID_INPUT");
     if (
       [
         "UNMAPPED",
@@ -359,7 +362,7 @@ export function inspectionChannel() {
         job.finish("BRIDGE_UNAVAILABLE");
       else job.finish(null, parsed.data);
     }
-    return null;
+    return combined ? exchange(session, "poll") : null;
   }
   return { ask, askCommand, readSelection, reset, exchange };
 }

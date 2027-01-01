@@ -155,7 +155,7 @@ export async function connectLocal(): Promise<StudioProjects | undefined> {
   async function call(args: StudioRequest) {
     if (expired) throw Error(restart);
     const session=args[1];
-    const polling=args[0]==="inspection" && args[2]==="poll";
+    const polling=args[0]==="inspection" && (args[2]==="poll" || args[2]?.startsWith("poll:{"));
     if(args[0]==="stop")polls.get(session)?.abort();
     const control=polling?new AbortController():undefined;
     if(control)polls.set(session,control);
@@ -404,6 +404,7 @@ export async function connectLocal(): Promise<StudioProjects | undefined> {
       ...(paired.components==="components-v1" ? {components:(session,payload)=>request(["components",session,payload])} : {}),
       visual: (session, payload) => request(["visual", session, payload]),
       mapping: (session, payload) => request(["mapping", session, payload]),
+      replyPoll: paired.replyPoll==="inspection-v1",
       inspection: (session, payload) =>
         request(["inspection", session, payload]),
       evidence: (session, value) => request(["evidence", session, value]),

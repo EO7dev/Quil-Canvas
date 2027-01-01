@@ -755,6 +755,7 @@ export interface StudioRuntime {
   visual?(session:SessionId,payload:string):Task<VisualResult>;
   mapping?(session:SessionId,payload:string):Task<MappingTrace>;
   authorizeCase?(session: SessionId, id: string, target?: "artboard"): Task<string>;
+  readonly replyPoll?: boolean;
   inspection?(session: SessionId, payload: string): Task<InspectionQuery | null>;
   evidence?(session: SessionId, value: string): Task<void>;
   report?(session: SessionId, state: string): Task<void>;
