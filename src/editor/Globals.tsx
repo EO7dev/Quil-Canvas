@@ -107,6 +107,7 @@ export function Globals({
   currentBoard,
   availableBoards,
   canExtract,
+  nextProject,
   close,
   history,
   editable,
@@ -119,6 +120,7 @@ export function Globals({
   currentBoard:()=>GlobalBoard|null;
   availableBoards:()=>GlobalBoard[];
   canExtract:boolean;
+  nextProject:boolean;
   close: () => void;
   history: GlobalHistory;
   editable: boolean;
@@ -236,7 +238,7 @@ export function Globals({
         reason === "STALE_REVISION"
           ? "Source changed. Refresh and review again."
           : reason === "UNVERIFIED"
-            ? "No immediate change could be confirmed on this board."
+            ? "No immediate change could be confirmed on this board. Wait for the page to finish loading, then preview again or choose a board that uses this style."
             : reason === "PROJECT_LIMIT"
               ? "This artboard exceeds the safe preview size. Open a smaller page or browse source styles only."
             : reason === "AMBIGUOUS_SOURCE"
@@ -432,19 +434,38 @@ export function Globals({
       // several seconds on Tailwind and Next. Recheck the receipt's render
       // without issuing another mutation. A deadline keeps it bounded.
       say("Source written. Checking the live result…");
-      const deadline=performance.now()+12000;
+      // Next rebuilds can replace the entire compiler and iframe. Once
+      // the first sample matches, confirm the second without a long backoff.
+      const deadline=performance.now()+(nextProject ? 30000 : 12000);
+      // Hot reload can briefly expose the expected CSS before replacing it.
+      // Require two independently settled samples from the current boards.
+      let previous: Link[] | undefined;
       for(let attempt=0;performance.now()<deadline;attempt++){
-        await new Promise(done=>setTimeout(done,Math.min(1200,120+attempt*200,Math.max(0,deadline-performance.now()))));
+        await new Promise(done=>setTimeout(done,Math.min(previous ? 160 : 1200,120+attempt*200,Math.max(0,deadline-performance.now()))));
         if(!alive.current||performance.now()>=deadline)break;
         try{
-          const checks=await Promise.all(proof.proofs.map(async b=>{
-            const link=resolveBoard(b);
+          const links = proof.proofs.map(b => {
+            const link = resolveBoard(b);
+            if (!link) throw Error("UNVERIFIED");
+            return link;
+          });
+          const checks=await Promise.all(proof.proofs.map(async (b, i)=>{
+            const link=links[i];
             if(intent==="commit"&&link===b.link)try{await guest(link,{op:"verify",ticket:token});return "mounted";}catch{}
             const observed=z.object({signature:z.string().length(64)}).parse(await guest(link,{op:"resample",edits:proof.edits}));
             if(observed.signature!==b.signature)throw Error("UNVERIFIED");return "resampled";
           }));
+          if (!alive.current || performance.now() >= deadline ||
+              proof.proofs.some((b,i) => resolveBoard(b) !== links[i])) {
+            previous = undefined;
+            continue;
+          }
+          if (!previous || links.some((link,i) => previous?.[i] !== link)) {
+            previous = links;
+            continue;
+          }
           message=label+(checks.every(x=>x==="mounted")?" · mounted sample matches preview":" · resampled styles match reviewed result");break;
-        }catch{}
+        }catch{ previous = undefined; }
       }
     }
     say(message);

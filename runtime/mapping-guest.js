@@ -1,6 +1,17 @@
 // Runs only on an explicit inspection request. Never send text, location or
 // stylesheet bytes to MCP. The host independently reads the approved files.
 const authoredMirrors = new Map();
+// Direct Vite CSS can carry an appended inline source map. Only separate a
+// compiler suffix at the recorded source boundary. Callers still hash the
+// complete authored prefix and verify the mounted stylesheet independently.
+function authoredStyleText(record, style, text) {
+  if (!record?.direct || record.moduleCss || record.style !== style ||
+      record.text !== text || !Number.isSafeInteger(record.sourceLength) ||
+      record.sourceLength <= 0 || record.sourceLength >= text.length) return text;
+  const suffix = text.slice(record.sourceLength);
+  return /^\s*\/\*# sourceMappingURL=data:application\/json[^,\s*]*,[A-Za-z0-9+/=]+ \*\/\s*$/.test(suffix)
+    ? text.slice(0, record.sourceLength) : text;
+}
 async function mappingEvidence(
   node,
   view,
@@ -59,12 +70,14 @@ async function mappingEvidence(
         styleSize += text?.length ?? 0;
         if (styleSize > 4000000 || loaded.length >= 128)
           return { error: "UNSUPPORTED" };
-        if (!text || text !== m.text || (await digest(text)) !== m.revision)
+        const source = authoredStyleText(m, m.style, text);
+        if (!source || text !== m.text || (await digest(source)) !== m.revision ||
+            !m.style.isConnected || m.style.textContent !== text)
           continue;
         styles.push({
           file: id,
           viteId: m.style.getAttribute("data-vite-dev-id"),
-          text,
+          text: source,
         });
         loaded.push({ file: id, revision: m.revision, output: m.output });
       }

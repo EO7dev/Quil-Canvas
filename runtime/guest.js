@@ -458,9 +458,10 @@ async function receive(data, port) {
     if (styles.length !== 1) return;
     const style = styles[0],
       text = style.textContent;
+    const source = authoredStyleText(previewDriver.modules()?.get(data.file), style, text);
     const revision = Array.from(
       new Uint8Array(
-        await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text)),
+        await crypto.subtle.digest("SHA-256", new TextEncoder().encode(source)),
       ),
       (v) => v.toString(16).padStart(2, "0"),
     ).join("");

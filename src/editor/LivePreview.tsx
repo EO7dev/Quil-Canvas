@@ -84,39 +84,56 @@ export function LivePreview({
   const [cases, setCases] = useState<RegisteredCase[]>([]),
     [play, setPlay] = useState("idle"),
     [motion, setMotion] = useState("running");
+  // Configure reports are snapshots. An old poll cannot finish a newer action.
+  const scenarioEpoch = useRef(0);
+  const scenarioBusy = useRef(false);
   async function playback(item?: RegisteredCase) {
     padding.invalidateHistoryTarget();
     if (!(await padding.beforeChange())) return;
     const active = bridge.current;
-    if (!active) return;
+    if (!active || scenarioBusy.current) return;
+    scenarioBusy.current = true;
+    const epoch = ++scenarioEpoch.current;
     setSwitching(true);
-    if (item) {
-      const permit = await api.authorizeCase?.(server.session, item.id);
-      if (
-        !permit?.ok ||
-        permit.value !== item.version ||
-        active !== bridge.current
-      ) {
-        setSwitching(false);
+    try {
+      if (item) {
+        const permit = await api.authorizeCase?.(server.session, item.id);
+        if (
+          !permit?.ok ||
+          permit.value !== item.version ||
+          active !== bridge.current
+        ) {
+          if (epoch !== scenarioEpoch.current) return;
+          fail(
+            "Scenario unavailable or changed. Refresh the state list and try again.",
+          );
+          return;
+        }
+      }
+      const result = await active.inspection.scenario(
+        item ? "activate_scenario" : "reset_scenario",
+        item,
+      );
+      if (bridge.current === active) {
+        setPlay(result.ok ? (item ? "verified" : "idle") : "check state");
         fail(
-          "Scenario unavailable or changed. Refresh the state list and try again.",
+          result.ok
+            ? ""
+            : result.error.message + " Reset or refresh the preview.",
         );
-        return;
+      }
+    } catch {
+      if (bridge.current === active) {
+        setPlay("check state");
+        fail("Scenario interrupted. Reset or refresh the preview.");
+      }
+    } finally {
+      if (epoch === scenarioEpoch.current) {
+        scenarioBusy.current = false;
+        ++scenarioEpoch.current;
+        setSwitching(false);
       }
     }
-    const result = await active.inspection.scenario(
-      item ? "activate_scenario" : "reset_scenario",
-      item,
-    );
-    if (bridge.current === active) {
-      setPlay(result.ok ? (item ? "verified" : "idle") : "check state");
-      fail(
-        result.ok
-          ? ""
-          : result.error.message + " Reset or refresh the preview.",
-      );
-    }
-    setSwitching(false);
   }
   useEffect(
     () => setMotion("running"),
@@ -146,7 +163,7 @@ export function LivePreview({
     if (!lastEdit?.check || saving) return;
     let cancelled = false,
       timer: number;
-    const until = Date.now() + 6000;
+    const until = Date.now() + (catalog.framework === "next" ? 22000 : 6000);
     const { check, route } = lastEdit;
     async function verify() {
       const active = targetLink();
@@ -193,6 +210,8 @@ export function LivePreview({
       },
     } as const;
     const active = targetLink();
+    const editedBoard = activeBoard.current?.board;
+    const editedRoute = targetRoute();
     if (!api.visual || (!active && !("undo" in input)) || saving || padding.locked) return stale;
     const apply = "undo" in input || !!input.commit;
     if (apply) padding.invalidateHistoryTarget();
@@ -219,8 +238,11 @@ export function LivePreview({
             ? "Saved · Checking live value"
             : "Saved · Render unverified",
           check: result.value.check,
-          route: targetRoute(),
-          owner:boardMode.current&&active?new WeakRef(active):undefined,
+          route: editedRoute,
+          owner: editedBoard && active ? new WeakRef(
+            !editedBoard.scenario && catalog.framework === "next" &&
+            activeBoard.current?.board === editedBoard ? activeBoard.current.link : active
+          ) : undefined,
           undo: result.value.undo,
         });
       } else if (result.ok && result.value.status === "undone")
@@ -358,6 +380,10 @@ export function LivePreview({
   }
   function loaded() {
     // A new document has no registered scenarios until its own configure reply.
+    ++scenarioEpoch.current;
+    if (scenarioBusy.current) setSwitching(false);
+    scenarioBusy.current = false;
+    setPlay("idle");
     setCases([]);
     observed.current = "unavailable";
     bridge.current?.dispose();
@@ -395,6 +421,7 @@ export function LivePreview({
     let stopped = false,
       timer: number;
     async function tick() {
+      const startedAt = scenarioEpoch.current;
       const res = await api.status(server.session);
       if (stopped) return;
       if (!res.ok && res.error.code !== "BUSY") setHealth(res.error.message);
@@ -411,13 +438,14 @@ export function LivePreview({
       if (
         res.ok &&
         server.instrumented &&
-        bridge.current?.inspection.available
+        startedAt === scenarioEpoch.current && !scenarioBusy.current && bridge.current?.inspection.available
       ) {
         const active = bridge.current;
+        const epoch = scenarioEpoch.current;
         const items = res.value.cases ?? [];
         const result = await active.inspection.configure(items);
         if (stopped) return;
-        if (active === bridge.current) {
+        if (active === bridge.current && epoch === scenarioEpoch.current) {
           const nextCases = result.ok ? items : [];
           setCases(old => JSON.stringify(old) === JSON.stringify(nextCases) ? old : nextCases);
           setPlay(
@@ -576,13 +604,15 @@ export function LivePreview({
     if (!stale || connection || padding.locked) return;
     // A save can invalidate an in-flight scan. Retry only the read, never
     // the edit. Keep the error visible until a fresh catalog is accepted.
-    if (scanFailure) {
+    if (scanFailure?.version === changeVersion) {
       const { code, retryable } = scanFailure.fault;
-      if (!retryable || (code !== "BUSY" && code !== "STALE_REVISION")) return;
+      // The registry marks BUSY non-retryable for general operations.
+      // This path is an idempotent catalog read only, never a launch or save.
+      if (code !== "BUSY" && !(retryable && code === "STALE_REVISION")) return;
     }
     const attempts = scanFailure?.version === changeVersion ? scanFailure.attempts : 0;
-    if (attempts >= 4) return;
-    const timer = setTimeout(() => void rescan(true), 250 * 2 ** attempts);
+    if (attempts >= 6) return;
+    const timer = setTimeout(() => void rescan(true), Math.min(250 * 2 ** attempts, 3000));
     return () => clearTimeout(timer);
   }, [stale, connection, scanFailure, changeVersion, catalog, padding.locked]);
   async function resizeViewport(next: number) {
@@ -687,6 +717,7 @@ export function LivePreview({
       if(ready&&!board.scenario)globalBoards.current.set(key,globalBoard(link,board));
       else if(globalBoards.current.get(key)?.link===link)globalBoards.current.delete(key);
     },
+    next: catalog.framework === "next",
     globals:api.components&&server.owned&&server.instrumented&&!padding.visible?()=>showSheet("Globals"):undefined,
     canDraft:!!api.hybrid&&!!selection.observation&&!selection.observation.context.scenario, acknowledgement, activeRoute:activeBoard.current?.board.route,
     selectAncestor:id=>void inspect("select",id),
@@ -698,7 +729,13 @@ export function LivePreview({
       inFlightPick.current=null;
       // Keep the board only. A new document must prove a fresh element binding
       // through command_history_target before any history write can run.
-      activeBoard.current = {link, board:activeBoard.current.board};
+      const board = activeBoard.current.board;
+      activeBoard.current = {link, board};
+      // Only transfer the read-only proof to the same mounted default board.
+      // The frame must still match the exact source, site, route and viewport.
+      if (!board.scenario && catalog.framework === "next")
+        setLastEdit(old => old?.owner?.deref() === previous && old.check &&
+          old.route === board.route ? {...old, owner: new WeakRef(link)} : old);
       selectBoard(emptySelection);
     },
     panel:boards && (activeBoard.current||padding.locked)?panel:null,
@@ -791,7 +828,7 @@ export function LivePreview({
           locked={!server.instrumented || locked || status !== "Live" || stale}
           projects={()=>showSheet("Projects")} settings={()=>showSheet("Preview settings")} agent={()=>showSheet("Agent")}
           change={preview=>{if(!preview){padding.invalidateHistoryTarget();boardMode.current=true;setBoards(true)}}}/>
-        {(workspaceSheet==="Globals"||workspaceSheet==="Selection globals")?<Globals observed={workspaceSheet==="Selection globals"} historyLocked={locked||status!=="Live"} key={server.session} api={api} session={server.session} target={targetLink} currentBoard={selectedGlobalBoard} availableBoards={availableGlobalBoards} canExtract={catalog.framework==="react-vite"} history={globalHistory.current} editable={editing&&!locked&&!stale} close={()=>showSheet("")}/>:workspaceSheet==="Agent" && api.agentWorkspace ? <Agents
+        {(workspaceSheet==="Globals"||workspaceSheet==="Selection globals")?<Globals observed={workspaceSheet==="Selection globals"} historyLocked={locked||status!=="Live"} key={server.session} api={api} session={server.session} target={targetLink} currentBoard={selectedGlobalBoard} availableBoards={availableGlobalBoards} canExtract={catalog.framework==="react-vite"} nextProject={catalog.framework==="next"} history={globalHistory.current} editable={editing&&!locked&&!stale} close={()=>showSheet("")}/>:workspaceSheet==="Agent" && api.agentWorkspace ? <Agents
           api={api.agentWorkspace} session={server.session} path={lastRoute.current}
           context={[catalog.label,lastRoute.current,selection.observation?.tag??"Page",
             selection.observation?.target.site,selection.observation?.context.scenario,

@@ -7,7 +7,7 @@ Use a fresh copy for each rehearsal or recording. Leave boxes open until verifie
 
 ## 1. Prepare before recording
 
-- [ ] Use a clean, disposable checkout of `feat/quil-react-studio`. Record `git rev-parse --short HEAD` above and confirm `git status --short` is empty.
+- [ ] Use a clean, disposable checkout of `main`. Record `git rev-parse --short HEAD` above and confirm `git status --short` is empty.
 - [ ] Check Git, npm, Node 24.11+ within 24.x and desktop Chrome or Chromium. Set `CHROMIUM` to the browser executable if needed.
 - [ ] From the Quil root, run `npm ci --ignore-scripts` and then `npm run practice`. Let the first build and Orbit dependency installation finish before presenting.
 - [ ] Keep the terminal running. Hide the private pairing URL, notifications, personal tabs and credentials from the recording.

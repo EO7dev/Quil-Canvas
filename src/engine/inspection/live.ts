@@ -220,7 +220,9 @@ export function liveInspection(
         clearTimeout(timer);
         resolve(r);
       };
-      const timer = setTimeout(() => finish(failure("TIMEOUT")), action==="globals"&&["preview","discard","finish"].includes((fields.input as {op?:string})?.op??"")?4000:1000);
+      // Activation includes a bounded rollback on missing evidence.
+      const scenario = action === "activate_scenario" || action === "reset_scenario";
+      const timer = setTimeout(() => finish(failure("TIMEOUT")), scenario ? 3500 : action==="globals"&&["preview","discard","finish"].includes((fields.input as {op?:string})?.op??"")?4000:1000);
       pending.set(request, {
         cancel: () => finish(failure("STALE_TARGET")),
         receive(m) {

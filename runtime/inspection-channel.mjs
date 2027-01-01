@@ -279,7 +279,7 @@ export function inspectionChannel() {
       history,
     };
     return new Promise((resolve, fail) => {
-      const timer = setTimeout(() => finish("BRIDGE_UNAVAILABLE"), 2200);
+      const timer = setTimeout(() => finish("BRIDGE_UNAVAILABLE"), tool === "activate_scenario" || tool === "reset_scenario" ? 4500 : 2200);
       function finish(code, value, sourceInvalidated = false) {
         clearTimeout(timer);
         job = undefined;

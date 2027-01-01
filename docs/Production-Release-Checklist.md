@@ -30,7 +30,9 @@ Run in a clean checkout with the candidate lockfile. Preserve logs without crede
 
 ```sh
 npm ci --ignore-scripts
+npm ci --ignore-scripts --prefix practice
 npm run build:connect
+npm run check:package
 npm test
 npm run check:connect
 npm run check:connect:browser

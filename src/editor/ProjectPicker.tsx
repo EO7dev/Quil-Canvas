@@ -274,6 +274,10 @@ export function ProjectPicker() {
                         {review.label} · {review.manager} · {review.script} ·{" "}
                         {review.manifest.slice(0, 10)}
                       </p>
+                      <p>{runtime.designBranch
+                        ? "Edits go to the separate design worktree on " + runtime.designBranch + "."
+                        : "Edits write directly to this project. Save your current work before editing."}</p>
+                      {!runtime.components && <p>Globals and component controls are unavailable on this connection. Use a current local Studio session for these tools.</p>}
                       {review.next && <p>
                         Launch with {review.next.compiler} at {review.next.home}. Inspect mounted elements.
                         Edit only verified project sources.

@@ -95,6 +95,8 @@ for (const router of ["pages", "app"])
           await page.waitForTimeout(120);
         }
         assert.ok(rendered, await dialog.innerText());
+        // Rebinding only the frame must still verify the original source receipt.
+        await dialog.getByText("Saved · Live value matches", {exact:true}).waitFor({timeout: 24000});
         assert.deepEqual(errors, []);
       },
     );

@@ -401,7 +401,7 @@ export async function connectLocal(): Promise<StudioProjects | undefined> {
       authorizeCase: (session, id, target) => target === "artboard"
         ? request(["authorize_artboard", session, id])
         : request(["authorize_case", session, id]),
-      components:(session,payload)=>request(["components",session,payload]),
+      ...(paired.components==="components-v1" ? {components:(session,payload)=>request(["components",session,payload])} : {}),
       visual: (session, payload) => request(["visual", session, payload]),
       mapping: (session, payload) => request(["mapping", session, payload]),
       inspection: (session, payload) =>

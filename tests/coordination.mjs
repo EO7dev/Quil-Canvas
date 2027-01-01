@@ -5,6 +5,7 @@ import {
   readFile,
   writeFile,
   rm,
+  chmod,
   symlink,
   link,
   unlink,
@@ -145,7 +146,14 @@ test("lost acknowledgement, concurrent edit during staging and crash reconciliat
         after: hash("after"),
         pid: 2147483647,
       }),
+      {mode: 0o600},
     );
+    if (process.platform !== "win32") {
+      const journal = join(dir, "pending.json");
+      await chmod(journal, 0o644);
+      assert.throws(c.recover, /RECOVERY_REQUIRED/);
+      await chmod(journal, 0o600);
+    }
     await writeFile(join(root, "main.jsx"), text);
     if (text === "unexpected") assert.throws(c.recover, /RECOVERY_REQUIRED/);
     else

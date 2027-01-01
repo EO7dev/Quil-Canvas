@@ -169,7 +169,7 @@ export async function startLocal(
       pairing = undefined;
       deadline = now() + 15 * minute;
       applyEnabled = hybrid && h["x-quil-version"] === "0.12";
-      return send(200, {token, ...(!studio ? {...(setup ? {installMode:setup.mode}:{}),...(review?.agents ? {agentWorkspace:true}:{}),code:"session-v1",review:!!review,designBranch:review?.branch} : {}), ...(connector ? {connector: {protocol:"connect-v1", version:connector.version}} : {}), ...(applyEnabled ?
+      return send(200, {token, ...(!studio ? {...(setup ? {installMode:setup.mode}:{}),...(review?.agents ? {agentWorkspace:true}:{}),components:"components-v1",code:"session-v1",review:!!review,designBranch:review?.branch} : {}), ...(connector ? {connector: {protocol:"connect-v1", version:connector.version}} : {}), ...(applyEnabled ?
         {hybrid:"proposal-only-v1",hybridApply:"reviewed-apply-v1"} : {})});
     }
     if (!token || h.authorization !== "Bearer " + token) return send(401);
@@ -484,7 +484,10 @@ export async function startLocal(
         nextAction:"Refresh the project after the command finishes.",retryable:true,
       }});
     }
-    if(args[0]==="components" && pendingRead) await pendingRead.promise;
+    if (pendingRead && ["components", "authorize_case", "authorize_artboard", "rescan"].includes(args[0])) {
+      await pendingRead.promise;
+      if (closing || now() >= deadline) return send(401);
+    }
     if (healthCheck && ["stop", "components", "visual", "authorize_case", "authorize_artboard"].includes(args[0])) {
       await healthCheck.promise;
       if (closing || now() >= deadline) return send(401);

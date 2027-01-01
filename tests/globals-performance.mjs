@@ -50,5 +50,7 @@ test(
     times.sort((a, b) => a - b);
     console.log({ firstPage, loaded, p50: times[49], p95: times[94], max: times.at(-1) });
     assert.equal(times.length, 100);
+    if (process.env.QUIL_STRICT_LAYOUT_PERF === "1")
+      assert.ok(times[94] <= 50, "Globals search p95 exceeded 50 ms");
   },
 );

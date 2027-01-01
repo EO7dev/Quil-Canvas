@@ -189,7 +189,7 @@ test(
     assert.equal(await panel.getByRole("slider").inputValue(), "51");
     await click("Side by side");
     await f.write("app.css", "article { color:red }");
-    await panel.getByText(/Source or state changed/).waitFor({timeout:15000});
+    await panel.getByText(/This comparison is out of date/).waitFor({timeout:15000});
     assert.equal(await img.count(), 0);
     assert.deepEqual(errors, []);
   },

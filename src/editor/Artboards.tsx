@@ -47,6 +47,7 @@ import type { LivePaddingController } from "./useLivePadding";
 
 type Link = ReturnType<typeof connectFrame>;
 export interface BoardEditor {
+  next: boolean;
   globals?:()=>void;
   globalBoard?: (link:Link,board:Board,ready:boolean)=>void;
   current: Link | null;
@@ -182,10 +183,20 @@ function BoardFrame({
     const delay = setTimeout(
       () => {
         mount(true);
-        deadline.current = Date.now() + 12000;
+        deadline.current = Date.now() + (latest.current.next ? 30000 : 12000);
         timer.current = window.setInterval(() => {
-          if (bridge.current?.expired() || Date.now() > deadline.current)
-            refuse("No response");
+          const expired = bridge.current?.expired();
+          // A Next navigation can spend several seconds in the compiler after
+          // pagehide. Hide hit testing until the replacement proves liveness.
+          // Keep the frame mounted, without replaying a scenario or a write.
+          if (expired && latest.current.next && !scenario) {
+            if (!Number.isFinite(deadline.current)) {
+              deadline.current = Date.now() + 20000;
+              latest.current.globalBoard?.(bridge.current!, board, false);
+              setStatus("Updating");
+            }
+          } else if (expired) return refuse("No response");
+          if (Date.now() > deadline.current) refuse("No response");
         }, 500);
       },
       attempt ? 0 : 120,
@@ -230,7 +241,7 @@ function BoardFrame({
         if (next.state !== "live") {
           latest.current.globalBoard?.(active,board,false);
           if (!Number.isFinite(deadline.current))
-            deadline.current = Date.now() + 12000;
+            deadline.current = Date.now() + (latest.current.next ? 20000 : 12000);
           setStatus(next.state === "rebuilding" ? "Updating" : "Loading");
           return;
         }

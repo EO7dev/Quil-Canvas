@@ -57,7 +57,7 @@ function createPlayback(changed) {
           blocked = true;
         } else {
           let stable = 0;
-          const deadline = performance.now() + 240;
+          const deadline = performance.now() + 1200;
           while (performance.now() < deadline) {
             await new Promise((resolve) => setTimeout(resolve, 16));
             if (!currentProvider(old) || performance.now() >= deadline) break;
@@ -165,7 +165,7 @@ function createPlayback(changed) {
         Promise.resolve(outcome).catch(() => {});
         throw Error();
       }
-      const end = performance.now() + 650;
+      const end = performance.now() + 1600;
       let consecutive = 0;
       while (
         active === record &&

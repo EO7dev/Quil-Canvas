@@ -69,7 +69,9 @@ async function exercise(t, root, file, selector) {
     assert.deepEqual(await colours(), before);
     await click("Preview changes");
     await click("Apply globals");
-    await panel.getByText(/Saved ·/).waitFor();
+    // The UI separately checks source and render. A disk-only receipt
+    // cannot stand in for matching the preview in this acceptance test.
+    await panel.getByText(/Saved · (mounted sample matches|resampled styles match)/).waitFor({ timeout: selector === "main strong" ? 38000 : 18000 });
     console.log("Receipt", await panel.getByRole("status").innerText());
     assert.equal(
       await readFile(file, "utf8"),

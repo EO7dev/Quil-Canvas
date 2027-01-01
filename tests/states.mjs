@@ -453,3 +453,43 @@ test("React StrictMode, batched state restoration and unmounted provider", async
   );
   assert.deepEqual(errors, []);
 });
+
+test("delayed render and reset survive a status poll and restore exactly once", async t => {
+  const {root,write} = await fixture(t);
+  await write("development.mjs",await readFile("runtime/development.mjs"));
+  await write("main.jsx",`
+    import {installCases} from "./development.mjs";
+    const node=document.createElement("article");
+    node.dataset.quilEvidence="ready";
+    node.textContent="Ready";
+    document.querySelector("#root").appendChild(node);
+    window.applies=window.restores=0;
+    installCases("payments",[{id:"payments.empty",kind:"fixture",fixture:"empty",expected:"empty",data:"empty"}], {
+      read:()=>node.dataset.quilEvidence,
+      render({data, signal}){
+        window.applies++;
+        setTimeout(()=>{if(!signal.aborted)node.dataset.quilEvidence=data},850);
+        return true;
+      },
+      restore(old){
+        window.restores++;
+        setTimeout(()=>{node.dataset.quilEvidence=old},400);
+        return true;
+      }
+    });
+  `);
+  const {runtime,button,live,frame,launch,click}=await studio(t,root,{state:await temp(t)});
+  await button("Review dev").waitFor();
+  await runtime.agent("connect");
+  const {files}=await runtime.agent("get_context");
+  const {revision}=files.find(x=>x.path==="main.jsx");
+  await runtime.agent("register_scenarios",{scenarios:[{...sample,dependencies:[{path:"main.jsx",revision}]}]});
+  await launch();
+  await click(sample.label);
+  await live.getByText("Scenario · verified",{exact:true}).waitFor();
+  const article=frame.locator("article");
+  assert.equal(await article.getAttribute("data-quil-evidence"),"empty");
+  await click("Reset scenario");
+  await button("Reset scenario").waitFor({state:"hidden"});
+  assert.deepEqual(await article.evaluate(node=>[node.dataset.quilEvidence,window.applies,window.restores]),["ready",1,1]);
+});

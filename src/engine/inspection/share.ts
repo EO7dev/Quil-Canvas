@@ -85,6 +85,15 @@ export async function share(
       ? { request, value: context(result.value) }
       : { request, error: result.error.code };
   }
+  // The guest layout probe checks the current selection, live instance and
+  // scenario, then observes geometry in that same turn. A separate selected()
+  // observation duplicates the full layout read and can already be stale.
+  if (instance && query.layout && (tool === "get_layout_context" ||
+      tool === "get_layout_constraints" || tool === "get_layout_issues")) {
+    const result = await read.layout(instance, tool, query.layout);
+    if (await frameRetired()) return unavailable;
+    return result.ok ? { request, value: result.value } : { request, error: result.error.code };
+  }
   const response = await read.selected();
   if (["get_selection", "command_capture"].includes(tool) && await frameRetired())
     return unavailable;

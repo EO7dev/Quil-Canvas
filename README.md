@@ -9,21 +9,25 @@ Open a local React app in your desktop browser, explore its pages and states, an
 You'll need Git, access to this repository, Node.js **24.11.0 or later within 24.x**, npm and a desktop Chromium browser such as Chrome or Edge on the same computer. Check your Node version with `node -v`.
 
 ```sh
-git clone --branch feat/quil-react-studio https://github.com/EO7dev/Quil-Canvas.git
+git clone --branch main https://github.com/EO7dev/Quil-Canvas.git
 cd Quil-Canvas
 npm ci --ignore-scripts
+git rev-parse HEAD
 ```
 
 Already cloned Quil? Save any local work first, then run these commands in the Quil checkout instead.
 
 ```sh
 git fetch origin
-git switch feat/quil-react-studio
+git switch main
 git pull --ff-only
 npm ci --ignore-scripts
+git rev-parse HEAD
 ```
 
-Run both launch commands below from **Quil-Canvas**. Choose one at a time. Keep the terminal open while editing. If your browser doesn't open automatically, use the single-use link printed in the terminal within five minutes. **Keep the link private** because it grants access to the project. Hide it when sharing screenshots or recording a demo.
+For a pilot, use the exact commit recorded for the [qualified build](docs/Launch-Candidate.md). The default Studio command edits a separate Git worktree. Practice, direct mode and the standalone connector write to their selected folders.
+
+Run the launch commands below from **Quil-Canvas**. Choose one at a time. Keep the terminal open while editing. If your browser doesn't open automatically, use the single-use link printed in the terminal within five minutes. **Keep the link private** because it grants access to the project. Hide it when sharing screenshots or recording a demo.
 
 ## A. Run the Orbit finance demo
 
@@ -108,7 +112,7 @@ The worktree preserves uncommitted changes. After reconnecting, `--diff` shows G
 
 In **Code**, find **Visual diff** below the patch. Select the local route, default or registered offline fixture, and desktop (1440), tablet (768) or mobile (390). Click **Capture**, then switch between **Side by side** and **Slider**. Images compare the entire workspace against the session's starting commit, even when viewing an individual edit. Practice and direct editing use the source at launch. Recapture after edits.
 
-The source launchers use local Chrome or Chromium. Set `CHROMIUM` to its executable path if discovery fails. Capture supports small plain Vite apps with a root `index.html` and installed dependencies. It renders fresh snapshots with Quil's Vite configuration, without project plugins, environment files, remote requests or live login state. Custom configurations, live data, Next.js and large projects may render differently or be unavailable. Check the running app before shipping. Run `npm run check:sessions` for the session and capture tests.
+The source launchers use local Chrome or Chromium. Set `CHROMIUM` to its executable path if discovery fails. Capture supports small plain Vite apps with a root `index.html` and installed dependencies. It renders fresh snapshots with Quil's Vite configuration, without project plugins, environment files, remote requests or live login state. Custom configurations, live data, Next.js and large projects may render differently or be unavailable. Check the running app before shipping. Install the practice dependencies with `npm ci --ignore-scripts --prefix practice` before running `npm run check:sessions` for the session and capture tests.
 
 ## Stop or reconnect
 

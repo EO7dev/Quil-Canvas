@@ -31,16 +31,6 @@ test(
       "package-lock.json",
     ])
       await cp(join(from, path), join(root, path), { recursive: true });
-    // Keep the repository's generated routes fixed. Regeneration during launch
-    // changes the editor revision before any Globals request.
-    const config = join(root, "vite.config.ts");
-    await writeFile(
-      config,
-      (await readFile(config, "utf8")).replace(
-        /    tanstackRouter\(\{[\s\S]*?\}\),/,
-        "",
-      ),
-    );
     const manifest = JSON.parse(
       await readFile(join(from, "package.json"), "utf8"),
     );

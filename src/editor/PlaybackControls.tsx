@@ -109,6 +109,8 @@ export function PlaybackControls({
               windowMs: 5000,
             });
           else {
+            if (!api.components)
+              throw Error("No live animation found. Open local Studio to preview a source-defined animation.");
             if (typeof geometry.site !== "string")
               throw Error("No supported track or source anchor.");
             const scan = await client.source({

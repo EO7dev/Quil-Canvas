@@ -121,6 +121,9 @@ const pair = ["pair", "connect-v1"];
 async function open(s) {
   const paired = await (await s.rpc(pair)).json();
   assert.deepEqual(paired.connector, { protocol: "connect-v1", version });
+  assert.equal(paired.components, s.origin.startsWith("https:") ? undefined : "components-v1");
+  if (s.origin.startsWith("https:"))
+    assert.equal((await s.rpc(["components","stale","{}"], paired.token)).status,403);
   const call = async (args) => {
     const res = await s.rpc(args, paired.token);
     assert.equal(res.status, 200);

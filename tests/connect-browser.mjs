@@ -39,7 +39,7 @@ article { width: 200px; color: var(--q-action); font: 19px serif; }`;
     const child = spawn(
       process.execPath,
       [
-        resolve("dist/connect/runtime/cli.mjs"),
+        process.env.QUIL_TEST_CLI ?? resolve("dist/connect/runtime/cli.mjs"),
         "--no-open",
         ...(studio ? ["--studio=" + studio] : []),
       ],
@@ -85,9 +85,11 @@ article { width: 200px; color: var(--q-action); font: 19px serif; }`;
     await click("Open project");
     await click("Inspect npm");
     await click("Review dev");
+    await page.getByText(/Edits write directly/).waitFor();
     await click("Approve and start");
     const live = page.getByRole("dialog", { name: "Application preview" });
     await live.getByText("Live", { exact: true }).waitFor();
+    assert.equal(await live.getByRole("button", {name:"Globals", exact:true}).count(), studio ? 0 : 1);
     const article = page
       .frameLocator('iframe[title="Imported application"]')
       .locator("article");
@@ -108,11 +110,23 @@ article { width: 200px; color: var(--q-action); font: 19px serif; }`;
     await assertGuest(item);
     assert.equal(await readFile(join(f.root, "app.css"), "utf8"), guest);
     await click("Back to preview");
+    // Simulate a catalog scan racing with route generation. Only reissue
+    // the read. A second launch or write would be a regression.
+    let blocked = false;
+    await page.route("**/rpc", async route => {
+      const request = route.request();
+      if (request.method() === "POST" && request.postDataJSON()[0] === "rescan" && !blocked) {
+        blocked = true;
+        return route.fulfill({json:{ok:false,error:{module:"project",code:"BUSY",
+          retryable:false,message:"Another project operation is active.",nextAction:"Retry."}}});
+      }
+      return route.continue();
+    });
     const refreshed = page.waitForResponse(
-      (r) =>
+      async (r) =>
         r.request().method() === "POST" &&
         r.url().endsWith("/rpc") &&
-        r.request().postDataJSON()[0] === "rescan",
+        r.request().postDataJSON()[0] === "rescan" && (await r.json()).ok,
     );
     await f.write("app.css", "article { width: 246px; }");
     for (
@@ -123,6 +137,7 @@ article { width: 200px; color: var(--q-action); font: 19px serif; }`;
       await new Promise((r) => setTimeout(r, 100));
     assert.equal(await article.evaluate((el) => el.offsetWidth), 246);
     assert.ok((await (await refreshed).json()).ok);
+    assert.equal(blocked, true);
     await live.getByText("Catalog may be stale").waitFor({ state: "hidden" });
     await live.getByRole("button", { name: "Edit", exact: true }).click();
     await live.getByRole("button", { name: "Interact", exact: true }).waitFor();

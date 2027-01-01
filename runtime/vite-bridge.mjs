@@ -102,6 +102,7 @@ export function quilVite({ studio, project, root, files, session }) {
             meta: {
               ...result?.meta,
               quilSource: digest(code),
+              quilCssLength: id.endsWith(".css") ? code.length : undefined,
               quilDirectCss: id.endsWith(".css") && !/@import\b/i.test(code),
               quilSites: [
                 ...(result?.code ?? "").matchAll(
@@ -130,6 +131,7 @@ export function quilVite({ studio, project, root, files, session }) {
           revision,
           globals,
           direct,
+          sourceLength: direct ? this.getModuleInfo(id).meta.quilCssLength : undefined,
           output: digest(code),
           moduleCss: id.endsWith(".module.css"),
           sites: this.getModuleInfo(id).meta.quilSites,

@@ -92,3 +92,25 @@ test("history lookup waits for current intent evidence but refuses explicit revo
   assert.deepEqual(await share(bridge,"session",request,{},guard),{request:request.request,value:{proof:true}});
   assert.equal(calls,2);
 });
+
+test("a single live layout read retains selection refusal and rejects retired frame replies", async () => {
+  const request = {request:crypto.randomUUID(),tool:"get_layout_context",instance:"selected",layout:{}};
+  let generation = 0, reads = 0, retire = false;
+  const bridge = {
+    current:async()=>({ok:true,value:{document:"doc",generation,viewport:"view"}}),
+    inspection:{
+      available:true,
+      selected:()=>assert.fail("duplicate full selection read"),
+      layout:async id=>{
+        reads++;
+        if(retire) generation++;
+        return id === "selected" ? {ok:true,value:{instance:id}} : {ok:false,error:{code:"STALE_TARGET"}};
+      },
+    },
+  };
+  assert.deepEqual((await share(bridge,"session",request,{})).value,{instance:"selected"});
+  assert.equal(reads,1);
+  assert.equal((await share(bridge,"session",{...request,instance:"old"},{})).error,"STALE_TARGET");
+  retire=true;
+  assert.equal((await share(bridge,"session",request,{})).error,"BRIDGE_UNAVAILABLE");
+});

@@ -12,6 +12,7 @@
     "check:agents": "npm run build:connect && node --test --test-concurrency=1 tests/agents.test.mjs tests/agent-workspace.mjs",
     "check:compact": "node scripts/m07-compact.mjs",
     "build:connect": "npm run build && node connector/build.mjs",
+    "check:package": "node scripts/qualify-package.mjs",
     "prestudio": "npm run build:connect",
     "studio": "node scripts/studio.mjs",
     "preview:next": "node scripts/next-native.mjs",
