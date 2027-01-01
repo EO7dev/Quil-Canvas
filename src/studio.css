@@ -496,3 +496,12 @@ pre strong {
 .live-padding-handle span {display:block;width:12px;height:2px;background:var(--q-selection)}
 .live-padding-source pre {max-height:180px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;font-size:var(--q-caption)}
 .live-padding-history {display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+
+.runtime .routes .next-path {display:grid;gap:8px;padding:8px 0}
+.runtime .routes .next-path label {display:grid;gap:4px;color:var(--q-muted);font-size:var(--q-label)}
+.runtime .routes .next-path input {min-width:0;width:100%}
+
+.runtime .routes .quil-playback {display:flex;flex-wrap:wrap;gap:4px;padding:4px 0}
+.runtime .routes .quil-playback output {font:inherit;color:var(--q-muted)}
+.runtime .routes .quil-playback input {width:100%;accent-color:var(--q-selection);min-height:28px}
+.runtime .routes .quil-playback select {max-width:100%;font:inherit;color:inherit;background:var(--q-surface);border:1px solid var(--q-control)}

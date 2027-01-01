@@ -25,7 +25,7 @@ async function launch(url, root) {
   );
 }
 
-async function main(argv) {
+export async function runConnector(argv, review) {
   if (argv.length === 1 && argv[0] === "--version") return console.log(version);
   if (argv.length === 1 && argv[0] === "--help")
     return console.log(
@@ -36,7 +36,8 @@ async function main(argv) {
   if (argv.length === 1 && argv[0] === "--check-update")
     return console.log(await checkVersion());
   const opt = options(argv);
-  const { root, report, prompt } = await inspect(opt.folder);
+  if (!opt.doctor) console.error("Checking project files and installed dependencies…");
+  const { root, report, prompt } = await inspect(opt.folder, opt.studio ? undefined : review?.dependencyRoot);
   console.error("Quil Connect " + version + " · " + report);
   if (opt.doctor) {
     console.error(
@@ -53,15 +54,16 @@ async function main(argv) {
   try {
     session = await claim(root);
     await checkRoot(root);
+    console.error("Starting the local editor…");
     host = await startLocal(root.path, {
-      studio: opt.studio,
+      studio: opt.studio, review, nextServices: review?.services,
       hybrid: true,
       connector: { version, root, closed: end.resolve },
     });
     if (opt.agent) {
       disconnect = await bridge(host, session, root);
       try {
-        await register(session, root, opt.claude);
+        await register(session, root, opt.claude, review?.agents?.preferred);
       } catch {
         console.error(
           "Agent registration could not be confirmed. Check claude mcp list or restart with --mcp. Manual editing remains available.",
@@ -70,7 +72,7 @@ async function main(argv) {
       console.error(prompt);
     } else await session.publish({});
     console.error(
-      "Private one-time studio URL. Open within five minutes. Keep this process running. Ctrl+C to stop.",
+      "Open the Quil editor below. Private one-time studio URL. Open within five minutes. Keep this process running. Ctrl+C to stop.",
     );
     console.log(host.url);
     if (opt.open)
@@ -94,7 +96,7 @@ async function main(argv) {
     }
   }
 }
-main(process.argv.slice(2)).catch((e) => {
+if(import.meta.main) runConnector(process.argv.slice(2)).catch((e) => {
   const message =
     e.message === "NODE"
       ? "Use Node 24.11 or newer in the 24.x line."

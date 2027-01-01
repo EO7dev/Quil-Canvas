@@ -29,6 +29,11 @@ function nextRoute(name: string): RouteHint | undefined {
   let dynamic = false;
   for (const part of path) {
     if (app && /^\([^()]+\)$/.test(part)) continue;
+    if (/^\[\[\.\.\.[\w-]+\]\]$/.test(part) && part === path.at(-1)) {
+      dynamic = true;
+      segments.push("*?");
+      continue;
+    }
     const param = /^\[([\w-]+)\]$/.exec(part);
     if (param) {
       dynamic = true;
@@ -74,4 +79,21 @@ export function fileRoute(id: Framework, name: string) {
 
 export function previewProfile(id: Framework) {
   return profiles[id]?.preview;
+}
+
+// Resolve only explicit local examples. Never guess a customer's identifier.
+export function resolveNextPath(pattern:string, values:Record<string,string>) {
+  const parts:string[]=[];
+  for(const part of pattern.split("/").slice(1)){
+    const catchAll=part==="*"||part==="*?";
+    const value=catchAll||part.startsWith(":") ? values[part]??"" : part;
+    if(part==="*?"&&!value) continue;
+    if(!catchAll && value.includes("/"))return;
+    for(const segment of value.split("/")){
+      if(!/^[A-Za-z0-9_~-][A-Za-z0-9_.~-]*$/.test(segment)||segment.includes(".."))return;
+      parts.push(segment);
+    }
+  }
+  const result="/"+parts.join("/");
+  if(result.length<=1024)return result;
 }

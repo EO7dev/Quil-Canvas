@@ -76,6 +76,13 @@ const previewDriver = {
   failed: () => !!document.querySelector("#__next_error__"),
   modules: nextModules,
   styles: () => [],
+  globalOwner(rule, item, revision) {
+    const marker=rule.style.getPropertyValue("--quil-global-rule-proof").trim();
+    const record=records.get(item.owner);
+    return record?.revision===revision && record.nextGlobals?.some(entry=>
+      entry.token===marker&&entry.scope===item.scope&&entry.names.includes(item.name)) === true &&
+      !rule.style.getPropertyPriority("--quil-global-rule-proof");
+  },
   ruleOwner(rule, modules) {
     const item = modules.find(([, m]) => m.nextCss && m.rules?.includes(rule));
     return item && [item[0], {...item[1], local:item[1].nextCss[item[1].rules.indexOf(rule)].local}];
@@ -83,13 +90,16 @@ const previewDriver = {
   subscribe({ before, failed }) {
     if (settings.bundler === "turbopack") {
       let pending = false;
+      const lifetime = new AbortController();
       const timer = setInterval(async () => {
         if (pending) return;
         pending = true;
         try {
-          const response = await fetch(settings.generationPath, {cache:"no-store",signal:AbortSignal.timeout(15000)});
+          const response = await fetch(settings.generationPath, {headers:{"X-Quil-Mounted":String(settings.generation)},cache:"no-store",signal:AbortSignal.any([lifetime.signal,AbortSignal.timeout(15000)])});
+          if(lifetime.signal.aborted)return;
           if (!response.ok) throw Error();
           const current = await response.json();
+          if(lifetime.signal.aborted)return;
           if (!Number.isInteger(current.generation) || current.generation < settings.generation)
             throw Error();
           if (current.generation !== settings.generation) {
@@ -97,10 +107,18 @@ const previewDriver = {
             before();
             location.reload();
           }
-        } catch { failed(); }
+        } catch { if (!lifetime.signal.aborted) failed(); }
         finally { pending = false; }
       },500);
-      window.addEventListener("pagehide",()=>clearInterval(timer),{once:true});
+      window.addEventListener("pagehide",()=>{lifetime.abort();clearInterval(timer);},{once:true});
+    }
+    // Webpack can replace the whole document without disposing this module.
+    // Retire its bridge before the replacement loads, so the host never
+    // sends a render check to a document that can no longer answer.
+    if (settings.bundler === "webpack") {
+      window.addEventListener("pagehide", event => {
+        if (!event.persisted) before();
+      });
     }
     if (typeof module !== "undefined" && module.hot) module.hot.dispose(before);
   },

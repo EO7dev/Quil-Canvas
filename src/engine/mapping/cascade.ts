@@ -111,11 +111,25 @@ export function rawSpan(source: Source, decl: Declaration) {
     return ambiguous();
   return { start, end: start + value.length };
 }
+export type CascadeOptions = {
+  scope?: object;
+  winner?: (w: Pick<Candidate, "conditions" | "layer">) => void;
+};
+type CachedRules = {
+  text: string;
+  revision: string;
+  contexts: boolean;
+  rules: Rule[];
+};
+const shapes = new WeakMap<Rule, { selectors: number; escaped: boolean }>();
+const sheets = new WeakMap<object, Map<string, CachedRules>>();
+
 export function rank(
   data: Evidence,
   property: string,
   sources: readonly Source[],
   modules?: Map<string, import("../runtime/modules.ts").ModuleSheet>,
+  scope?: object,
 ) {
   if (data.blocked === "UNSUPPORTED") return unsupported();
   if (data.blocked) return ambiguous();
@@ -133,6 +147,19 @@ export function rank(
     if (existing) return existing;
     const source = sources.find((s) => s.file === file);
     if (!source) return unsupported();
+    const pool = scope && (sheets.get(scope) ?? new Map<string, CachedRules>());
+    const prior = pool?.get(file);
+    if (
+      prior &&
+      prior.revision === source.revision &&
+      prior.text === source.text &&
+      prior.contexts === !!data.contexts
+    ) {
+      pool!.delete(file);
+      pool!.set(file, prior);
+      cache.set(file, prior.rules);
+      return prior.rules;
+    }
     const rules: Rule[] = [];
     try {
       const root = postcss.parse(source.text, { from: undefined });
@@ -149,6 +176,26 @@ export function rank(
     } catch {
       return unsupported();
     }
+    // Only the immutable authored structure survives. Matches, priorities,
+    // media, animation, overrides and affected instances are fresh each call.
+    if (scope && pool && source.text.length <= 256000 && rules.length <= 6000) {
+      pool.delete(file);
+      pool.set(file, {
+        text: source.text,
+        revision: source.revision,
+        contexts: !!data.contexts,
+        rules,
+      });
+      sheets.set(scope, pool);
+      let total = 0;
+      for (const r of pool.values())
+        total += r.text.length + r.rules.length * 128;
+      for (const [key, item] of pool) {
+        if (pool.size <= 16 && total <= 1500000) break;
+        pool.delete(key);
+        total -= item.text.length + item.rules.length * 128;
+      }
+    }
     cache.set(file, rules);
     return rules;
   }
@@ -164,15 +211,33 @@ export function rank(
         (s) => s.file === (module?.origins[i].file ?? sheet.file),
       );
       if (!source || !rule) return ambiguous();
+      const { active, matches, accepted, important, layer } = sheet.rules[i];
+      if (!active) return;
+      let shape = shapes.get(rule);
+      if (!shape) {
+        shape = {
+          selectors: rule.selectors.length,
+          escaped: rule.nodes.some(
+            (d) => d.type === "decl" && d.prop.includes("\\"),
+          ),
+        };
+        shapes.set(rule, shape);
+      }
+      if (shape.selectors !== matches.length) return ambiguous();
+      // Even an unmatched rule may reject the proof for escaped properties
+      // or invalid layer evidence. Keep those cases on the full path.
+      if (
+        !shape.escaped &&
+        layer === null &&
+        !matches.some((m) => m.ids.length)
+      )
+        return;
       const conditions: string[] = [];
       let ancestor = rule.parent;
       while (ancestor?.type === "atrule") {
         if (ancestor.name === "media") conditions.push(ancestor.params);
         ancestor = ancestor.parent as typeof ancestor;
       }
-      const { active, matches, accepted, important, layer } = sheet.rules[i];
-      if (!active) return;
-      if (rule.selectors.length !== matches.length) return ambiguous();
       const declarations = rule.nodes.filter(
         (d) =>
           d.type === "decl" &&
@@ -256,9 +321,10 @@ export function cascade(
   data: Evidence,
   property: Property,
   sources: readonly Source[],
+  options?: CascadeOptions,
 ) {
   const { owner, winners, matched, uncertain, opaque, animated, mayInherit } =
-    rank(data, property, sources);
+    rank(data, property, sources, undefined, options?.scope);
   const winner = owner(data.instance);
   if (!winner)
     refuse(
@@ -336,5 +402,6 @@ export function cascade(
     )
       return ambiguous();
   }
+  options?.winner?.({ conditions: winner.conditions, layer: winner.layer });
   return { source, span, affected };
 }

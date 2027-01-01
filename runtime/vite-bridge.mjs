@@ -1,3 +1,4 @@
+import { mappedGlobals, directGlobals } from "./vite-global-provenance.mjs";
 import { previewModule } from "./preview-module.mjs";
 import { readFileSync, realpathSync } from "node:fs";
 import { join } from "node:path";
@@ -101,6 +102,7 @@ export function quilVite({ studio, project, root, files, session }) {
             meta: {
               ...result?.meta,
               quilSource: digest(code),
+              quilDirectCss: id.endsWith(".css") && !/@import\b/i.test(code),
               quilSites: [
                 ...(result?.code ?? "").matchAll(
                   /data-quil-site="([a-f0-9-]{36})"/g,
@@ -121,8 +123,13 @@ export function quilVite({ studio, project, root, files, session }) {
         if (!revision || (id.endsWith(".css") && !code.includes("updateStyle")))
           return;
         const key = JSON.stringify(styles[id]);
+        const css = id.endsWith(".css");
+        const globals = css ? mappedGlobals(code,id,styles) : [];
+        const direct = css && this.getModuleInfo(id)?.meta?.quilDirectCss === true && directGlobals(code,id,revision);
         const record = JSON.stringify({
           revision,
+          globals,
+          direct,
           output: digest(code),
           moduleCss: id.endsWith(".module.css"),
           sites: this.getModuleInfo(id).meta.quilSites,

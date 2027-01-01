@@ -22,8 +22,12 @@ export function ProjectPicker() {
   const [projects, setProjects] = useState<readonly Project[]>([]);
   const [current, setCurrent] = useState<Catalog>();
   const [stale, setStale] = useState(false);
+  // A second change while stale must still wake the preview's scan effect.
+  const [changeVersion, setChangeVersion] = useState(0);
   const [error, setError] = useState("");
   const [connection, setConnection] = useState("");
+  const [installed, setInstalled] = useState(false);
+  const [progress, setProgress] = useState("");
   const [busy, setBusy] = useState(false);
   const [review, setReview] = useState<LaunchReview>(),
     [server, setServer] = useState<LiveServer>(),
@@ -39,7 +43,10 @@ export function ProjectPicker() {
         (id) => {
           changed.current.add(id);
           setReview(undefined);
-          if (current?.id === id) setStale(true);
+          if (current?.id === id) {
+            setStale(true);
+            setChangeVersion(n => n + 1);
+          }
         },
         (message) => {
           setConnection(message);
@@ -50,12 +57,13 @@ export function ProjectPicker() {
     [api, current],
   );
   if (!api) return null;
-  async function run<T>(request: () => Task<T>, success: (data: T) => void) {
+  async function run<T>(request: () => Task<T>, success: (data: T) => void | Promise<void>, stage = "Checking workspace…") {
+    setProgress(stage);
     setBusy(true);
     setError("");
     try {
       const result = await request();
-      if (result.ok) success(result.value);
+      if (result.ok) await success(result.value);
       else if (result.error.code !== "CANCELLED") {
         if (
           result.error.code === "BRIDGE_UNAVAILABLE" ||
@@ -86,7 +94,7 @@ export function ProjectPicker() {
   function choose() {
     setReview(undefined);
     if (!modal.current?.open) modal.current?.showModal();
-    void run(
+    return run(
       () => api!.choose(),
       (items) => {
         setProjects(items);
@@ -119,6 +127,7 @@ export function ProjectPicker() {
           catalog={current}
           connection={connection}
           stale={stale}
+          changeVersion={changeVersion}
           onStop={() => {
             setServer(undefined);
             setReview(undefined);
@@ -127,10 +136,9 @@ export function ProjectPicker() {
           onRescan={async () => {
             changed.current.delete(current.id);
             const result = await api.rescan(current.id);
-            if (!result.ok)
-              return result.error.message + " " + result.error.nextAction;
+            if (!result.ok) return result.error;
             display(result.value);
-            return "";
+            return null;
           }}
         />
       )}
@@ -157,7 +165,7 @@ export function ProjectPicker() {
         </header>
         <p>
           {runtime
-            ? "Choose a workspace to preview. Changes require an explicit scope choice."
+            ? "Inspect reads project files. Review shows the launch command. Approve and start runs trusted project code locally and opens the editor."
             : "Read-only discovery. The canvas still shows the demo."}
         </p>
         {connection && (
@@ -169,7 +177,18 @@ export function ProjectPicker() {
         {error && !(connection && error.startsWith(connection)) && (
           <p role="alert">{error}</p>
         )}
-        {busy && <p role="status"><LoaderCircle className="spin"/> Checking workspace…</p>}
+        {busy && <p role="status"><LoaderCircle className="spin"/> {progress}</p>}
+        {!current && !installed && api.setup && (
+          <section>
+            <strong>Set up design session dependencies</strong>
+            <p>Run npm {api.setup.mode} --ignore-scripts in this session’s npm project.
+            {api.setup.mode === "install" ? " This may create a package lockfile." : " This replaces session dependencies."} Only install trusted packages.</p>
+            <button disabled={busy} onClick={()=>{
+              if (!confirm("Install dependencies in this design session?")) return;
+              void run(api.setup!.run,()=>{setInstalled(true);return choose()});
+            }}>Install dependencies</button>
+          </section>
+        )}
         {!current&&!busy&&!error&&!projects.length&&<p role="status">No applications found. Check the folder and its package.json file.</p>}
         {!current &&
           projects.map((p) => (
@@ -198,7 +217,7 @@ export function ProjectPicker() {
         {current && (
           <>
             <div>
-              <button disabled={busy} onClick={() => setCurrent(undefined)}>
+              <button disabled={busy} onClick={() => api.setup && !installed ? void choose() : setCurrent(undefined)}>
                 Applications
               </button>
               <button
@@ -242,7 +261,7 @@ export function ProjectPicker() {
                           setReview(undefined);
                           void run(
                             () => runtime.review(current.id, name),
-                            setReview,
+                            setReview, "Reviewing the development script…",
                           );
                         }}
                       >
@@ -255,13 +274,19 @@ export function ProjectPicker() {
                         {review.label} · {review.manager} · {review.script} ·{" "}
                         {review.manifest.slice(0, 10)}
                       </p>
+                      {review.next && <p>
+                        Launch with {review.next.compiler} at {review.next.home}. Inspect mounted elements.
+                        Edit only verified project sources.
+                        {review.next.packages.length>0 && " Read-only packages include "+review.next.packages.join(", ")+ "."}
+                        {review.next.comparison==="disabled" ? " Database preview. Agent previews and comparisons are disabled." : " Comparisons use separate snapshots."}
+                      </p>}
                       <button
                         disabled={busy || stale || !!connection}
                         onClick={() => {
                           setReview(undefined);
                           void run(
                             () => runtime.launch(current.id, review.grant),
-                            open,
+                            open, "Starting application… The editor opens when the server responds.",
                           );
                         }}
                       >
@@ -273,8 +298,8 @@ export function ProjectPicker() {
                     <p>
                       The Next.js preview uses the approved compiler in a temporary
                       copy of indexed code and supported configuration. It excludes
-                      local environment files and unindexed assets; unsupported
-                      configuration is refused.
+                      local environment files and unindexed assets. Only approve trusted
+                      code. It runs with your local permissions and can access approved services.
                     </p>
                   ) : (
                     <>

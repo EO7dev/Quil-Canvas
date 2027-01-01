@@ -177,7 +177,7 @@ export function Start({ phase }: { phase: Phase }) {
           </h1>
           <p role={phase === "failed" ? "alert" : "status"}>
             {paired
-              ? "Choose the app to open. You’ll review its development script before starting the live preview."
+              ? "Open a project to inspect it. After launch, choose Design to edit the running app."
               : busy
                 ? "Checking the private link and local project access."
                 : phase === "failed"

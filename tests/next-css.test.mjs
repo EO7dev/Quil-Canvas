@@ -22,3 +22,13 @@ test("Next CSS proof refuses compound, duplicate, conditional, composition and r
     ".card{"+markerProperty+": counterfeit; width:120px}", ".card{width:120px",
   ]) assert.equal(markNextCss(source),null,source);
 });
+test("conditional module siblings never lend proof to the affected class",()=>{
+  for(const extra of [".link:hover{width:44px}","@media (min-width: 600px){.link{width:44px}}"]){
+    const source=".card{width:10px}.link{width:22px}"+extra;
+    const marked=markNextCss(source);
+    assert.deepEqual(marked.entries.map(e=>e.local),["card"]);
+    assert.ok(marked.code.endsWith(extra));
+    assert.equal(markNextCss(".link{width:22px}"+extra),null);
+  }
+  assert.equal(markNextCss(".card{width:10px}.other:hover .card{width:50px}"),null);
+});

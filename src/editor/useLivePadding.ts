@@ -1,3 +1,4 @@
+import type { connectFrame } from "../engine/runtime/frame";
 import { appearance } from "../engine/commands/appearance.mjs";
 import { useEffect, useRef, useState } from "react";
 import { selectionIntentChanged, type SelectionIntent } from "../engine/inspection/live";
@@ -53,7 +54,8 @@ export const sizingLabel=(p:CommandProperty)=>labels[p];
 
 /** Owns the command outside the keyed inspector. A lost response is recovered
  * by ID; it is never converted into a new write or an optimistic success. */
-export function useLivePadding({ api, session, identity, instance, onSaved }: {
+export function useLivePadding({ api, session, identity, instance, onSaved, previewLink }: {
+  previewLink?: () => ReturnType<typeof connectFrame> | null;
   api: StudioRuntime;
   session: SessionId;
   identity: string;
@@ -62,7 +64,24 @@ export function useLivePadding({ api, session, identity, instance, onSaved }: {
 }) {
   const [result, show] = useState<LiveCommandResult>();
   const [history, showHistory] = useState<History>({ undo: 0, redo: 0 });
-  const [draft, showDraft] = useState("");
+  // Only controls that render the draft subscribe to pointer and input
+  // changes. Keep the workspace, route tree and other iframes off this path.
+  const [draftStore] = useState(() => {
+    const listeners = new Set<() => void>();
+    let text = "";
+    return {
+      read: () => text,
+      subscribe(listener: () => void) {
+        listeners.add(listener);
+        return () => { listeners.delete(listener); };
+      },
+      set(next: string) {
+        if (text === next) return;
+        text = next;
+        listeners.forEach(listener => listener());
+      }
+    };
+  });
   const [error, showError] = useState("");
   const [pending, showPending] = useState<Pending>();
   const [uncertain, showUncertain] = useState(false);
@@ -142,7 +161,7 @@ export function useLivePadding({ api, session, identity, instance, onSaved }: {
   }
   function setDraft(text: string) {
     draftNow.current = text;
-    if (mounted.current) showDraft(text);
+    if (mounted.current) draftStore.set(text);
   }
   function message(text: string) {
     if (mounted.current) showError(text);
@@ -270,7 +289,7 @@ export function useLivePadding({ api, session, identity, instance, onSaved }: {
     recovering.current = work;
     try { await work; } finally { if (recovering.current === work) recovering.current = undefined; }
   }
-  async function prepare(target: string, requested: CommandProperty = "padding") {
+  async function prepare(target: string, requested: CommandProperty = "padding", instanceOnly = false) {
     if (!properties.includes(requested) || !api.command || pendingNow.current || historyRecovery(latest.current) ||
         (command.current && !terminal(latest.current) && latest.current?.state !== "available")) return;
     const token = ++epoch.current, captured = identityNow.current;
@@ -307,6 +326,7 @@ export function useLivePadding({ api, session, identity, instance, onSaved }: {
     setDraft(String(response.value.value));
     setUncertain(false);
     showOperation("edit");
+    if (instanceOnly && response.value.scopes.includes("instance")) await begin("instance");
   }
   async function begin(scope: EditScope, sharedState?: string) {
     const available = latest.current as Available | undefined;
@@ -357,14 +377,49 @@ export function useLivePadding({ api, session, identity, instance, onSaved }: {
     void work.finally(() => { if (pumping.current === work) pumping.current = undefined; });
     return work;
   }
-  function change(text: string) {
+  const previewFrame = useRef(0);
+  const sourceTimer = useRef(0);
+  function previewLatest() {
+    const update = queued.current, id = command.current;
+    if (!id || !update || !mounted.current || finishing.current || cancelRequested.current) return;
+    // While an older host update is in flight the existing pump owns ordering.
+    // Only the original guest with a validated begin can preview locally.
+    const link = previewLink?.();
+    if (pumping.current || !link || ownerIdentity.current !== identityNow.current ||
+        owner.current !== instanceNow.current || typeof update.value !== "number") {
+      void pump();
+      return;
+    }
+    // Numeric gestures are temporary. Coalesce the expensive source plan,
+    // never the final host acknowledgement. Apply drains the queue immediately.
+    clearTimeout(sourceTimer.current);
+    sourceTimer.current = window.setTimeout(() => {
+      if (id === command.current && queued.current === update) void pump();
+    }, 160);
+    void link.inspection.commandPreview({action:"update",command:id,...update})
+      .then(reply => {
+        if (!reply.ok && command.current === id && queued.current === update) void pump();
+      }).catch(() => {
+        if (command.current === id && queued.current === update) void pump();
+      });
+  }
+  function change(text: string, scrub = false) {
     if (latest.current?.state !== "editing" || uncertainNow.current ||
         pendingNow.current || finishing.current || cancelRequested.current) return;
     setDraft(text);
     const value = inputValue(text);
     if (value===null) return;
     queued.current = { sequence: ++nextSequence.current, value };
-    void pump();
+    if (!scrub) {
+      previewLatest();
+      return;
+    }
+    // Collapse intermediate scrub positions within the same paint. Commit
+    // drains the queue directly, even if animation frames are suspended.
+    if (!previewFrame.current) previewFrame.current = requestAnimationFrame(() => {
+      previewFrame.current = 0;
+      previewLatest();
+    });
   }
   function nudge(amount: number) {
     if(appearance.isTyped(property.current))return;
@@ -536,6 +591,9 @@ export function useLivePadding({ api, session, identity, instance, onSaved }: {
     return () => {
       stopped = true;
       mounted.current = false;
+      clearTimeout(sourceTimer.current);
+      cancelAnimationFrame(previewFrame.current);
+      previewFrame.current = 0;
       invalidateHistoryTarget();
       ++epoch.current;
       queued.current = undefined;
@@ -560,8 +618,8 @@ export function useLivePadding({ api, session, identity, instance, onSaved }: {
     let stopped = false;
     const id = command.current;
     void (async () => {
-      for (let attempt = 0; attempt < 5 && !stopped; attempt++) {
-        await new Promise((resolve) => setTimeout(resolve, 600 + attempt * 300));
+      for (let attempt = 0; attempt < (result?.state === "verifying" ? 17 : 5) && !stopped; attempt++) {
+        await new Promise((resolve) => setTimeout(resolve, Math.min(1800, 600 + attempt * 300)));
         if (stopped || command.current !== id || terminal(latest.current)) return;
         await recover();
         if (!uncertainNow.current && latest.current?.state === "editing") return;
@@ -599,13 +657,17 @@ export function useLivePadding({ api, session, identity, instance, onSaved }: {
     : result?.state === "available" ? "Choose where to apply this adjustment"
     : "";
   return {
-    supported: !!api.command, result, available, history, draft, error, status,
+    supported: !!api.command, result, available, history, draftStore, error, status,
+    get draft() { return draftStore.read(); },
     property: property.current, pending, locked, editing: editing && !recoveredElsewhere, owner: owner.current,
     appearance: appearance.isAppearance(property.current),
     text: appearance.isText(property.current),
     typed: appearance.isTyped(property.current),
-    value: typeof inputValue(draft)==="number"?Number(inputValue(draft)):typeof acknowledgedValue.current==="number"?acknowledgedValue.current:0,
-    valid: valid(draft), visible: !!result || !!pending || !!error || uncertain,
+    get value() {
+      const current = inputValue(draftStore.read());
+      return typeof current === "number" ? current : typeof acknowledgedValue.current === "number" ? acknowledgedValue.current : 0;
+    },
+    get valid() { return valid(draftStore.read()); }, visible: !!result || !!pending || !!error || uncertain,
     restoring, recoveryRequired,
     cancellable: restoring || (!recoveryRequired && !commitSent.current && !["saving", "verifying", "uncertain"].includes(result?.state ?? "") &&
       !(result?.state === "preparing" && result.intent !== "edit")),

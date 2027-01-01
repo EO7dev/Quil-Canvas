@@ -129,7 +129,7 @@ test("live studio handles navigation, resizing, external edits, degraded builds,
       }),
   );
   await write("main.jsx", "export default <");
-  await live.getByText("Unavailable", { exact: true }).waitFor();
+  await live.getByRole("status").filter({ hasText: /^Unavailable$/ }).waitFor();
   await write("main.jsx", jsx.replace("Hello Quil", "Restored"));
   await frame.getByText("Restored").waitFor();
   await live.getByText("Live", { exact: true }).waitFor();
@@ -155,6 +155,78 @@ test("live studio handles navigation, resizing, external edits, degraded builds,
   assert.ok(attempts >= 2 && attempts <= 5);
   assert.equal(await readFile(join(root, "package.json"), "utf8"), pkg);
   assert.deepEqual(errors, []);
+});
+
+test("Vite recovery needs both a live frame and a fresh catalog after a rejected scan", async (t) => {
+  const { root, write } = await fixture(t);
+  const { page, frame, live, launch, click } = await studio(t, root);
+  await launch();
+  const status = (text) => live.getByRole("status").filter({ hasText: text });
+  const edit = live.getByRole("button", { name: "Edit", exact: true });
+  let scans = 0;
+  let refusal = "STALE_REVISION";
+  await page.route("**/rpc", (route) => {
+    if (route.request().postDataJSON()[0] !== "rescan") return route.continue();
+    scans++;
+    if (!refusal) return route.continue();
+    return route.fulfill({
+      json: {
+        ok: false,
+        error: {
+          module: "project",
+          code: refusal,
+          retryable: refusal !== "OUTSIDE_ROOT",
+          message: "Scan refused " + refusal,
+          nextAction: "Rescan.",
+        },
+      },
+    });
+  });
+
+  // Fail the real Vite build and the catalog read independently.
+  await write("main.jsx", "export default <");
+  await live.getByText(/Scan refused STALE_REVISION/).waitFor();
+  await frame.getByText("Hello Quil").waitFor({ state: "hidden" });
+  const restored = jsx.replace("Hello Quil", "Restored");
+  refusal = "BUSY";
+  await write("main.jsx", restored);
+  await frame.getByText("Restored").waitFor();
+  await live.getByText(/Scan refused BUSY/).waitFor();
+  await status(/^Unavailable$/).waitFor();
+  assert.ok(await edit.isDisabled());
+
+  // No further disk change or refresh should be needed.
+  refusal = "";
+  await status(/^Live$/).waitFor();
+  await live.getByText("Catalog may be stale").waitFor({ state: "hidden" });
+  assert.ok(await edit.isEnabled());
+  assert.equal(await readFile(join(root, "main.jsx"), "utf8"), restored);
+
+  // One stale notification gets a bounded budget. A new source change
+  // must wake the scan even if the stale flag never went back to false.
+  const prior = scans;
+  refusal = "STALE_REVISION";
+  await write("another.jsx", "export const Another = () => <nav/>");
+  await live.getByText(/Scan refused STALE_REVISION/).waitFor();
+  await page.waitForTimeout(4600);
+  assert.equal(scans - prior, 4);
+  assert.ok(await edit.isDisabled());
+  refusal = "";
+  await write("another.jsx", "export const Another = () => <header/>");
+  await status(/^Live$/).waitFor();
+  await live.getByText("Catalog may be stale").waitFor({ state: "hidden" });
+
+  // An authorization failure must remain visible until an explicit rescan.
+  refusal = "OUTSIDE_ROOT";
+  await write("more.jsx", "export const More = () => <aside/>");
+  await live.getByText(/Scan refused OUTSIDE_ROOT/).waitFor();
+  const stoppedAt = scans;
+  await page.waitForTimeout(750);
+  assert.equal(scans, stoppedAt);
+  assert.ok(await edit.isDisabled());
+  refusal = "";
+  await click("Rescan project");
+  await status(/^Live$/).waitFor();
 });
 
 test("draft sequence, late clear, CSS receipt proof, stale frame and crash", async (t) => {

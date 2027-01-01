@@ -103,7 +103,7 @@ async function setup(t,scenario){
   },{tuple,payload,headers:{version:headers["x-quil-version"],auth:headers.authorization}});
  };
  const settled=async id=>{
-  const deadline=Date.now()+20000;
+  const deadline=Date.now()+30000; // Allow the full 25s host verification budget.
   while(Date.now()<deadline){
    const r=await rpc({action:"status",command:id});assert.equal(r.ok,true,JSON.stringify(r.error));
    if(!["preparing","editing","saving","verifying"].includes(r.value.state))return r.value;
@@ -196,10 +196,10 @@ for(const scenario of [background,globalAlign,moduleAlign])
    held=true;await gate;
    await route.fulfill({status:200,contentType:"font/woff2",body:font});
   });
-  // For App Router tests, begin the real delayed font from the fresh frame's
+  // For both routers, begin the real delayed font from the fresh frame's
   // load event so the first authenticated verification cannot outrun the
   // controlled load. No font starts on the old (undo) document.
-  if(scenario.native&&mode==="transient font")await a.page.addInitScript(({origin,property,nextCss})=>{
+  if(mode==="transient font"||mode==="unready font")await a.page.addInitScript(({origin,property,nextCss})=>{
    if(location.origin!==origin)return;
    window.addEventListener("load",()=>{
     const node=document.querySelector("#target");
@@ -218,7 +218,7 @@ for(const scenario of [background,globalAlign,moduleAlign])
      // Wait for full page load and the actual new live bridge. Starting a font
      // before the iframe loads would only exercise the frame-readiness guard.
      const live=await a.live.getByText("Live",{exact:true}).count();
-     if((live||scenario.native&&held)&&a.frame()&&(!sampled||mode==="unready font"||mode==="transient font"&&received.length<4)){
+     if((live||held)&&a.frame()&&(!sampled||mode==="unready font"||mode==="transient font"&&received.length<4)){
       const result=await a.frame().locator("#target").evaluate((node,{site,mode,property,nextCss})=>{
        if(document.readyState!=="complete"||node.getAttribute("data-quil-site")!==site||
          getComputedStyle(node).getPropertyValue(property)!==nextCss)return null;

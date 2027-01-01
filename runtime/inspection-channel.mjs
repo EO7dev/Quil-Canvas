@@ -176,6 +176,7 @@ const tools = {
 export function inspectionChannel() {
   let poll, job, resetting = false;
   const commands = [];
+  const retired = new Map();
   function nextCommand() {
     if (job || resetting || !commands.length) return;
     const next = commands.shift();
@@ -201,6 +202,10 @@ export function inspectionChannel() {
         reason:"STALE_TARGET", sourceInvalidated,
       }));
     }
+    if (sourceInvalidated && job?.sent) {
+      if (retired.size >= 32) retired.delete(retired.keys().next().value);
+      retired.set(job.query.request, job.session);
+    } else if (!sourceInvalidated) retired.clear();
     job?.finish("STALE_TARGET", undefined, sourceInvalidated);
     poll?.finish(null);
     resetting = false;
@@ -301,6 +306,12 @@ export function inspectionChannel() {
       });
     }
     const reply = JSON.parse(payload);
+    // The watcher already rejected this read. Discard its late response once,
+    // without evaluating the payload or touching the current request.
+    if (retired.has(reply?.request) && retired.get(reply.request) === session) {
+      retired.delete(reply.request);
+      throw Object.assign(Error("STALE_TARGET"),{reason:"STALE_TARGET",retired:true});
+    }
     if (
       !job ||
       !job.sent ||

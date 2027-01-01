@@ -41,9 +41,10 @@ export function coordinator(
   async function reviewCode(query) {
     const project = selected();
     const pin = reviewRoot;
-    const root = pin?.root ?? lease().root;
+    const root = pin?.root ?? registry.reviewDirectory(project);
     function check() {
       if (!project || selected() !== project || pin !== reviewRoot ||
+          (!pin && registry.reviewDirectory(project) !== root) ||
           (pin && (pin.project !== project || rootKey(root) !== pin.workspace)))
         reject("STALE_REVISION");
       if (journal(root, state, receipts).busy()) reject("RECOVERY_REQUIRED");
@@ -326,6 +327,7 @@ export function coordinator(
           ...(liveCommand ? { liveCommand } : {}),
           ...(reviewed ? { reviewed, liveCommand: options.history } : {}),
           ...(snapshot ? { snapshot } : {}),
+          ...(options.globals ? {globals:options.globals}:{}),
         };
         checkpoint("journal");
         recheck();
@@ -548,6 +550,55 @@ export function coordinator(
     submit,
     persistReviewed,
     reviewCode,
+    batch(change,before,after,active,read,globals){
+      const l=lease();
+      if(!owned(change))reject("STALE_TARGET");
+      return journal(l.root,state,receipts).batch(change,before,after,active,read,globals)
+    },
+    globalEntries(){
+      // Receipt lookup does not need a live mutable index. An authored write
+      // can invalidate the catalog before its acknowledgement is delivered.
+      const project=selected(),pin=reviewRoot;
+      const root=pin?.root??registry.reviewDirectory(project);
+      if(!project||!root||(pin&&(pin.project!==project||pin.workspace!==rootKey(root))))reject("STALE_TARGET");
+      const log=journal(root,state,receipts);if(log.busy())reject("RECOVERY_REQUIRED");
+      const events=log.globalEntries();
+      if(project!==selected()||pin!==reviewRoot||(!pin&&registry.reviewDirectory(project)!==root))reject("STALE_TARGET");
+      return events;
+    },
+    globalOutcome(ticket){
+      // Receipt lookup does not need a live mutable index. An authored write
+      // can invalidate the catalog before its acknowledgement is delivered.
+      const project=selected(),pin=reviewRoot;
+      const root=pin?.root??registry.reviewDirectory(project);
+      if(!project||!root||(pin&&(pin.project!==project||pin.workspace!==rootKey(root))))reject("STALE_TARGET");
+      const log=journal(root,state,receipts);if(log.busy())reject("RECOVERY_REQUIRED");
+      const events=log.globalOutcome(ticket);
+      if(project!==selected()||pin!==reviewRoot||(!pin&&registry.reviewDirectory(project)!==root))reject("STALE_TARGET");
+      return events;
+    },
+    async refreshBatch(project) {
+      if(project!==selected())reject("STALE_TARGET");
+      const res=await registry.port.rescan(project);
+      if(!res.ok)reject(res.error.code);
+    },
+    recordMerge(root, before, after, intent) {
+      // Called synchronously only after the transaction verified the full tree.
+      const project = selected();
+      try {
+        if (!project || root !== (reviewRoot?.root ?? registry.reviewDirectory(project)))
+          throw Error();
+        reviewRoot = { root, project, workspace: rootKey(root) };
+        for (const path of new Set([...before.keys(), ...after.keys()])) {
+          const a = before.get(path), b = after.get(path);
+          if (a && b && a.equals(b)) continue;
+          code.agent({
+            project, path, change: randomUUID(), at: Date.now(), intent,
+            before: hash(a ?? ""), after: hash(b ?? ""),
+          }, a?.toString() ?? "", b?.toString() ?? "");
+        }
+      } catch { code.unavailable(); }
+    },
     clearReview,
     verifyCode: code.verify,
     reset,

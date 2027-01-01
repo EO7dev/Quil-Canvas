@@ -487,6 +487,7 @@ export function commandSession({
         const existing = workspaces.get(key);
         if (active?.workspace === existing||reviewing.has(existing)) fail("BUSY");
         existing.project = project;
+        existing.framework = lease.catalog.framework;
         // Closing and rediscovering a root renews opaque catalog/file IDs.
         // Bind recovery reads to this lease while retaining command and
         // transaction identity. A previous frame cannot verify the new one.
@@ -530,6 +531,7 @@ export function commandSession({
         key,
         project,
         root: lease.root,
+        framework: lease.catalog.framework,
         operations: new Map(),
         events: new Set(),
         undo: [],
@@ -629,7 +631,7 @@ export function commandSession({
   function bind(lease, proof, plan, operation) {
     let parent = null;
     if (proof.parent) {
-      const path = lease.authored.find(
+      const path = lease.pathFor ? lease.pathFor(proof.parent.file) : lease.authored.find(
         (name) => lease.resolve(name).file === proof.parent.file,
       );
       if (!path) fail("STALE_TARGET");
@@ -639,7 +641,7 @@ export function commandSession({
       parent = {
         path,
         siteBefore: proof.parent.site,
-        siteAfter: remapVisualSite(source, proof.parent.site, after),
+        siteAfter: remapVisualSite(source, proof.parent.site, after, lease.analysisScope),
       };
     }
     let page;
@@ -725,6 +727,7 @@ export function commandSession({
     }
   }
   function release(operation) {
+    operation.gesture = undefined;
     changes.release(operation.command);
     if (active === operation) active = undefined;
   }
@@ -769,8 +772,13 @@ export function commandSession({
     let verification = "unverified";
     if (operation.check && !closed && valid(session, operation.project)) {
       if (operation.instance) editing(operation, "verifying");
-      const deadline = performance.now() + 6000;
-      for (let attempt = 0; attempt < 24; attempt++) {
+      // Next may need a compiler restart, a cold route and hydration. Only an
+      // explicit waiting observation can use the additional polling budget.
+      // A mismatch, missing reply or revoked session remains terminal.
+      const budget = operation.workspace.framework === "next" ? 25000 : 6000;
+      const pollInterval = 250;
+      const deadline = performance.now() + budget;
+      for (let attempt = 0; attempt < Math.ceil(budget / pollInterval); attempt++) {
         if (closed || operation.cancelled || !valid(session, operation.project) ||
             (attempt > 0 && performance.now() >= deadline)) {
           verification = "unverified";
@@ -849,7 +857,7 @@ export function commandSession({
           verification = "unverified";
           break;
         }
-        await new Promise((resolve) => setTimeout(resolve, 250));
+        await new Promise((resolve) => setTimeout(resolve, Math.min(pollInterval, deadline - performance.now())));
       }
     }
     operation.result = {
@@ -930,14 +938,18 @@ export function commandSession({
       );
       operation.workspace.outstanding = operation.command;
     }
+    // A local preview can render before its host update is acknowledged.
+    // Preserve the requested value for recovery only. Never advance the
+    // acknowledged sequence, source plan or history on a rejected update.
+    const desired = operation.requestedValue ?? operation.value;
     operation.result =
       clean && operation.cancelled
         ? { state: "unchanged", command: operation.command, reason: "cancel" }
         : {
             state: "rejected",
             command: operation.command,
-            ...(appearance.validCommandValue(operation.property??"padding",operation.value)
-              ? { value: operation.value }
+            ...(appearance.validCommandValue(operation.property??"padding",desired)
+              ? { value: desired }
               : {}),
             error: fault(
               clean ? error : { reason: "RESET_FAILED" },
@@ -1180,6 +1192,7 @@ export function commandSession({
     )
       fail("STALE_TARGET");
     if (input.sequence === operation.sequence) return result(operation);
+    operation.requestedValue = input.value;
     const lease = await changes.refreshedLease();
     if ((lease.generation ?? lease.catalog.generation) !== operation.generation)
       fail("STALE_REVISION");
@@ -1189,6 +1202,7 @@ export function commandSession({
     const plan = visualSourcePlan(
       lease,
       sourceInput(operation.proof, operation.property, input.value),
+      operation.gesture ??= {},
     ).get(operation.scope);
     if (
       !plan ||
@@ -1215,6 +1229,7 @@ export function commandSession({
     assertLive(operation);
     operation.sequence = input.sequence;
     operation.value = input.value;
+    operation.requestedValue = undefined;
     operation.updates.set(input.sequence, input.value);
     operation.plan = plan;
     operation.sourcePreview = previewText(plan);
@@ -1796,7 +1811,7 @@ export function commandSession({
     )
       fail("UNVERIFIED");
     const deps = await dependencies(lease, data.dependencies);
-    const path = lease.authored.find(
+    const path = lease.pathFor ? lease.pathFor(proof.target.file) : lease.authored.find(
       (name) => lease.resolve(name).file === proof.target.file,
     );
     if (!path || lease.resolve(path).revision !== proof.target.revision)

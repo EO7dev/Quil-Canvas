@@ -1,3 +1,4 @@
+import {componentSession} from "./components.mjs";
 import { hybridSession, applyInput } from "./hybrid.mjs";
 import { visualSession } from "./visual.mjs";
 import { appearance } from "../src/engine/commands/appearance.mjs";
@@ -31,7 +32,7 @@ async function body(req) {
     const tuple = JSON.parse(Buffer.concat(chunks).toString());
     if (
       Array.isArray(tuple) &&
-      (bytes <= 4096 || tuple[0] === "mapping" ||
+      (bytes <= 4096 || (tuple[0]==="components"&&bytes<=32768) || (tuple[0]==="agent_workspace" && bytes<=262144) || tuple[0] === "mapping" ||
         (tuple[0]==="inspection"&&bytes<=262144)) &&
       tuple.length >= 1 &&
       tuple.length <= 3 &&
@@ -48,11 +49,14 @@ export async function startLocal(
   {
     studio,
     connector,
+    review,
     now = Date.now,
-    registry = createRegistry(),
+    registry = createRegistry(undefined, studio ? undefined : review?.dependencyRoot),
     writes = false,
     hybrid = false,
     transactionCheckpoint,
+    nextServices,
+    trace,
     state,
   } = {},
 ) {
@@ -63,6 +67,7 @@ export async function startLocal(
     throw Error("Expected a trusted HTTPS origin without a path.");
   if (hybrid && writes) throw Error("Hybrid proposals require a read-only agent");
   const map = mappingSession(now);
+  const components=componentSession(now);
   const visual = visualSession(now);
   const pinned = connector?.root ?? await authorize(folder);
   if (connector) await checkRoot(pinned);
@@ -91,6 +96,7 @@ export async function startLocal(
   const historyReads = new Set();
   let applyEnabled = false;
   const deliveries = new Map();
+  let setup = !studio && review?.setup;
   let agent,
     commands,
     app,
@@ -103,6 +109,7 @@ export async function startLocal(
         try {
           // Keep only the already authenticated inspection exchange alive
           // until owned draft cleanup has received its acknowledgement.
+          await review?.agents?.close();
           await commands?.close();
         } finally {
           token = undefined;
@@ -162,12 +169,50 @@ export async function startLocal(
       pairing = undefined;
       deadline = now() + 15 * minute;
       applyEnabled = hybrid && h["x-quil-version"] === "0.12";
-      return send(200, {token, ...(!studio ? {code:"session-v1"} : {}), ...(connector ? {connector: {protocol:"connect-v1", version:connector.version}} : {}), ...(applyEnabled ?
+      return send(200, {token, ...(!studio ? {...(setup ? {installMode:setup.mode}:{}),...(review?.agents ? {agentWorkspace:true}:{}),code:"session-v1",review:!!review,designBranch:review?.branch} : {}), ...(connector ? {connector: {protocol:"connect-v1", version:connector.version}} : {}), ...(applyEnabled ?
         {hybrid:"proposal-only-v1",hybridApply:"reviewed-apply-v1"} : {})});
     }
     if (!token || h.authorization !== "Bearer " + token) return send(401);
+    if (args[0] === "install") {
+      if (!setup || app.running || args.length !== 2 || args[1] !== setup.mode || h["x-quil-version"] !== "0.12" ||
+          closing || session.selected() || pending) return send(403);
+      pending = true;
+      try {
+        await setup.run();
+        setup = undefined;
+        return send(200,{ok:true,value:true});
+      } catch {
+        return send(200,{ok:false,error:{module:"project",code:"INTERNAL",
+          message:"Dependency setup failed.",nextAction:"Check the Studio terminal and retry.",retryable:true}});
+      } finally { pending = false; }
+    }
+    if (args[0] === "agent_workspace") {
+      const owner = session.selected();
+      const active = () => !studio && !closing && owner && session.selected() === owner &&
+        app.snapshot(owner)?.session === args[1] && app.snapshot(owner)?.phase === "running" && app.snapshot(owner)?.owned && now() < deadline;
+      if (!review?.agents || h["x-quil-version"] !== "0.12" || args.length !== 3 ||
+          typeof args[2] !== "string" || !active()) return send(403);
+      try {
+        const query = JSON.parse(args[2]);
+        const mutation = ["apply", "undo"].includes(query.action);
+        if (mutation && pendingRead) await pendingRead.promise;
+        if (mutation && pending) return send(409);
+        if (mutation) pending = true;
+        try {
+          if (mutation && await commands.mutationBlocked()) return send(409);
+          const result = await review.agents.request(query, {
+            active, origin, session: args[1], cases: agent.cases(),
+            record: agent.changes.recordMerge,
+          });
+          if (!active()) return send(409);
+          return send(200, {ok:true, value:JSON.stringify(result)});
+        } finally {
+          if (mutation) pending = false;
+        }
+      } catch { return send(400); }
+    }
     // Read-only polling cannot extend the pairing lifetime or grant hosted studios source access.
-    if (args[0] === "code") {
+    if (args[0] === "code" || args[0] === "visual_review") {
       const owner = session.selected();
       const active = () => !studio && !closing && owner && session.selected() === owner &&
         app.snapshot(owner)?.session === args[1] && now() < deadline;
@@ -175,7 +220,10 @@ export async function startLocal(
           h["x-quil-version"] !== "0.12" || !active()) return send(403);
       try {
         const changes = agent.changes;
-        const value = await changes.reviewCode(args[2]);
+        if(args[0]==="visual_review" && (!review || app.snapshot(owner)?.phase!=="running"))return send(403);
+        const value = args[0]==="visual_review"
+          ? await review(args[2],agent.cases(),id=>agent.authorizeCase(id))
+          : await changes.reviewCode(args[2]);
         if (!active()) return send(409);
         return send(200, {ok:true, value});
       } catch { return send(409); }
@@ -240,7 +288,10 @@ export async function startLocal(
         );
         if (!token) return send(401);
         return send(200, { ok: true, value });
-      } catch {
+      } catch (error) {
+        // Acknowledge a known retired reply only at the transport boundary.
+        if (token && error.retired && error.reason==="STALE_TARGET")
+          return send(200,{ok:true,value:null});
         return send(400);
       }
     }
@@ -433,7 +484,8 @@ export async function startLocal(
         nextAction:"Refresh the project after the command finishes.",retryable:true,
       }});
     }
-    if (healthCheck && ["stop", "visual", "authorize_case", "authorize_artboard"].includes(args[0])) {
+    if(args[0]==="components" && pendingRead) await pendingRead.promise;
+    if (healthCheck && ["stop", "components", "visual", "authorize_case", "authorize_artboard"].includes(args[0])) {
       await healthCheck.promise;
       if (closing || now() >= deadline) return send(401);
     }
@@ -442,7 +494,7 @@ export async function startLocal(
     const boardRead = args[0] === "authorize_artboard";
     if (boardRead && (h["x-quil-version"] !== "0.12" || args.length !== 3)) return send(400);
     if (["visual","authorize_case","stop"].includes(args[0])) drafts?.reset();
-    const commandBlocked = ["visual", "authorize_case", "authorize_artboard"].includes(args[0]) &&
+    const commandBlocked = ["components", "visual", "authorize_case", "authorize_artboard"].includes(args[0]) &&
       await commands.mutationBlocked();
     if (closing) return send(401);
     if (pending || commandBlocked)
@@ -469,6 +521,19 @@ export async function startLocal(
     let result;
     pending = true;
     try {
+      if(args[0]==="components"){
+        const project=session.selected();
+        const active=()=>!closing&&now()<deadline&&validCommand(args[1],project)&&app.snapshot(project)?.owned;
+        if(studio||h["x-quil-version"]!=="0.12"||args.length!==3||!active())return send(403);
+        try{
+          const input=JSON.parse(args[2]);
+          const value=await components(args[1],input,agent.changes,active,files=>app.sourceChanged(args[1],files));
+          if(JSON.stringify(value).length>2000000)throw Object.assign(Error(),{reason:"PROJECT_LIMIT"});
+          return send(200,{ok:true,value});
+        }catch(e){
+          return send(200,{ok:false,error:{module:"runtime",code:e.reason??e.fault?.code??"INVALID_INPUT",message:"Component request could not be completed.",nextAction:"Check the transaction status and refresh the source index.",retryable:false}});
+        }
+      }
       if (
         args.length === 3 &&
         args[0] === "visual" &&
@@ -613,6 +678,7 @@ export async function startLocal(
 
     if (closing) return send(401);
     if (result.ok && args[0] === "stop") {
+      await review?.agents?.reset();
       await commands.reset();
       agent.invalidate();
     }
@@ -647,7 +713,7 @@ export async function startLocal(
   const { port } = server.address();
   host = loopback + ":" + port;
   origin = studio ?? "http://" + host;
-  app = supervisor(registry, session.selected, origin, { now });
+  app = supervisor(registry, session.selected, origin, { now, trace, services:studio ? undefined : nextServices });
   const drafts = hybrid ? hybridSession({
     now, valid:runtime=>now()<deadline && validCommand(runtime,session.selected()),
     check:(...args)=>commands.hybridCheck(...args),

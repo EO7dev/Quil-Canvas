@@ -1,0 +1,73 @@
+.qsheet:has(.qa) {
+  width: min(1180px, 96vw);
+  max-width: 96vw;
+  overflow: auto;
+}
+.qa,
+.qa section {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+.qaRow,
+.qaBoards {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.qaBoards {
+  overflow-x: auto;
+  align-items: start;
+  flex-wrap: nowrap;
+  max-width: 100%;
+}
+.qaBoards section {
+  flex: none;
+  background: var(--q-field);
+  border-radius: 14px;
+  padding: 12px;
+  box-sizing: border-box;
+}
+.qa iframe {
+  border: 0;
+  background: var(--q-preview);
+  border-radius: 8px;
+  max-width: none;
+}
+.qa input,
+.qa select,
+.qa button {
+  padding: 8px;
+  border: 1px solid var(--q-control);
+  border-radius: 8px;
+  background: var(--q-surface);
+}
+.qa button[aria-pressed="true"] {
+  background: var(--q-selected);
+}
+.qa output {
+  color: var(--q-link);
+  overflow-wrap: anywhere;
+}
+.qa textarea.qa-json {
+  font-family: var(--q-mono);
+  letter-spacing: normal;
+}
+.qa pre {
+  background: var(--q-inverse);
+  color: var(--q-on-inverse);
+  padding: 14px;
+  overflow: auto;
+  max-height: 36vh;
+}
+.qa p,
+.qa code {
+  overflow-wrap: anywhere;
+  margin: 0;
+}
+.qa summary {
+  cursor: pointer;
+  padding: 6px;
+}

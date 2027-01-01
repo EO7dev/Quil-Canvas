@@ -6,7 +6,7 @@ import { dirname, join } from "node:path";
 import { hash } from "./disk.ts";
 
 export const nextConfigName = (name: string) =>
-  /^(?:next\.config(?:\.|$)|(?:ts|js)config(?:\.|$)|postcss(?:\.config)?(?:\.|$)|\.postcssrc(?:\.|$)|(?:\.babelrc|babel\.config)(?:\.|$)|(?:tailwind|swc)\.config(?:\.|$)|\.swcrc(?:\.|$)|\.env(?:\.|$)|(?:\.browserslistrc|browserslist)(?:\.|$)|(?:middleware|proxy|instrumentation(?:-client)?)(?:\.|$))/i.test(name);
+  /^(?:quil\.next\.json$|next\.config(?:\.|$)|(?:ts|js)config(?:\.|$)|postcss(?:\.config)?(?:\.|$)|\.postcssrc(?:\.|$)|(?:\.babelrc|babel\.config)(?:\.|$)|(?:tailwind|swc)\.config(?:\.|$)|\.swcrc(?:\.|$)|\.env(?:\.|$)|(?:\.browserslistrc|browserslist)(?:\.|$)|(?:middleware|proxy|instrumentation(?:-client)?)(?:\.|$))/i.test(name);
 
 function present(parent: string, name: string) {
   const st = lstatSync(join(parent, name));
@@ -44,9 +44,11 @@ export function nextConfigEntries(root: string) {
   return {local, nested, inherited, ancestorManifests};
 }
 
-export function nextConfigStamp(root: string) {
+export function nextConfigStamp(root: string, workspace = root) {
   const {local, nested, inherited, ancestorManifests} = nextConfigEntries(root);
   return hash(JSON.stringify({
+    sharedBase: workspace !== root && readdirSync(workspace).includes("tsconfig.base.json")
+      ? present(workspace,"tsconfig.base.json") : null,
     local: local.map(n => present(root, n)),
     nested: nested.map(n => n === "<symlink>" ? n : present(join(root, "src"), n)),
     inherited,

@@ -1,3 +1,21 @@
+// Transient scalar samples are keyed by revision-bound opening markers.
+// No callbacks, DOM nodes, object values or application state are retained.
+const scalarSamples=new Map();
+const scalarKey=Symbol.for("quil.preview.scalar.v1");
+function captureScalar(site,key,value){
+  if(typeof site!=="string"||!/^[a-f0-9-]{36}$/.test(site)||typeof key!=="string"||!/^[a-zA-Z][a-zA-Z0-9.]{0,63}$/.test(key))return;
+  if(!(typeof value==="boolean"||Number.isFinite(value)||typeof value==="string"&&value.length<=128&&/^[a-zA-Z0-9#%, .:/()_-]+$/.test(value)))return;
+  if(!scalarSamples.has(site)&&scalarSamples.size>=512)scalarSamples.delete(scalarSamples.keys().next().value);
+  const row=scalarSamples.get(site)??new Map();
+  if(!row.has(key)&&row.size>=64)return;
+  const samples=row.get(key)??[];
+  if(!Object.is(samples.at(-1)?.value,value)){
+    samples.push({value,at:performance.now()});if(samples.length>8)samples.shift()
+  }
+  row.set(key,samples);scalarSamples.set(site,row)
+}
+if(!Object.hasOwn(globalThis,scalarKey))Object.defineProperty(globalThis,scalarKey,{configurable:true,value:captureScalar});
+addEventListener("pagehide",()=>scalarSamples.clear());
 const doc = crypto.randomUUID();
 let channel,
   phase = "loading",
@@ -20,6 +38,7 @@ const inspection = createInspection(
   previewDriver.excluded,
   () => !draft && !commandPreview?.busy && !commandPreview?.blocked,
   {
+    samples: site=>Object.fromEntries(scalarSamples.get(site)??[]),
     ownsSheet: (sheet) => commandPreview?.ownsSheet(sheet) === true,
     invalidate: () => commandPreview?.invalidate() ?? true,
   },
@@ -195,6 +214,7 @@ previewDriver.subscribe({
   before() {
     commandPreview.invalidate("STALE_REVISION");
     clear();
+    scalarSamples.clear();
     inspection.rollback();
     phase = "rebuilding";
     report();
@@ -351,7 +371,7 @@ async function receive(data, port) {
   if (data.kind === "command-preview") {
     const response = data.generation !== generation || data.routeInstance !== inspection.context().routeInstance
       ? { error: "STALE_TARGET" }
-      : draft && data.preview?.action !== "cancel"
+      : (draft || inspection.transporting()) && data.preview?.action !== "cancel"
         ? { error: "BUSY" }
         : commandPreview.request(data.preview);
     port.postMessage({
@@ -377,7 +397,7 @@ async function receive(data, port) {
   }
   const { kind, command, sequence, instance, property, value } = data;
   if (kind === "draft") {
-    if (commandPreview.busy || commandPreview.blocked) return;
+    if (inspection.transporting() || commandPreview.busy || commandPreview.blocked) return;
     if (
       typeof command !== "string" ||
       !Number.isSafeInteger(sequence) ||
@@ -430,7 +450,7 @@ async function receive(data, port) {
       request: data.request,
     });
   } else if (kind === "prove") {
-    if (commandPreview.busy || commandPreview.blocked) return;
+    if (inspection.transporting() || commandPreview.busy || commandPreview.blocked) return;
     if (draft && draft.command !== command) return;
     clear();
     if (data.appearance !== undefined) return appearanceProof(data, port);
@@ -471,6 +491,20 @@ async function receive(data, port) {
 }
 addEventListener("message", (event) => {
   const m = event.data;
+  // A draft iframe has no editing channel. Reply only to its Studio parent.
+  if (event.source === parent && event.origin === settings.studio &&
+      m?.kind === "quil-draft-probe" && typeof m.id === "string") {
+    const root = previewDriver.root();
+    const mounted = root && [...root.querySelectorAll("*")].some(el =>
+      !el.closest("nextjs-portal,vite-error-overlay,script,style") &&
+      Object.keys(el).some(k => k.startsWith("__reactFiber$")) &&
+      el.checkVisibility({opacityProperty:true,visibilityProperty:true}) &&
+      el.getClientRects().length && el.offsetWidth && el.offsetHeight);
+    parent.postMessage({kind:"quil-draft-state", id:m.id,
+      state:fault || previewDriver.failed() ? "failed" : mounted ? "ready" : "loading"
+    }, settings.studio);
+    return;
+  }
   if (
     event.source !== parent ||
     event.origin !== settings.studio ||

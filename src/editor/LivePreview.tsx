@@ -1,3 +1,9 @@
+import { Globals,type GlobalHistory,type GlobalBoard } from "./Globals";
+import { PlaybackControls } from "./PlaybackControls";
+import { mountedPath } from "../engine/runtime/mounted";
+import { NextRoute } from "./NextRoute";
+import { flushSync } from "react-dom";
+import { Agents } from "./Agents";
 import {PanelLeftClose,PanelLeftOpen,FileText, Smartphone,Tablet,Monitor,RefreshCw, RotateCw, Square, PenTool, Pointer, ArrowRight} from "lucide-react";
 import { Artboards, type Board, type BoardEditor } from "./Artboards";
 import { Top, Brief, Sheet } from "./Workspace";
@@ -8,6 +14,7 @@ import { share, explain } from "../engine/inspection/share";
 import { useEffect, useRef, useState } from "react";
 import type {
   LiveServer,
+  Fault,
   VisualRequest,
   RenderCheck,
   VisualResult,
@@ -26,6 +33,7 @@ export function LivePreview({
   catalog,
   connection,
   stale,
+  changeVersion,
   onRescan,
   onStop,
 }: {
@@ -34,11 +42,16 @@ export function LivePreview({
   catalog: Catalog;
   connection: string;
   stale: boolean;
-  onRescan: () => Promise<string>;
+  changeVersion: number;
+  onRescan: () => Promise<Fault | null>;
   onStop: () => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null),
     frame = useRef<HTMLIFrameElement>(null);
+  const globalHistory=useRef<GlobalHistory>({});
+  const globalHistorySession=useRef(server.session);
+  if(globalHistorySession.current!==server.session){globalHistorySession.current=server.session;globalHistory.current={};}
+  const globalBoards=useRef(new Map<string,GlobalBoard>());
   const [workspaceSheet, showSheet] = useState("");
   const [boards, setBoards] = useState(false);
   type Link=ReturnType<typeof connectFrame>;
@@ -46,8 +59,9 @@ export function LivePreview({
   const activeBoard=useRef<{link:Link;board:Board}|null>(null);
   const [boardSelection,selectBoard]=useState(emptySelection);
   const [boardError,boardFail]=useState("");
-  const [picking,setPicking]=useState(false);
+
   const pickGeneration=useRef(0);
+  const inFlightPick = useRef<{ selection?: typeof boardSelection } | null>(null);
   // No implicit fallback to the preview while comparing boards. In-flight
   // replies are also checked against the frame that originally received them.
   const targetLink=()=>boardMode.current?activeBoard.current?.link??null:bridge.current;
@@ -55,6 +69,7 @@ export function LivePreview({
   const observed = useRef("unavailable");
   const failedOwnedSession = useRef<string | undefined>(undefined);
   const continuity = useRef<ReloadSlot>({});
+  const [stopping,setStopping]=useState(false);
   const bridge = useRef<ReturnType<typeof connectFrame> | null>(null);
   const paddingCurrent = useRef<LivePaddingController | null>(null);
   const historyRestoreGuard = useRef((command: string) =>
@@ -250,7 +265,7 @@ export function LivePreview({
     setSwitching(false);
   }
   useEffect(() => {
-    if (!server.instrumented || !api.inspection) return;
+    if (stopping || !server.instrumented || !api.inspection) return;
     const exchange = api.inspection;
     let stopped = false;
     async function listen() {
@@ -285,9 +300,11 @@ export function LivePreview({
     return () => {
       stopped = true;
     };
-  }, [api, server]);
-  const [route, setRoute] = useState("/"),
-    [input, setInput] = useState("/"),
+  }, [api, server, stopping]);
+  const home=mountedPath(server,"/");
+  const pages=catalog.pages.map(p=>({...p,pattern:p.pattern && mountedPath(server,p.pattern)}));
+  const [route, setRoute] = useState(home),
+    [input, setInput] = useState(home),
     [width, setWidth] = useState(1280);
   const viewportWidth = Math.min(3840, Math.max(240, width));
   const [view, setView] = useState<View>(),
@@ -296,10 +313,17 @@ export function LivePreview({
   const [error, fail] = useState(""),
     [health, setHealth] = useState(""),
     [expired, expire] = useState(false);
-  const [indexError, setIndexError] = useState(""),
-    [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [scanFailure, setScanFailure] = useState<{
+    fault: Fault;
+    version: number;
+    attempts: number;
+  } | null>(null);
+  const indexError = scanFailure
+    ? scanFailure.fault.message + " " + scanFailure.fault.nextAction
+    : "";
   const scanning = useRef(false),
-    lastRoute = useRef("/");
+    lastRoute = useRef(home);
   async function navigate(path: string, boardWidth?: number) {
     if (
       !localRoute(path) ||
@@ -346,7 +370,10 @@ export function LivePreview({
       target,
       (next) => {
         observed.current = next.state;
-        setView(next);
+        setView(previous => previous && previous.routeInstance === next.routeInstance &&
+          previous.state === next.state && previous.route === next.route && previous.moving === next.moving &&
+          previous.scenarios.length === next.scenarios.length &&
+          previous.scenarios.every((s,i) => s === next.scenarios[i]) ? previous : next);
         expire(false);
         if (lastRoute.current !== next.route) {
           paddingCurrent.current?.invalidateHistoryTarget();
@@ -362,6 +389,7 @@ export function LivePreview({
     );
   }
   useEffect(() => {
+    if (stopping) return;
     const el = dialog.current!;
     el.showModal();
     let stopped = false,
@@ -390,7 +418,8 @@ export function LivePreview({
         const result = await active.inspection.configure(items);
         if (stopped) return;
         if (active === bridge.current) {
-          setCases(result.ok ? items : []);
+          const nextCases = result.ok ? items : [];
+          setCases(old => JSON.stringify(old) === JSON.stringify(nextCases) ? old : nextCases);
           setPlay(
             res.value.cases === null
               ? "registry unavailable"
@@ -429,8 +458,9 @@ export function LivePreview({
       bridge.current?.dispose();
       el.close();
     };
-  }, [api, server]);
+  }, [api, server, stopping]);
   useEffect(() => {
+    if(stopping)return;
     setBlank(false);
     const slow = setTimeout(() => setBlank(true), 8000);
     const start = Date.now();
@@ -445,7 +475,7 @@ export function LivePreview({
       clearInterval(timer);
       clearTimeout(slow);
     };
-  }, [server, version]);
+  }, [server, version, stopping]);
   async function rescan(automatic = false) {
     if (scanning.current) return;
     // A catalog notification from our previous save is not a new user
@@ -454,7 +484,13 @@ export function LivePreview({
     if (automatic ? paddingCurrent.current?.locked : !(await padding.beforeChange())) return;
     scanning.current = true;
     try {
-      setIndexError(await onRescan());
+      const fault = await onRescan();
+      setScanFailure(previous => fault ? {
+        fault,
+        version: changeVersion,
+        attempts: automatic && previous?.version === changeVersion
+          ? previous.attempts + 1 : 1,
+      } : null);
     } finally {
       scanning.current = false;
     }
@@ -471,6 +507,9 @@ export function LivePreview({
       failedOwnedSession.current = server.session;
     }
     setBusy(true);
+    // Retire the frame and both polling effects before the supervisor
+    // revokes this session. A refused stop remounts a fresh bridge.
+    flushSync(()=>setStopping(true));
     let result = await api.stop(server.session);
     // BUSY means the operation was refused before dispatch. Never replay a
     // stop whose outcome is unknown, including a lost network response.
@@ -482,6 +521,7 @@ export function LivePreview({
     }
     if (result.ok) onStop();
     else {
+      setStopping(false);
       fail(result.error.message + " " + result.error.nextAction);
       setBusy(false);
     }
@@ -520,6 +560,7 @@ export function LivePreview({
         [view?.routeInstance ?? null, lastRoute.current, viewportWidth, zoom]), editing, status,
     ]),
     onSaved: () => setLastEdit(undefined),
+    previewLink: targetLink,
   });
   paddingCurrent.current = padding;
   useEffect(() => {
@@ -532,23 +573,31 @@ export function LivePreview({
     <span className="qmilestone" role="status">✓ First edit saved to code</span>
   ) : null;
   useEffect(() => {
-    if (!stale || connection || indexError || padding.locked) return;
-    const timer = setTimeout(() => void rescan(true), 250);
+    if (!stale || connection || padding.locked) return;
+    // A save can invalidate an in-flight scan. Retry only the read, never
+    // the edit. Keep the error visible until a fresh catalog is accepted.
+    if (scanFailure) {
+      const { code, retryable } = scanFailure.fault;
+      if (!retryable || (code !== "BUSY" && code !== "STALE_REVISION")) return;
+    }
+    const attempts = scanFailure?.version === changeVersion ? scanFailure.attempts : 0;
+    if (attempts >= 4) return;
+    const timer = setTimeout(() => void rescan(true), 250 * 2 ** attempts);
     return () => clearTimeout(timer);
-  }, [stale, connection, indexError, catalog, padding.locked]);
+  }, [stale, connection, scanFailure, changeVersion, catalog, padding.locked]);
   async function resizeViewport(next: number) {
     padding.invalidateHistoryTarget();
     if (!(await padding.beforeChange())) return;
     bridge.current?.invalidate();
     setWidth(next);
   }
-  function release(link:Link|null){
+  function release(link:Link|null, replacing = false){
     if(!link || activeBoard.current?.link!==link)return;
     ++pickGeneration.current;
     activeBoard.current=null;
+    inFlightPick.current=null;
     padding.invalidateHistoryTarget();
-    selectBoard(emptySelection);
-    setPicking(false);
+    if (!replacing) selectBoard(emptySelection);
     // Never leave a CSS state pin behind in a previously inspected board.
     void link.inspection.mode(server.session,"interact");
   }
@@ -558,7 +607,7 @@ export function LivePreview({
     setBoards(false);
     boardFail("");
   }
-  const locked=busy||saving||switching||padding.locked||picking;
+  const locked=busy||saving||switching||padding.locked;
   useEffect(()=>{
     const el=surface.current;
     if(!el||!fit||boards||locked)return;
@@ -579,7 +628,7 @@ export function LivePreview({
   }
   const scales=<><option value="fit">Fit · {Math.round(zoom*100)}%</option>{[0.25,0.5,0.75,1,1.25,1.5,2].map(z=><option key={z} value={z}>{z*100}%</option>)}</>;
   const panel=editing ? (
-          <Inspector key={boards?boardSelection.intent?.document:"primary"}
+          <Inspector globals={api.components && server.owned && server.instrumented && !padding.visible ? ()=>showSheet("Selection globals"):undefined} key={boards?boardSelection.intent?.document:"primary"}
             hybrid={api.hybrid && selection.observation && !selection.observation.context.scenario && status==="Live" ?
               <HybridDraft key={server.session+selection.observation.target.instance}
                 apply={api.hybridApply && server.owned && server.instrumented && catalog.framework==="react-vite"
@@ -609,30 +658,74 @@ export function LivePreview({
             <LivePadding padding={padding} />
           </aside>
         ) : null;
+  const historyBlocked = locked || stale || status !== "Live";
+  const undoButton = useRef<HTMLButtonElement>(null);
+  const focusedReceipt = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    const result = padding.result;
+    if (!boards || historyBlocked || !activeBoard.current || result?.state !== "verified" ||
+        result.receipt.intent !== "edit" || result.receipt.transaction === focusedReceipt.current) return;
+    focusedReceipt.current = result.receipt.transaction;
+    // Restore keyboard access when the field was removed, without taking
+    // focus from a new control or a review dialog.
+    if (document.activeElement === document.body || document.activeElement?.classList.contains("boards"))
+      undoButton.current?.focus({preventScroll:true});
+  }, [boards, historyBlocked, padding.result]);
+  const boardId=(board:Board)=>JSON.stringify([board.route,board.width,board.scenario?.id??null,board.scenario?.version??null]);
+  const globalBoard=(link:Link, board:Board):GlobalBoard=>({link,key:boardId(board),label:board.route+" · "+board.width+"px"+(board.scenario?" · "+board.scenario.label:"")});
+  function selectedGlobalBoard():GlobalBoard|null {
+    if(boardMode.current) {const active=activeBoard.current;return active?globalBoard(active.link,active.board):null;}
+    return bridge.current?globalBoard(bridge.current,{route:lastRoute.current,width:viewportWidth}):null;
+  }
+  function availableGlobalBoards(){
+    if(!boardMode.current){const selected=selectedGlobalBoard();return selected?[selected]:[];}
+    return [...globalBoards.current.values()].filter(b=>!b.link.expired()).sort((a,b)=>a.key.localeCompare(b.key));
+  }
   const boardEditor:BoardEditor={
+    globalBoard(link,board,ready){
+      const key=boardId(board);
+      if(ready&&!board.scenario)globalBoards.current.set(key,globalBoard(link,board));
+      else if(globalBoards.current.get(key)?.link===link)globalBoards.current.delete(key);
+    },
+    globals:api.components&&server.owned&&server.instrumented&&!padding.visible?()=>showSheet("Globals"):undefined,
     canDraft:!!api.hybrid&&!!selection.observation&&!selection.observation.context.scenario, acknowledgement, activeRoute:activeBoard.current?.board.route,
     selectAncestor:id=>void inspect("select",id),
-    current:activeBoard.current?.link??null,selection:boardSelection,padding,locked,release,
+    current:activeBoard.current?.link??null,selection:boardSelection,padding,
+    locked:historyBlocked,release,
+    reconnect(previous, link) {
+      if (!boardMode.current || activeBoard.current?.link !== previous) return;
+      ++pickGeneration.current;
+      inFlightPick.current=null;
+      // Keep the board only. A new document must prove a fresh element binding
+      // through command_history_target before any history write can run.
+      activeBoard.current = {link, board:activeBoard.current.board};
+      selectBoard(emptySelection);
+    },
     panel:boards && (activeBoard.current||padding.locked)?panel:null,
     actions:<>
       {!activeBoard.current&&!locked&&(padding.history.undo>0||padding.history.redo>0)&&<span role="status">Select the edited element again to use history.</span>}
+      {activeBoard.current && (stale || status !== "Live") && <small role="status">Refreshing preview. History resumes after the source check.</small>}
       {boardError && <small role="alert">{boardError}</small>}
       {lastEdit?.owner&&<span role="status">{lastEdit.message}</span>}
       {lastEdit?.owner&&lastEdit.undo&&
         <button disabled={locked} onClick={()=>void visual({undo:lastEdit.undo!})}>Undo size change</button>}
-      {padding.history.undo>0&&<button disabled={locked||!activeBoard.current} onClick={()=>void padding.undo()}>Undo adjustment</button>}
-      {padding.history.redo>0&&<button disabled={locked||!activeBoard.current} onClick={()=>void padding.redo()}>Redo adjustment</button>}
+      {padding.history.undo>0&&<button ref={undoButton} disabled={historyBlocked||!activeBoard.current} onClick={()=>void padding.undo()}>Undo adjustment</button>}
+      {padding.history.redo>0&&<button disabled={historyBlocked||!activeBoard.current} onClick={()=>void padding.redo()}>Redo adjustment</button>}
     </>,
     observe(link,next){
       if(!boardMode.current||activeBoard.current?.link!==link)return;
       paddingCurrent.current?.observeSelection(next.observation?.target.instance??null,next.mode,next.lost,next.intent);
-      selectBoard(next);
+      // The guest publishes its selection before replying to pick. Commit
+      // both together rather than rebuilding a still-locked inspector.
+      if (inFlightPick.current) inFlightPick.current.selection = next;
+      else selectBoard(next);
     },
     async pick(link,board,x,y){
-      if(!boardMode.current||locked||stale||status!=="Live"||paddingCurrent.current?.locked)return;
-      if(activeBoard.current?.link!==link)release(activeBoard.current?.link??null);
+      if(inFlightPick.current||!boardMode.current||locked||stale||status!=="Live"||paddingCurrent.current?.locked)return;
+      if(activeBoard.current?.link!==link)release(activeBoard.current?.link??null, true);
       const token=++pickGeneration.current;
-      boardFail("");setPicking(true);
+      inFlightPick.current = {};
+      boardFail("");
       padding.invalidateHistoryTarget();
       activeBoard.current={link,board};
       const valid=()=>token===pickGeneration.current && link===targetLink()&&!link.expired();
@@ -641,22 +734,29 @@ export function LivePreview({
           const evidence=await link.inspection.scenario("verify_scenario",board.scenario);
           if(!valid()||!evidence.ok)throw Error();
         }
-        const edit=await link.inspection.mode(server.session,"edit");
-        if(!valid()||!edit.ok)throw Error();
-        const frame=await link.current(server.session);
-        if(!valid()||!frame.ok)throw Error();
-        const hit=await link.inspection.hitTest(frame.value,{x,y});
-        if(!valid()||!hit.ok||!hit.value)throw Error();
-        const result=await link.inspection.select(hit.value.instance);
+        const result=await link.inspection.pick(x,y);
         if(!result.ok||!valid())throw Error();
       }catch{
         if(token===pickGeneration.current){
           release(link);
           boardFail("Could not select this element. Check the live view and try again.");
         }
-      }finally{if(token===pickGeneration.current)setPicking(false)}
+      }finally{
+        if (token===pickGeneration.current) {
+          const next = inFlightPick.current?.selection;
+          inFlightPick.current = null;
+          // Intent epochs have already reached the history guard. They are
+          // not display state. Ignore a repeated click only if the entire
+          // rendered selection (including frame, geometry and style) agrees.
+          const previous = boardSelection;
+          if (next && previous.intent?.document === next.intent?.document &&
+              JSON.stringify({...previous,intent:next.intent}) === JSON.stringify(next)) return;
+          flushSync(() => selectBoard(next ?? emptySelection));
+        }
+      }
     }
   };
+  if(stopping)return <dialog key="shutdown" ref={dialog} open className="runtime" aria-label="Application preview"><p role="status">Stopping preview…</p></dialog>;
   return (
     <dialog
       ref={dialog}
@@ -687,11 +787,16 @@ export function LivePreview({
         />
       )}
       <div className="quil qpreviewtop">
-        <Top code={boards?undefined:{api,session:server.session}} name={catalog.label} preview connected offline={status==="Unavailable"} status={boards?null:acknowledgement}
+        <Top globals={server.owned && server.instrumented && api.components && !padding.visible?()=>showSheet("Globals"):undefined} code={boards?undefined:{api,session:server.session}} name={catalog.label} preview connected offline={status==="Unavailable"} status={boards?null:acknowledgement}
           locked={!server.instrumented || locked || status !== "Live" || stale}
           projects={()=>showSheet("Projects")} settings={()=>showSheet("Preview settings")} agent={()=>showSheet("Agent")}
           change={preview=>{if(!preview){padding.invalidateHistoryTarget();boardMode.current=true;setBoards(true)}}}/>
-        {workspaceSheet==="Agent"?<Brief key={lastRoute.current} context={[catalog.label,lastRoute.current,primarySelection.observation?.tag??"Page"].join(" · ")} close={()=>showSheet("")}/>:workspaceSheet&&
+        {(workspaceSheet==="Globals"||workspaceSheet==="Selection globals")?<Globals observed={workspaceSheet==="Selection globals"} historyLocked={locked||status!=="Live"} key={server.session} api={api} session={server.session} target={targetLink} currentBoard={selectedGlobalBoard} availableBoards={availableGlobalBoards} canExtract={catalog.framework==="react-vite"} history={globalHistory.current} editable={editing&&!locked&&!stale} close={()=>showSheet("")}/>:workspaceSheet==="Agent" && api.agentWorkspace ? <Agents
+          api={api.agentWorkspace} session={server.session} path={lastRoute.current}
+          context={[catalog.label,lastRoute.current,selection.observation?.tag??"Page",
+            selection.observation?.target.site,selection.observation?.context.scenario,
+            selection.observation?.states.join(", "),viewportWidth+"px"].filter(Boolean).join(" · ")}
+          close={()=>showSheet("")}/> : workspaceSheet==="Agent"?<Brief key={lastRoute.current} context={[catalog.label,lastRoute.current,primarySelection.observation?.tag??"Page"].join(" · ")} close={()=>showSheet("")}/>:workspaceSheet&&
           <Sheet title={workspaceSheet} close={()=>showSheet("")}>
             {workspaceSheet==="Projects"?<>
               <strong>{catalog.label}</strong><small>End this preview to return to the project picker. Saved changes stay in your project.</small>
@@ -754,8 +859,9 @@ export function LivePreview({
       <section data-pages={pagesVisible} className={primarySelection.mode==="edit" || (!boards && padding.visible) ? "inspecting" : ""}>
         <div className="routes">
           <div className="qbetween"><b>Pages</b><button disabled={locked} aria-label="Hide pages" onClick={()=>showPages(false)}><PanelLeftClose/></button></div>
-          {!catalog.pages.some(p=>p.pattern==="/")&&<button aria-pressed={lastRoute.current==="/"} onClick={()=>navigate("/")}><FileText/>/</button>}
-          {catalog.pages.map((p) => (
+          {!pages.some(p=>p.pattern===home)&&<button aria-pressed={lastRoute.current===home} onClick={()=>navigate(home)}><FileText/>{home}</button>}
+          {pages.map((p) => catalog.framework==="next" && p.pattern && /\/[:*]/.test(p.pattern) ?
+            <NextRoute key={p.id+p.pattern} pattern={p.pattern} open={navigate}/> : (
             <button
               key={p.id}
               aria-pressed={p.pattern===lastRoute.current} disabled={!p.pattern}
@@ -807,6 +913,8 @@ export function LivePreview({
                   </button>
                 </>
               )}
+              {play==="verified" && bridge.current && <PlaybackControls key="scenario" link={bridge.current} api={api} session={server.session} instance="scenario" prepare={()=>padding.beforeChange()}/>}
+              {editing && selection.observation && targetLink() && <PlaybackControls key={selection.observation.target.instance} link={targetLink()!} api={api} session={server.session} instance={selection.observation.target.instance} prepare={()=>padding.beforeChange()}/>}
               {editing && selection.observation && (
                 <button
                   onClick={async () => {

@@ -1,3 +1,4 @@
+import { mountedPath } from "../engine/runtime/mounted";
 import {
   useLayoutEffect,
   useRef,
@@ -46,6 +47,8 @@ import type { LivePaddingController } from "./useLivePadding";
 
 type Link = ReturnType<typeof connectFrame>;
 export interface BoardEditor {
+  globals?:()=>void;
+  globalBoard?: (link:Link,board:Board,ready:boolean)=>void;
   current: Link | null;
   activeRoute?: string;
   acknowledgement: ReactNode;
@@ -56,9 +59,10 @@ export interface BoardEditor {
   actions: ReactNode;
   locked: boolean;
   padding: LivePaddingController;
+  reconnect: (previous: Link, next: Link) => void;
   release: (active: Link | null) => void;
   observe: (active: Link, next: Selection) => void;
-  pick: (active: Link, board: Board, x: number, y: number) => void;
+  pick: (active: Link, board: Board, x: number, y: number) => Promise<void>;
 }
 const Editing = createContext<BoardEditor | null>(null);
 export type Board = { route: string; width: number; scenario?: RegisteredCase };
@@ -148,6 +152,7 @@ function BoardFrame({
     "State unavailable",
   ].includes(status);
   function retire() {
+    if (bridge.current) latest.current.globalBoard?.(bridge.current,board,false);
     if (bridge.current) latest.current.release(bridge.current);
     bridge.current?.dispose();
     bridge.current = null;
@@ -192,11 +197,15 @@ function BoardFrame({
     };
   }, [attempt]);
   function loaded(el: HTMLIFrameElement) {
-    if (bridge.current) {
-      refuse("Route changed");
-      return;
+    const previous = bridge.current;
+    if (previous && scenario) return refuse("State unavailable");
+    if (!el.contentWindow) return refuse("No response");
+    if (previous) {
+      latest.current.globalBoard?.(previous,board,false);
+      previous.dispose();
+      deadline.current = Date.now() + 20000;
+      setStatus("Updating");
     }
-    if (!el.contentWindow) return;
     let instance: string | undefined,
       started = false,
       checking = false,
@@ -219,6 +228,7 @@ function BoardFrame({
         }
         instance = next.routeInstance;
         if (next.state !== "live") {
+          latest.current.globalBoard?.(active,board,false);
           if (!Number.isFinite(deadline.current))
             deadline.current = Date.now() + 12000;
           setStatus(next.state === "rebuilding" ? "Updating" : "Loading");
@@ -226,6 +236,7 @@ function BoardFrame({
         }
         if (!scenario) {
           deadline.current = Infinity;
+          latest.current.globalBoard?.(active,board,true);
           setStatus("Live");
           return;
         }
@@ -253,6 +264,7 @@ function BoardFrame({
       },
     );
     bridge.current = active;
+    if (previous) latest.current.reconnect(previous, active);
     async function show(item: RegisteredCase) {
       const valid = () => bridge.current === active && !active.expired();
 
@@ -278,11 +290,33 @@ function BoardFrame({
   }
   const height = heightFor(width);
   const selected = !!bridge.current && editor.current === bridge.current;
-  function pick(x: number, y: number) {
+  async function pick(x: number, y: number) {
     const active = bridge.current;
     if (!active || editor.locked || status !== "Live" || active.expired())
       return;
-    editor.pick(active, board, x, y);
+    // Keep the lock local to the canvas dialog while the guest resolves
+    // the hit. Avoid toggling every inspector control twice per click.
+    const dialog = pane.current?.closest("dialog");
+    const button = pane.current?.querySelector<HTMLButtonElement>(".board-pick");
+    if (!dialog || dialog.hasAttribute("aria-busy")) return;
+    // Changing inert here invalidates focus and hit testing on the entire
+    // dialog. Block competing actions only until this request settles.
+    const lock = new AbortController();
+    const block = (event: Event) => {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    };
+    for (const type of ["click", "keydown", "pointerdown", "beforeinput", "submit", "cancel"])
+      dialog.addEventListener(type, block, { capture: true, signal: lock.signal });
+    dialog.setAttribute("aria-busy", "true");
+    if (button) button.disabled = true;
+    try {
+      await editor.pick(active, board, x, y);
+    } finally {
+      lock.abort();
+      dialog.removeAttribute("aria-busy");
+      if (button?.isConnected) button.disabled = latest.current.locked;
+    }
   }
   return (
     <article
@@ -407,19 +441,24 @@ function Grid({
   const editor = useContext(Editing)!;
   const pane = useRef<HTMLDivElement>(null);
   const [size, measure] = useState({ top: 0, w: 0, h: 0, compact: false });
+  const factor = useContext(ZoomContext);
+  const centered = boards.length === 1;
   useLayoutEffect(() => {
     const el = pane.current!;
     let raf = 0;
     function update() {
-      cancelAnimationFrame(raf);
-      raf = requestAnimationFrame(() =>
-        measure({
-          top: Math.max(0, el.scrollTop),
-          w: el.clientWidth,
-          compact: innerWidth <= 900,
-          h: el.clientHeight,
-        }),
-      );
+      if (raf) return;
+      raf = requestAnimationFrame(() => {
+        raf = 0;
+        const top = Math.max(0, el.scrollTop), w = el.clientWidth,
+          compact = innerWidth <= 900, h = el.clientHeight;
+        // Native scrolling needs React only when the visible row range changes.
+        const row = Math.max(320, Math.ceil(h * factor / 2));
+        measure(old => old.w === w && old.h === h && old.compact === compact &&
+          (centered || (Math.floor(old.top / row) === Math.floor(top / row) &&
+          Math.ceil((old.top + h) / row) === Math.ceil((top + h) / row)))
+          ? old : {top,w,h,compact});
+      });
     }
     const observer = new ResizeObserver(update);
     observer.observe(el);
@@ -430,13 +469,11 @@ function Grid({
       el.removeEventListener("scroll", update);
       cancelAnimationFrame(raf);
     };
-  }, []);
+  }, [factor, centered]);
   // Freeze window membership while the host owns a draft or save.
   const stable = useRef(size);
   if (!editor.locked) stable.current = size;
   const windowSize = stable.current;
-  const factor = useContext(ZoomContext);
-  const centered = boards.length === 1;
   const viewport = useContext(Viewport);
   // Preserve the mounted board when the width filter changes. Release other
   // views through their ordinary disposal path, never during a locked edit.
@@ -659,10 +696,10 @@ export function Artboards({
     () => [
       ...new Set<string>([
         ...JSON.parse(extras),
-        ...catalog.pages.map((p) => p.pattern).filter(concrete),
+        ...catalog.pages.map((p) => p.pattern && mountedPath(server,p.pattern)).filter(concrete),
       ]),
     ],
-    [extras, catalog],
+    [extras, catalog, server],
   );
   const onSelect = useMemo(
     () => (r: string) => {
@@ -723,7 +760,7 @@ export function Artboards({
         }}
       >
         <div className="quil qlive">
-          <Top
+          <Top globals={editor.globals}
             code={{
               api, session: server.session,
               route: (path, state, version) => {
@@ -937,11 +974,7 @@ export function Artboards({
                   }}
                 >
                   <ZoomContext.Provider value={zoom}>
-                    {blocked ? (
-                      <p role="status">
-                        Waiting for the project and preview to reconnect.
-                      </p>
-                    ) : !route ? (
+                    {!route ? (
                       <p>
                         Select a route or open a concrete path in Preview first.
                       </p>
@@ -954,10 +987,9 @@ export function Artboards({
                       <Grid
                         key={JSON.stringify([
                           server.session,
-                          catalog.generation,
+                          catalog.id,
                           route,
                           mode,
-                          states.map((s) => [s.id, s.version]),
                         ])}
                         {...{ boards, server, api, open, setZoom }}
                       />
@@ -1007,10 +1039,6 @@ export function Artboards({
                       <div className="qselected">
                         <Layers />
                         <strong>{picked.layer ?? picked.tag}</strong>
-                        <span>
-                          {Math.round(picked.bounds.width)} ×{" "}
-                          {Math.round(picked.bounds.height)}
-                        </span>
                       </div>
                     )}
                     {editor.panel}
@@ -1018,7 +1046,7 @@ export function Artboards({
                 ) : (
                   <div className="qblank">
                     <MousePointer2 />
-                    Select an element to inspect its source and available edits.
+                    Click text or a card on an artboard. Choose a property, then Adjust live to preview it. Apply saves to code.
                   </div>
                 )}
               </div>

@@ -22,5 +22,7 @@
  ["/savings","deposit","Add funds","component"],
  ["/savings","achieved","Goal reached"],
  ["/analytics","annual","Annual report"],
+ ["/split","splitReview","Review bill split"],
+ ["/split","splitSuccess","Bill split saved"],
  ["/settings","saved","Preferences saved"]
 ]

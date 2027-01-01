@@ -52,6 +52,9 @@ export type Snapshot = {
   entries: Map<string, Entry>;
   reverse: Map<string, Set<string>>;
   changed: Set<string>;
+  reach: Map<string, { pages: PageDefinition["id"][]; cost: number }>;
+  pageKeys: Map<string, string>;
+  reusedReach: number;
   parsed: number;
   inputs: Record<string, string>;
   nextStamp?: string;
@@ -65,7 +68,9 @@ export async function index(
 ): Promise<Snapshot> {
   const { project, root } = candidate;
   const nextStamp =
-    project.framework === "next" ? nextConfigStamp(root.path) : undefined;
+    project.framework === "next"
+      ? nextConfigStamp(root.path, candidate.dependencies.path)
+      : undefined;
   const entries = new Map<string, Entry>(),
     reverse = new Map<string, Set<string>>(),
     changed = new Set<string>();
@@ -236,13 +241,49 @@ export async function index(
     for (const user of previous?.reverse.get(name) ?? []) changed.add(user);
     for (const user of reverse.get(name) ?? []) changed.add(user);
   }
+  // The exact ordered reverse edges and route ids determine component
+  // reachability. Propagate differences down the graph, including cycles.
+  const pageKeys = new Map<string, string>();
+  const reach: Snapshot["reach"] = new Map();
+  const dirty = new Set<string>();
+  const imports = new Map<string, string[]>();
+  let reusedReach = 0;
+  for (const name of entries.keys()) {
+    const key = JSON.stringify(pageFiles.get(name)?.map((p) => p.id) ?? []);
+    pageKeys.set(name, key);
+    const users = [...(reverse.get(name) ?? [])];
+    if (
+      !previous ||
+      previous.pageKeys.get(name) !== key ||
+      JSON.stringify(users) !==
+        JSON.stringify([...(previous.reverse.get(name) ?? [])])
+    )
+      dirty.add(name);
+    for (const user of users) {
+      const deps = imports.get(user) ?? [];
+      deps.push(name);
+      imports.set(user, deps);
+    }
+  }
+  for (const user of dirty)
+    for (const dep of imports.get(user) ?? []) dirty.add(dep);
   const components: Catalog["components"][number][] = [];
   for (const [name, entry] of entries) {
     if (!entry.facts.names.length) continue;
-    const reachable = parents(name);
-    const possible = [...reachable]
-      .flatMap((k) => pageFiles.get(k) ?? [])
-      .map((p) => p.id);
+    const cached = !dirty.has(name) && previous?.reach.get(name);
+    const start = steps;
+    let possible: PageDefinition["id"][];
+    if (cached) {
+      steps += cached.cost;
+      if (steps > 1000000) limit("dependency reachability");
+      possible = [...cached.pages];
+      reusedReach++;
+    } else {
+      possible = [...parents(name)]
+        .flatMap((k) => pageFiles.get(k) ?? [])
+        .map((p) => p.id);
+    }
+    reach.set(name, { pages: [...possible], cost: steps - start });
     for (const [i, label] of entry.facts.names.entries()) {
       const consumers = uses.get(name + "#" + label) ?? [];
       if ((steps += consumers.length + possible.length) > 1000000)
@@ -268,10 +309,16 @@ export async function index(
     components,
     unresolved: [...unknown],
   };
-  if (nextStamp !== undefined && nextConfigStamp(root.path) !== nextStamp)
+  if (
+    nextStamp !== undefined &&
+    nextConfigStamp(root.path, candidate.dependencies.path) !== nextStamp
+  )
     stale("Next configuration");
   return {
     stamps,
+    reach,
+    pageKeys,
+    reusedReach,
     byId,
     reread,
     reconciled,

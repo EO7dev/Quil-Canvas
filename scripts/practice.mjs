@@ -22,11 +22,12 @@ if (
     { cwd: folder, stdio: "inherit" },
   );
 }
+console.log("Preparing Orbit and its interactive states…");
 await registerOrbit(folder);
-process.argv = [
-  process.execPath,
-  "quil-connect",
-  folder,
-  ...process.argv.slice(2),
-];
-await import("../dist/connect/runtime/cli.mjs");
+const { runConnector } = await import("../dist/connect/runtime/cli.mjs");
+const { withAgents, preference } = await import("./agents.mjs");
+const args = process.argv.slice(2),
+  provider = preference(args);
+if (provider && !args.includes("--mcp") && !args.includes("--claude"))
+  args.push("--mcp");
+await runConnector([folder, ...args], withAgents(folder, undefined, provider));

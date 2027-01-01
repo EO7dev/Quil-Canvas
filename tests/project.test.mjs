@@ -624,7 +624,7 @@ test("Next discovery never loads config, claims a Vite bridge or starts a server
       .map((p) => p.pattern)
       .filter(Boolean)
       .sort(),
-    ["/billing", "/docs/*", "/shop", "/users/:id"],
+    ["/*?", "/billing", "/docs/*", "/shop", "/users/:id"],
   );
   assert.equal(c.pages.filter((p) => p.unresolved).length, 4);
   const selected = () => c.id,

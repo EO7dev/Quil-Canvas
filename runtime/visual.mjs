@@ -186,10 +186,28 @@ function ast(source) {
 }
 // Read-only NodePaths for recently inspected revisions. A revision alone
 // cannot establish that the caller supplied the corresponding source.
-const lookups = new Map();
-let retained = 0;
-export function locate(source, site) {
+const lookupPools = new WeakMap();
+const standalone = {}; // bounded fallback for legacy callers without a project lease
+// Budget for both source and retained Babel paths. Under pressure trim
+// before looking up the next entry, including on a hit.
+function trimLookups(pool) {
+  const lookups = pool.entries;
+  const tight = pool.standalone || process.memoryUsage().heapUsed > 256 * 1024 * 1024;
+  while (pool.retained > (tight ? 320000 : 2400000) || lookups.size > (tight ? 4 : 24)) {
+    const oldest = lookups.keys().next().value;
+    pool.retained -= lookups.get(oldest).weight;
+    lookups.delete(oldest);
+  }
+}
+export function locate(source, site, scope = standalone) {
+  let pool = lookupPools.get(scope);
+  if (!pool) {
+    pool = {entries:new Map(), retained:0, standalone:scope === standalone};
+    lookupPools.set(scope, pool);
+  }
+  const lookups = pool.entries;
   const key = JSON.stringify([source.file, source.revision]);
+  trimLookups(pool);
   const prior = lookups.get(key);
   if (prior && prior.text === source.text) {
     lookups.delete(key);
@@ -209,15 +227,12 @@ export function locate(source, site) {
   if (paths.size <= 5000 && source.text.length <= 131072) {
     if (prior) {
       lookups.delete(key);
-      retained -= prior.text.length;
+      pool.retained -= prior.weight;
     }
-    lookups.set(key, { text: source.text, paths });
-    retained += source.text.length;
-    while (retained > 196608 || lookups.size > 4) {
-      const oldest = lookups.keys().next().value;
-      retained -= lookups.get(oldest).text.length;
-      lookups.delete(oldest);
-    }
+    const weight = source.text.length + paths.size * 160;
+    lookups.set(key, { text: source.text, paths, weight });
+    pool.retained += weight;
+    trimLookups(pool);
   }
   return found;
 }
@@ -498,7 +513,7 @@ function prop(node, key) {
 // For a local zero-argument component we can introduce an optional size
 // input atomically with its use. Reject exports, types, forwarding, callbacks,
 // existing overrides and anything except a single static host return.
-function localInput(path, owner, proof, key, add) {
+function localInput(path, owner, proof, key, add, scope) {
   if (
     !proof.parent ||
     proof.parent.file !== proof.target.file ||
@@ -540,7 +555,7 @@ function localInput(path, owner, proof, key, add) {
     )
   )
     return;
-  const container = locate(owner, proof.parent.site);
+  const container = locate(owner, proof.parent.site, scope);
   if (!root(container, owner)) return;
   const list = calls(
     container.parentPath,
@@ -628,10 +643,19 @@ function literalTextChild(path,source,scenario) {
   if(!path||!path.isJSXOpeningElement()||!safe(path.node)||!appearance.textTag(path.node.name.name))return null;
   const element=path.parentPath;
   if(!element.isJSXElement()||element.node.children.length!==1)return null;
-  const child=element.node.children[0];
-  if(child.type!=="JSXText"||!appearance.validText(child.value))return null;
-  const raw=source.text.slice(child.start,child.end);
-  if(!raw||/[\r\n\t]/.test(raw))return null;
+  let child=element.node.children[0];
+  if(child.type!=="JSXText")return null;
+  let raw=source.text.slice(child.start,child.end);
+  // JSX drops indentation around a single text line. Keep that whitespace
+  // byte-for-byte and refuse multiple content lines or embedded tabs.
+  if(/[\r\n]/.test(raw)){
+    const match=/^([ \t]*\r?\n[ \t]*)([^\r\n\t]+?)([ \t]*\r?\n[ \t]*)$/.exec(raw);
+    if(!match)return null;
+    const value=child.value.replace(/^[ \t]*\r?\n[ \t]*/,"").replace(/[ \t]*\r?\n[ \t]*$/,"");
+    child={...child,start:child.start+match[1].length,end:child.end-match[3].length,value};
+    raw=match[2];
+  }
+  if(!appearance.validText(child.value)||!raw||/[\r\n\t]/.test(raw))return null;
   const fn=path.getFunctionParent();
   if(fn){
     const parent=fn.parentPath;
@@ -651,7 +675,10 @@ function literalTextChild(path,source,scenario) {
   }
   return {child,raw};
 }
-function choices(lease, project, proof, property, value, context, intent, unchanged = false) {
+// Only an active command may reuse a direct numeric JSX edit. Cache the
+// validated direct-edit strategy, never a rendered replacement, proof or permission.
+const gestures = new WeakMap();
+function choices(lease, project, proof, property, value, context, intent, unchanged = false, gesture) {
   const fixed=intent.mode==="fixed";
   // A number-only public prop cannot be widened to CSS strings without a
   // proven component contract. Explicit non-pixel edits use supported CSS.
@@ -661,7 +688,14 @@ function choices(lease, project, proof, property, value, context, intent, unchan
   if(textEdit&&(context.kind!=="base"||proof.interactionPreview||proof.external||proof.count!==1||!matchesCommandProperty(proof,property)||!appearance.validText(proof.current)))unsupported();
   if(visual&&(proof.external||context.kind!=="base"||proof.interactionPreview||!matchesCommandProperty(proof,property)||!appearance.validAppearance(property,proof.current)))unsupported();
   const [owner, parent = owner] = project.sources;
-  const anchor = locate(owner, proof.target.site);
+  const direct = gesture && unchanged && fixed && !intent.explicit &&
+    ["width","height","padding","border-radius"].includes(property) &&
+    !proof.compiled && !proof.styles.sheet && !proof.activation && !proof.external &&
+    !proof.interactionPreview && context.kind === "base" && proof.count === 1;
+  const signature = direct && JSON.stringify([lease.root, lease.projectId, lease.generation, owner.file, owner.revision, property, proof]);
+  const previous = direct && gestures.get(gesture);
+  const reuse = previous && previous.signature === signature && previous.text === owner.text;
+  const anchor = locate(owner, proof.target.site, lease.analysisScope);
   if (
     proof.external &&
     (proof.parent?.site !== proof.target.site ||
@@ -709,7 +743,7 @@ function choices(lease, project, proof, property, value, context, intent, unchan
       // The new marker is derived from this exact offset. Avoid building
       // scopes and hashing every JSX site for each transient pointer value.
       if (textEdit) {
-        if (literalTextChild(locate(next, site),next,proof.activation?.id)?.child.value !== value)
+        if (literalTextChild(locate(next, site, lease.analysisScope),next,proof.activation?.id)?.child.value !== value)
           refuse("INVALID_PATCH","The proposed text did not parse as the exact literal copy.");
       } else {
         let opening;
@@ -733,6 +767,11 @@ function choices(lease, project, proof, property, value, context, intent, unchan
       }
     }
     options.set(scope, { source, text, site, pageIndices });
+  }
+  if (reuse) {
+    // Revalidate and parse the replacement for this value in add().
+    add("instance", owner, [style(path.node, key, intent)]);
+    return options;
   }
   if(textEdit){
     if(path.node.name.name!==proof.tag||proof.siblings!==1)return options;
@@ -832,17 +871,21 @@ function choices(lease, project, proof, property, value, context, intent, unchan
     )
       return options;
     const p = style(path.node, key,intent);
-    if (proof.count === 1 && root(path, owner)) add("instance", owner, [p]);
+    if (proof.count === 1 && root(path, owner)) {
+      add("instance", owner, [p]);
+      if (direct && options.has("instance") && owner.text.length <= 131072)
+        gestures.set(gesture, {signature, text: owner.text});
+    }
     else {
       add("global", owner, [p]);
       if(fixed&&proof.specified!==null&&!/^(?:auto|fit-content|.*%)$/.test(proof.specified))
-        localInput(path, owner, proof, key, add);
-      else if(fixed&&!attr(path.node,"style"))localInput(path, owner, proof, key, add);
+        localInput(path, owner, proof, key, add, lease.analysisScope);
+      else if(fixed&&!attr(path.node,"style"))localInput(path, owner, proof, key, add, lease.analysisScope);
     }
     return options;
   }
   if (!proof.parent) return options;
-  const container = locate(parent, proof.parent.site);
+  const container = locate(parent, proof.parent.site, lease.analysisScope);
   const nodes = calls(
     container.parentPath,
     parent,
@@ -927,7 +970,7 @@ function choices(lease, project, proof, property, value, context, intent, unchan
 // Host-only planning for a live command. It shares the existing source
 // strategies, but may retain an unchanged candidate to assess capabilities.
 // It grants no write permission; commit still uses visualSession and M05.
-export function visualSourcePlan(lease, input) {
+export function visualSourcePlan(lease, input, gesture) {
   const parsed = request.safeParse(input);
   if (!parsed.success || parsed.data.commit)
     refuse("INVALID_INPUT", "Choose a supported visual change.");
@@ -946,7 +989,7 @@ export function visualSourcePlan(lease, input) {
   }
   const project = openSources(lease.root, files, [], true, lease);
   try {
-    const options = choices(lease, project, proof, property, value, context, intent, true);
+    const options = choices(lease, project, proof, property, value, context, intent, true, gesture);
     project.check();
     if (!options.size) unsupported();
     return new Map([...options].map(([scope, patch]) => [scope, Object.freeze({
@@ -970,7 +1013,11 @@ export function visualSourcePlan(lease, input) {
 
 // These strategies preserve authored JSX opening order. History needs the
 // parent marker too, including multi-span changes before and inside a caller.
-export function remapVisualSite(source, site, text) {
+export function remapVisualSite(source, site, text, scope) {
+  if (text === source.text && hash(text) === source.revision) {
+    locate(source, site, scope); // validate the marker even on a byte-identical parent
+    return site;
+  }
   const starts = (item) => {
     const list = [];
     walk(ast(item), { JSXOpeningElement(path) { list.push(path.node.start); } });

@@ -221,7 +221,7 @@ test("Hidden custom PostCSS introduced during a live draft cannot commit even af
   await wait(1000);
   assert.deepEqual(await a.read(),files);
   assert.ok(!(await readdir(a.state,{recursive:true})).some(n=>n.endsWith("-saved.json")));
-  await a.live.getByText("Unavailable",{exact:true}).waitFor();
+  await a.live.getByRole("status").filter({ hasText: /^Unavailable$/ }).waitFor();
   const stopReply=a.page.waitForResponse(r=>r.request().method()==="POST"&&r.url().endsWith("/rpc")&&r.request().postDataJSON()?.[0]==="stop");
   await a.click("Stop preview");
   const stopped=await (await stopReply).json();assert.equal(stopped.ok,true,JSON.stringify(stopped));

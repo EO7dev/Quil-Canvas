@@ -198,6 +198,11 @@ function createPlayback(changed) {
     reset,
     resume,
     status,
+    motionFor: node => {
+      if(!active || status()!=="verified")return;
+      const handles=active.provider.motionControls;
+      return handles instanceof WeakMap?handles.get(node):undefined;
+    },
     mappingState: () =>
       active
         ? {

@@ -220,7 +220,7 @@ export function liveInspection(
         clearTimeout(timer);
         resolve(r);
       };
-      const timer = setTimeout(() => finish(failure("TIMEOUT")), 1000);
+      const timer = setTimeout(() => finish(failure("TIMEOUT")), action==="globals"&&["preview","discard","finish"].includes((fields.input as {op?:string})?.op??"")?4000:1000);
       pending.set(request, {
         cancel: () => finish(failure("STALE_TARGET")),
         receive(m) {
@@ -361,6 +361,10 @@ export function liveInspection(
           if(action==="interaction-preview" &&
             (fields.state==="clear"?v===null:v?.kind===fields.state&&typeof v.authored==="boolean"))
             return ok(v);
+          if(action==="globals" && v?.protocol==="globals-v1")return ok(v);
+          if(action==="transport" && v?.protocol==="transport-v1" &&
+            Number.isSafeInteger(v.epoch) && ["idle","playing","paused","finished"].includes(v.state))
+            return ok(v);
           if (action === "motion" && ["paused", "resumed"].includes(v))
             return ok(v);
           if (
@@ -382,7 +386,7 @@ export function liveInspection(
             return ok(bind(v, frame));
           if (
             v === null &&
-            ["mode", "point", "selected", "select", "highlight"].includes(
+            ["mode", "pick", "point", "selected", "select", "highlight"].includes(
               action,
             )
           )
@@ -426,6 +430,7 @@ export function liveInspection(
   };
   return {
     ...api,
+    globals:(input:Record<string,unknown>)=>request<unknown>("globals",{input}),
     verifyRender: (check: RenderCheck) =>
       request<string>("render-check", { check }),
     layout: (instance: string, tool: LayoutTool, layout: LayoutQuery) =>
@@ -467,6 +472,8 @@ export function liveInspection(
       request<string>("configure", { cases }),
     scenario: (action: ScenarioAction, scenario?: RegisteredCase) =>
       request<string>(action, { scenario }),
+    transport: (instance:string,input:Record<string,unknown>) =>
+      request<Record<string,unknown>>("transport",{instance,input}),
     motion: (instance: string) => request<string>("motion", { instance }),
     interaction:(instance:string,state:InteractionState|"clear")=>
       request<InteractionPreview|null>("interaction-preview",{instance,state}),
@@ -505,6 +512,7 @@ export function liveInspection(
       } else if (preview.action === "begin") previews.delete(preview.command);
       return result;
     },
+    pick: (x: number, y: number) => request<void>("pick", {x,y}),
     select: (instance: string | null) => request<void>("select", { instance }),
     highlight: (instance: string) => request<void>("highlight", { instance }),
     selected: () => request<Observation | null>("selected"),

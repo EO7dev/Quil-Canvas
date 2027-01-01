@@ -529,6 +529,7 @@ export type ScopeFailure = {
 
 // v0.5 • Browser discovery and optional local runtime. Never expose ProjectPort.
 export interface StudioProjects {
+  readonly setup?: {mode:"ci"|"install"; run(): Task<boolean>};
   readonly runtime?: StudioRuntime;
   choose(): Task<readonly Project[]>;
   select(id: ProjectId, manager?: Manager): Task<Catalog>;
@@ -622,10 +623,14 @@ export type CommandPreviewResult =
   | {action:"finish";command:string;instance:string;sequence:number;value:CommandValue;proof:unknown}
   | {action:"cancel";command:string};
 export type StudioRequest =
+  | ["install","ci"|"install"]
   | ["code", SessionId, string]
+  | ["agent_workspace", SessionId, string]
+  | ["visual_review", SessionId, string]
   | ["hybrid", SessionId, string]
   | ["hybrid_apply", SessionId, string]
   | ["command", SessionId, string]
+  | ["components",SessionId,string]
   | ["visual", SessionId, string]
   | ["mapping", SessionId, string]
   | ["authorize_case", SessionId, string]
@@ -645,6 +650,12 @@ export interface StudioChange {
 }
 
 export interface LaunchReview {
+  next?: {
+    compiler: "webpack" | "turbopack";
+    home: string;
+    comparison: "isolated" | "disabled";
+    packages: string[];
+  };
   grant: Id<"launch-grant">;
   script: string;
   manager: Manager;
@@ -652,6 +663,8 @@ export interface LaunchReview {
   label: string;
 }
 export interface LiveServer {
+  basePath?: string;
+  trailingSlash?: boolean;
   project: ProjectId;
   session: SessionId;
   owned: boolean;
@@ -728,12 +741,17 @@ export interface CodeRow {
   words?: [number,string][];
 }
 export interface CodePatch extends CodeStats { revision: string; rows: CodeRow[] }
+export type VisualReview = {error:string} | {revision:string;label:string;next?:boolean;choices:{id:string;route:string;label:string;version:string}[]} | {revision:string;before:string;after:string};
 export type CodeResponse = {count:number} | {files:CodeFile[]} | CodePatch;
 export interface StudioRuntime {
+  readonly designBranch?:string;
+  agentWorkspace?(session:SessionId,query:string):Task<string>;
+  visualReview?(session:SessionId,query:string):Task<VisualReview>;
   code?(session:SessionId,query:string):Task<CodeResponse>;
   hybridApply?(session:SessionId,ref:{draft:string;version:string;digest:string}):Task<LiveCommandResult>;
   hybrid?(session:SessionId,payload:string):Task<HybridReview>;
   command?(session:SessionId,payload:string):Task<LiveCommandResult>;
+  components?(session:SessionId,payload:string):Task<Record<string,unknown>>;
   visual?(session:SessionId,payload:string):Task<VisualResult>;
   mapping?(session:SessionId,payload:string):Task<MappingTrace>;
   authorizeCase?(session: SessionId, id: string, target?: "artboard"): Task<string>;

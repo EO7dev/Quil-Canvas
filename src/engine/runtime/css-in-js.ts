@@ -191,8 +191,14 @@ export function styleIndex(project: Sources) {
       return "unknown";
     }
   }
+  let usesStyled = false;
   function collect(source: Source, ast: t.File) {
     const hosts = new Map<number, StyleDefinition>();
+    // Both supported adapters require a direct import. Use decoded AST
+    // specifiers, including escaped spelling, rather than a text search.
+    if (!ast.program.body.some(n => n.type === "ImportDeclaration" &&
+        ["styled-components", "@emotion/styled"].includes(n.source.value))) return hosts;
+    usesStyled = true;
     const definitions = new Map<t.Node, StyleDefinition>();
     walk(ast, {
       VariableDeclarator(path: NodePath<t.VariableDeclarator>) {
@@ -291,5 +297,5 @@ export function styleIndex(project: Sources) {
     });
     return hosts;
   }
-  return { collect, configure };
+  return { collect, configure, get usesStyled() { return usesStyled; } };
 }

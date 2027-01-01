@@ -1,5 +1,6 @@
 // Runs only on an explicit inspection request. Never send text, location or
 // stylesheet bytes to MCP. The host independently reads the approved files.
+const authoredMirrors = new Map();
 async function mappingEvidence(
   node,
   view,
@@ -74,7 +75,7 @@ async function mappingEvidence(
       origin: location.origin,
       nonce: "",
       styles,
-      live: { node, identify, textOnly: property === "text" || !!compiled },
+      live: { node, identify, mirrors: authoredMirrors, textOnly: property === "text" || !!compiled },
     });
     const data = capture?.({ instance });
     if (!data || !current()) return { error: "STALE_TARGET" };

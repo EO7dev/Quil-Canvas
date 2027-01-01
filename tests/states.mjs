@@ -168,6 +168,13 @@ for (const external of [false, true])
       assert.equal(await frame.locator("article").innerText(), "Ready");
       assert.equal(await play("empty"), "verified");
       assert.equal(await ask("verify_scenario", { id: sample.id }), "verified");
+      await button("Play transition").waitFor();
+      await click("Play transition");
+      await button("Reset playback").waitFor();
+      await click("Replay");
+      await click("Reset playback");
+      await button("Play transition").waitFor();
+      assert.equal(await ask("verify_scenario", { id: sample.id }), "verified");
       await assert.rejects(play("loading"), /BUSY/);
       await assert.rejects(reset("loading"), /STALE_TARGET/);
       assert.equal(await reset("empty"), "restored");
@@ -178,11 +185,18 @@ for (const external of [false, true])
       );
       await live.getByRole("button", { name: "Edit", exact: true }).click();
       await frame.locator(".grid button").click();
-      await live.getByText(/Cell · 230 × 40/).waitFor();
+      // Changing or invalidating a selection can remount the disclosure.
+      const expectEvidence = async pattern => {
+        const summary = live.getByText("Layout evidence", { exact: true });
+        await summary.waitFor();
+        if (!await summary.evaluate(el => el.parentElement.open)) await summary.click();
+        await live.getByText(pattern).waitFor();
+      };
+      await expectEvidence(/Cell · 230 × 40/);
       await frame
         .locator(".grid")
         .evaluate((el) => (el.style.transform = "rotate(1deg)"));
-      await live.getByText(/Geometry · approximate/).waitFor();
+      await expectEvidence(/Geometry · approximate/);
       assert.equal(await live.getByText(/Cell ·/).count(), 0);
       await live.locator(".inspect-outline polygon").waitFor();
       await frame
@@ -216,7 +230,7 @@ for (const external of [false, true])
       );
       const first = frame.getByText("First", { exact: true });
       await first.click();
-      await live.getByText(/Identity · declared/).waitFor();
+      await expectEvidence(/Identity · declared/);
       const prior = await ask("get_selection");
       await first.evaluate((el) => {
         el.parentElement.dataset.paymentId = "b";
@@ -229,7 +243,7 @@ for (const external of [false, true])
       );
       await first.evaluate((el) => (el.parentElement.dataset.paymentId = "b"));
       await first.click();
-      await live.getByText(/Identity · uncertain/).waitFor();
+      await expectEvidence(/Identity · uncertain/);
       await live.getByRole("button", { name: "Interact", exact: true }).click();
       await ask("disconnect");
       await click("Empty payments");

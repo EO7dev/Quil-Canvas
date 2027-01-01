@@ -1,3 +1,4 @@
+import {commit as commitGroup, recoverClaims} from "./file-group.mjs";
 // Private coordinator storage. Source bytes and inverse inputs never cross RPC.
 import { appearance } from "../src/engine/commands/appearance.mjs";
 import { isDeepStrictEqual } from "node:util";
@@ -97,6 +98,7 @@ export const reviewedSchema = z
       new Set(r.dependencies.map((d) => d.path)).size === r.dependencies.length,
   );
 
+const globalMeta=z.strictObject({ticket:uuid,inverse:uuid,ordinal:z.int().positive(),previous:uuid.nullable(),intent:z.enum(["edit","undo","redo"]),beforeVersion:digest,afterVersion:digest});
 const max = 32 * 1024 * 1024;
 const record = z.strictObject({
   version: z.union([z.literal(2), z.literal(3), z.literal(4)]),
@@ -121,6 +123,7 @@ const record = z.strictObject({
   reviewed: reviewedSchema.optional(),
   snapshot: snapshot.optional(),
   dependencies: z.array(dependency).max(512).optional(),
+  globals:globalMeta.optional(),
   checksum: digest,
 });
 const failed = (reason = "RECOVERY_REQUIRED") => {
@@ -427,6 +430,121 @@ export function journal(root, state, owner = {}) {
     )
       failed();
   }
+  // The same exclusive pending path serializes a batch against single-file
+  // writes, including those from other hosts. Until durable close, recover
+  // only known candidates. An unrelated revision is never rolled back.
+  function groupRecord(file=pending) {
+    ensure();
+    const data=read(file,max,"RECOVERY_REQUIRED",true);
+    if(!data.bytes.subarray(0,32).toString().startsWith('{"group":"components-v1",'))return;
+    const raw=JSON.parse(data.bytes.toString("utf8"));
+    if(!z.strictObject({
+      group:z.literal("components-v1"),pid:z.int().positive(),change:uuid,
+      workspace:z.string(),files:z.array(z.tuple([filePath,z.string(),z.string()])).min(2).max(32),globals:globalMeta.optional(),checksum:digest
+    }).safeParse(raw).success || raw.workspace!==rootKey(root) ||
+      checksum(raw)!==raw.checksum || new Set(raw.files.map(f=>f[0])).size!==raw.files.length || (raw.globals&&(raw.files.some(f=>f[1]===f[2])||raw.globals.beforeVersion===raw.globals.afterVersion)))failed();
+    return raw;
+  }
+  function globalEntries() {
+    ensure();
+    const names=readdirSync(dir).filter(n=>n.endsWith(".json")&&n!=="pending.json");
+    if(names.length>4096)failed();
+    const events=[];let bytes=0;
+    function add(event){if((bytes+=Buffer.byteLength(JSON.stringify(event)))>max*2||events.length>=2048)failed("PROJECT_LIMIT");events.push(event);}
+    for(const name of names){
+      const file=join(dir,name);
+      if(/^[0-9a-f-]{36}-global-group-(saved|unchanged)\.json$/.test(name)){
+        const record=groupRecord(file);
+        if(!record?.globals||!name.startsWith(record.change+"-"))failed();
+        if(name.endsWith("-saved.json"))add({change:record.change,meta:record.globals,files:record.files});
+      }else if(/^[0-9a-f-]{36}-(saved|unchanged)\.json$/.test(name)){
+        if(!name.endsWith("-saved.json"))continue;
+        const summary=load(file,true);
+        if(summary.globals){const record=load(file);if(name!==record.change+"-saved.json"||!record.stage)failed();add({change:record.change,meta:record.globals,files:[[record.path,record.original,record.candidate]]});}
+      }else failed();
+      if(events.length>2048)failed("PROJECT_LIMIT");
+    }
+    events.sort((a,b)=>a.meta.ordinal-b.meta.ordinal);
+    const tickets=new Set();
+    for(const [i,e] of events.entries()){
+      if(e.meta.ordinal!==i+1||e.meta.previous!==(events[i-1]?.change??null)||tickets.has(e.meta.ticket))failed();
+      tickets.add(e.meta.ticket);
+    }
+    return events;
+  }
+  function globalOutcome(ticket){
+    if(!uuid.safeParse(ticket).success)failed("INVALID_INPUT");
+    ensure();if(exists(pending))failed("RECOVERY_REQUIRED");
+    const names=readdirSync(dir).filter(n=>n.endsWith("-unchanged.json"));
+    if(names.length>4096)failed();let match;
+    for(const name of names){
+      const path=join(dir,name);
+      const entry=name.endsWith("-global-group-unchanged.json")?groupRecord(path):load(path,true);
+      if(entry?.globals?.ticket===ticket){if(match||!name.startsWith(entry.change+"-"))failed();match={state:"unchanged",transaction:entry.change};}
+    }
+    return match;
+  }
+  function checkGlobal(meta){
+    if(!meta)return;
+    if(!globalMeta.safeParse(meta).success)failed("INVALID_INPUT");
+    const events=globalEntries(),last=events.at(-1);
+    if(meta.ordinal!==events.length+1||meta.previous!==(last?.change??null)||events.some(e=>e.meta.ticket===meta.ticket))failed("STALE_REVISION");
+  }
+  function closeGroup(record,outcome="unchanged"){
+    if(!isDeepStrictEqual(groupRecord(),record))failed();
+    for(const folder of new Set(record.files.map(([file])=>dirname(join(root,file)))))flushDir(folder);
+    if(record.globals){
+      const dest=join(dir,record.change+"-global-group-"+outcome+".json");
+      if(exists(dest))failed();
+      renameSync(pending,dest);
+    }else unlinkSync(pending);
+    flushDir(dir);
+  }
+  function batch(change,before,after,active,readSet,globals){
+    ensure();
+    if(!active()||exists(pending))failed("BUSY");
+    checkGlobal(globals);
+    const entry={group:"components-v1",pid:process.pid,change,workspace:rootKey(root),
+      ...(globals?{globals}:{}),
+      files:[...before].map(([file,bytes])=>[file,bytes.toString("utf8"),after.get(file).toString("utf8")])};
+    entry.checksum=checksum(entry);
+    const encoded=JSON.stringify(entry);
+    if(Buffer.byteLength(encoded)>max)failed("PROJECT_LIMIT");
+    flushDir(state);create(pending,encoded);
+    try {
+      flushDir(dir);
+      checkGlobal(globals);
+      commitGroup(root,before,after,active,readSet,change);
+    }catch(error){
+      if(error.message?.includes("Rollback conflict"))failed();
+      try{closeGroup(entry);}catch{failed();}
+      throw error;
+    }
+    // Source may already have changed. A failed receipt close is never a
+    // generic validation error: recover/query the existing transaction.
+    try{closeGroup(entry,"saved")}catch{failed();}
+  }
+  function recoverGroup(entry){
+    try{process.kill(entry.pid,0);failed("BUSY")}catch(e){if(e.code!=="ESRCH")throw e}
+    const lock=join(dir,"group-recovery");
+    mkdirSync(lock,{mode:0o700});
+    try{
+      if(!isDeepStrictEqual(groupRecord(),entry))failed();
+      try{recoverClaims(root,entry.files,entry.change)}catch{failed()}
+      const desired=new Map(),disk=new Map();
+      const reread=()=>new Map(entry.files.map(([path])=>[path,current(root,path).bytes]));
+      for(const [path,original,candidate] of entry.files){
+        const target=current(root,path);
+        writable(target);
+        if(!target.bytes.equals(Buffer.from(original))&&!target.bytes.equals(Buffer.from(candidate)))failed();
+        disk.set(path,target.bytes);
+        desired.set(path,Buffer.from(original))
+      }
+      commitGroup(root,disk,desired,()=>isDeepStrictEqual(groupRecord(),entry),reread,entry.change);
+      closeGroup(entry);
+      return {change:entry.change,outcome:"unchanged"}
+    }finally{rmdirSync(lock)}
+  }
   function start(entry, previous) {
     ensure();
     if (
@@ -434,6 +552,7 @@ export function journal(root, state, owner = {}) {
       readdirSync(dir).filter((n) => n.endsWith(".json")).length >= 4096
     )
       failed();
+    checkGlobal(entry.globals);
     // Two hosts can load the same history and later observe identical source
     // bytes after an edit/undo cycle. Do not fork the durable command stream.
     let count;
@@ -458,6 +577,7 @@ export function journal(root, state, owner = {}) {
     const data = encode(entry);
     flushDir(state);
     create(pending, data);
+    if(entry.globals)try {checkGlobal(entry.globals);}catch(error){match(entry);unlinkSync(pending);flushDir(dir);throw error;}
     // A competing host may have published between the scan and exclusive
     // creation. We own only this untouched pending record, never its receipt.
     if(count!==undefined&&readdirSync(dir).filter(n=>n.endsWith(".json")).length!==count+1){
@@ -703,6 +823,9 @@ export function journal(root, state, owner = {}) {
     if (names.length > 4096) failed();
     const seen = new Set();
     for (const name of names) {
+      if (/^[0-9a-f-]{36}-global-group-(saved|unchanged)\.json$/.test(name)) {
+        const g=groupRecord(join(dir,name));if(!g?.globals||!name.startsWith(g.change+"-"))failed();continue;
+      }
       if (!/^[0-9a-f-]{36}-(saved|unchanged)\.json$/.test(name)) failed();
       const e = load(join(dir, name), true),
         outcome = name.endsWith("-saved.json") ? "saved" : "unchanged";
@@ -724,6 +847,8 @@ export function journal(root, state, owner = {}) {
   }
   return {
     start,
+    batch,
+    globalEntries,globalOutcome,
     install,
     detach,
     stage,
@@ -768,6 +893,8 @@ export function journal(root, state, owner = {}) {
     },
     recover(claimOnly = false) {
       if (!exists(pending)) return;
+      const batch=groupRecord();
+      if(batch)return recoverGroup(batch);
       const entry = load(pending);
       if (claimOnly && (!(entry.version >= 3) || !entry.claim)) return;
       try {

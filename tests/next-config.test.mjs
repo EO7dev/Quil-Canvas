@@ -67,8 +67,8 @@ for(const [name,text] of [
  ["next.config.mjs","export default { ...{poweredByHeader:false} }"],
  ["next.config.mjs","export default {['poweredByHeader']:false}"],
  ["next.config.mjs","export default {poweredByHeader:true,poweredByHeader:false}"],
- ["next.config.mjs","export default {basePath:'/dash'}"],
- ["next.config.mjs","export default {trailingSlash:true}"],
+ ["next.config.mjs","export default {basePath:'/../dash'}"],
+ ["next.config.mjs","export default {trailingSlash:'yes'}"],
  ["next.config.mjs","export default {typedRoutes:true}"],
  ["next.config.mjs","export default {env:{SECRET:'SYNTHETIC_ONLY'}}"],
  ["tsconfig.json",'{"extends":"../tsconfig.json"}'],
@@ -132,6 +132,7 @@ test("review metadata unit: hidden config invalidates lease and consumes launch 
   const lease=reg.lease(id);
   const host=supervisor(reg,()=>id,"http://127.0.0.1:4200");t.after(()=>host.close());
   const review=await host.handle("review",id,"dev");
+  assert.deepEqual(review.next,{compiler:"webpack",home:"/",comparison:"isolated",packages:[]});
   await f.write(".postcssrc.json",'{"plugins":{}}');
   assert.equal(lease.inputsCurrent(),false);
   await assert.rejects(host.handle("launch",id,review.grant),e=>e.fault?.code==="TRUST_REQUIRED");
@@ -196,4 +197,163 @@ test("TypeScript source without a reviewed tsconfig cannot launch",async t=>{
   ok(await reg.port.selectWorkspace(id,"npm"));
   const host=supervisor(reg,()=>id,"http://127.0.0.1:4200");t.after(()=>host.close());
   await assert.rejects(host.handle("review",id,"dev"),e=>e.fault?.code==="UNSUPPORTED"&&/tsconfig/.test(e.fault.message));
+});
+
+test("Next profile excludes dotenv credentials, requires explicit request hooks and pins revisions",async t=>{
+  const f=await configProject(t);
+  await f.write(".env.local","SECRET=DO_NOT_COPY");
+  await f.write("proxy.js","export function proxy(){}");
+  await f.write("quil.next.json",JSON.stringify({ignoreEnvFiles:true}));
+  assert.throws(()=>nextConfiguration(f.root),unsupported);
+  const flags={ignoreEnvFiles:true,allowProxy:true,ephemeralAuthSecret:true};
+  await f.write("quil.next.json",JSON.stringify({...flags,publicEnv:{NEXT_PUBLIC_TITLE:"Preview"}}));
+  const review=nextConfiguration(f.root);
+  assert.deepEqual(review.hooks,["proxy.js"]);
+  assert.equal(review.options.env.NEXT_PUBLIC_TITLE,"Preview");
+  assert.ok(!JSON.stringify(review).includes("DO_NOT_COPY"));
+  await f.write("proxy.js","export function proxy(){throw Error()}");
+  assert.throws(()=>assertNextConfiguration(f.root,review),/NEXT_CONFIG_CHANGED/);
+  for(const publicEnv of [{SECRET:"never"},{NEXT_PUBLIC_X:"$HOME"},{NEXT_PUBLIC_X:3},null]){
+    await f.write("quil.next.json",JSON.stringify({...flags,publicEnv}));
+    assert.throws(()=>nextConfiguration(f.root),unsupported);
+  }
+  await f.write("quil.next.json",JSON.stringify(flags));
+  await f.write("middleware.js","export default function middleware(){}");
+  assert.throws(()=>nextConfiguration(f.root),unsupported);
+});
+test("workspace base compiler flags stay inside explicit dependency boundary",async t=>{
+  const f=await configProject(t);
+  const app=join(f.root,"apps","site");
+  await mkdir(app,{recursive:true});
+  await writeFile(join(app,"package.json"),'{"name":"site"}');
+  await writeFile(join(app,"tsconfig.json"),'{"extends":"../../tsconfig.base.json","compilerOptions":{"jsx":"react-jsx"}}');
+  await f.write("tsconfig.base.json",'{"compilerOptions":{"strict":true}}');
+  assert.throws(()=>nextConfiguration(app),unsupported);
+  const review=nextConfiguration(app,f.root);
+  assert.deepEqual(JSON.parse(review.files[0][1]),{compilerOptions:{strict:true,jsx:"react-jsx"}});
+  await f.write("tsconfig.base.json",'{"compilerOptions":{"baseUrl":"."}}');
+  assert.throws(()=>assertNextConfiguration(app,review,f.root),/NEXT_CONFIG_CHANGED/);
+  assert.throws(()=>nextConfiguration(app,f.root),unsupported);
+});
+test("Next public assets are byte exact, bounded and pinned across review",async t=>{
+  const {nextAssets}=await import("../runtime/next-assets.mjs");
+  const f=await configProject(t);
+  await mkdir(join(f.root,"public"));
+  await f.write("public/hero.png",Buffer.from([0,255,2]));
+  await f.write("public/.env","SECRET");
+  const assets=nextAssets(f.root);
+  assert.equal(assets.length,1);
+  const dest=join(f.root,"copy");
+  nextAssets(f.root,dest,assets);
+  assert.deepEqual(await readFile(join(dest,"public/hero.png")),Buffer.from([0,255,2]));
+  assert.deepEqual(await readdir(join(dest,"public")),["hero.png"]);
+  await f.write("public/hero.png","changed");
+  assert.throws(()=>nextAssets(f.root,join(f.root,"another"),assets),unsupported);
+  await symlink(join(f.root,"package.json"),join(f.root,"public/link.png"));
+  assert.throws(()=>nextAssets(f.root),unsupported);
+});
+test("reviewed Tailwind companion CSS and theme variables exclude plugin code and traversal",()=>{
+  const c={tailwind:true,extras:["tw-animate-css","shadcn/tailwind.css"]};
+  validateNextCss('@import "tw-animate-css"; @import "shadcn/tailwind.css"; @theme inline { --color-card: var(--card) }',c);
+  for(const css of ['@plugin "tw-animate-css";','@import "shadcn/../other.css";','@import "other";','@import "tw-animate-css" source("../");'])
+    assert.throws(()=>validateNextCss(css,c),unsupported);
+});
+test("parameter inputs distinguish optional, required and unsafe route segments",async()=>{
+  const {fileRoute,resolveNextPath}=await import("../src/engine/project/frameworks.ts");
+  const p=fileRoute("next","src/app/(admin)/teams/[id]/[[...slug]]/page.tsx").pattern;
+  assert.equal(resolveNextPath(p,{":id":"42"}),"/teams/42");
+  assert.equal(resolveNextPath(p,{":id":"42","*?":"a/b"}),"/teams/42/a/b");
+  assert.equal(resolveNextPath("/docs/*",{}),undefined);
+  for(const bad of ["","/external","a/b","..","%2f","a?b","a#b","x\\y"])
+    assert.equal(resolveNextPath(p,{":id":bad}),undefined);
+});
+
+import {nextServices} from "../runtime/next-services.mjs";
+test("local server settings stay out of serialized review and reject ambiguous endpoints",()=>{
+  const url="postgres://preview:unique-canary@127.0.0.1:5400/demo";
+  const service=nextServices({postgres:url});
+  assert.equal(service.database,true);
+  assert.equal(JSON.stringify(service).includes("unique-canary"),false);
+  assert.equal(service.environment().POSTGRES_URL,url);
+  delete service.environment().POSTGRES_URL;
+  assert.equal(service.environment().POSTGRES_URL,url);
+  for(const postgres of [url+"?host=elsewhere",url+"#frag",url.replace("127.0.0.1","example.org"),url.replace("preview:",""),url.replace("postgres:","http:"),url.replace("/demo","/")])
+    assert.throws(()=>nextServices({postgres}),e=>!e.message.includes("unique-canary"));
+});
+test("mounted literal config is pinned, unsafe paths and executable options fail closed",async t=>{
+  const f=await configProject(t);
+  const options={basePath:"/docs/v2",trailingSlash:true,transpilePackages:["next"]};
+  const set=obj=>f.write("next.config.js","module.exports="+JSON.stringify(obj));
+  await set(options);
+  const snap=nextConfiguration(f.root);
+  assert.equal(snap.options.basePath,options.basePath);
+  assert.equal(snap.options.trailingSlash,true);
+  await set({...options,basePath:"/other"});
+  assert.throws(()=>assertNextConfiguration(f.root,snap),/NEXT_CONFIG_CHANGED/);
+  for(const opt of [{basePath:"/a/.."}, {trailingSlash:"yes"},{transpilePackages:["../ui"]},{basePath:"//bad"}]){
+    await set(opt);assert.throws(()=>nextConfiguration(f.root),unsupported);
+  }
+  await set({assetPrefix:"/other"});
+  assert.throws(()=>nextConfiguration(f.root),/assetPrefix/);
+});
+
+import {nextAssets} from "../runtime/next-assets.mjs";
+test("co-located fonts are pinned, missing, changed and linked files fail before rendering",async t=>{
+  const f=await configProject(t);
+  const location="pages/type.woff2";
+  await f.write(location,"font-a");
+  await f.write("pages/unrelated.txt","private");
+  const approved=nextAssets(f.root);
+  assert.deepEqual(approved.map(([name])=>name),[location]);
+  const output=await mkdtemp(join(tmpdir(),"quil-assets-"));
+  t.after(()=>rm(output,{recursive:true,force:true}));
+  await f.write(location,"font-b");
+  assert.throws(()=>nextAssets(f.root,output,approved),unsupported);
+  await rm(join(f.root,location));
+  assert.throws(()=>nextAssets(f.root,output,approved),unsupported);
+  await symlink(join(f.root,"pages/unrelated.txt"),join(f.root,location));
+  assert.throws(()=>nextAssets(f.root),unsupported);
+});
+
+test("transpiled package code drift revokes review and linked dependencies are refused",async t=>{
+  const f=await configProject(t);
+  const pkg=JSON.parse(await readFile(join(f.root,"package.json")));
+  pkg.dependencies["@repo/ui"]="*";
+  await f.write("package.json",JSON.stringify(pkg));
+  await f.write("next.config.js",'module.exports={transpilePackages:["@repo/ui"]}');
+  const dep="node_modules/@repo/ui";
+  await mkdir(join(f.root,dep),{recursive:true});
+  await f.write(dep+"/package.json",'{"name":"@repo/ui"}');
+  await f.write(dep+"/button.tsx","export default 1");
+  const reviewed=nextConfiguration(f.root);
+  await f.write(dep+"/button.tsx","export default 2");
+  assert.throws(()=>assertNextConfiguration(f.root,reviewed),/NEXT_CONFIG_CHANGED/);
+  await symlink(join(f.root,"pages"),join(f.root,dep,"escape"),"junction");
+  assert.throws(()=>nextConfiguration(f.root),unsupported);
+});
+
+test("supervisor reaps the owned mirror when the compiler dies before readiness", {timeout:35000},async t=>{
+  const f=await configProject(t);
+  const base=await mkdtemp(join(tmpdir(),"quil-abrupt-"));
+  const previous=process.env.TMPDIR;
+  t.after(async()=>{
+    if(previous===undefined)delete process.env.TMPDIR;else process.env.TMPDIR=previous;
+    await rm(base,{recursive:true,force:true});
+  });
+  process.env.TMPDIR=base;
+  await f.write("node_modules/next/index.js",`module.exports=()=>({prepare(){
+    require('node:fs').writeFileSync(require('node:path').join(process.env.TMPDIR,"started"),"yes");
+    process.kill(process.pid,"SIGKILL");
+  }})`);
+  const reg=createRegistry();t.after(()=>reg.shutdown());
+  const [{id}]=ok(await reg.port.discover(ok(await reg.grant(f.root))));
+  ok(await reg.port.selectWorkspace(id,"npm"));
+  const stages=[];
+  const host=supervisor(reg,()=>id,"http://127.0.0.1:4200",{trace:e=>stages.push(e.stage)});
+  t.after(()=>host.close());
+  const review=await host.handle("review",id,"dev");
+  await assert.rejects(host.handle("launch",id,review.grant),e=>e.fault?.code==="PREVIEW_FAILED");
+  assert.ok(stages.includes("mirror"));
+  assert.equal(stages.at(-1),"closed");
+  assert.deepEqual(await readdir(base),["started"]);
 });

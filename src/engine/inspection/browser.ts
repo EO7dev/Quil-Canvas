@@ -80,6 +80,7 @@ export function openProbe({
   nonce: string;
   live?: {
     textOnly: boolean;
+    mirrors?: Map<string, { text: string; expected: string[] }>;
     node: Element;
     identify: (node: Element) => string;
   };
@@ -96,10 +97,22 @@ export function openProbe({
   )
     return null;
   const ids = new WeakMap<Element, string>();
+  const reverse = new Map<string, WeakRef<Element>>();
+  // Browser-maintained live collections include synchronous DOM mutations
+  // even before observer callbacks. Snapshot membership for each pass.
+  const elements = document.getElementsByTagName("*");
   function identify(el: Element) {
     if (live) return live.identify(el);
-    if (!ids.has(el)) ids.set(el, crypto.randomUUID());
-    return ids.get(el)!;
+    let id = ids.get(el);
+    if (!id) {
+      id = crypto.randomUUID();
+      ids.set(el, id);
+    }
+    if (!reverse.has(id)) {
+      if (reverse.size >= 16384) reverse.delete(reverse.keys().next().value!);
+      reverse.set(id, new WeakRef(el));
+    }
+    return id;
   }
   const tokens = traceStyles
     ? [
@@ -110,19 +123,48 @@ export function openProbe({
     : [];
   if (cssInJs) tokens.push("--local", "--page");
   const marker = "data-quil-site";
+  // Only private, stable element IDs can be reused. Live Studio IDs also
+  // encode a logical React key and must always pass through live.identify.
+  type Structure = { parents: Evidence["parents"]; calls: Evidence["calls"] };
+  let structure: Structure | undefined;
+  const observer =
+    live || traceStyles || typeof MutationObserver === "undefined"
+      ? undefined
+      : new MutationObserver((_, active) => {
+          structure = undefined;
+          active.disconnect();
+        });
   const expected = new Map(
     styles.map((s) => {
+      const mirrors = live?.mirrors;
+      const prior = mirrors?.get(s.file);
+      if (prior?.text === s.text) return [s.file, prior.expected];
       const mirror = new CSSStyleSheet();
       mirror.replaceSync(s.text);
-      return [s.file, Array.from(mirror.cssRules, (r) => r.cssText)];
+      const expected = Array.from(mirror.cssRules, (r) => r.cssText);
+      // Reuse the authored mirror only. The active CSSOM is compared below
+      // on every capture, even when the text node has not changed.
+      if (mirrors && s.text.length <= 128000 && expected.length <= 4096) {
+        if (mirrors.size >= 8) mirrors.delete(mirrors.keys().next().value!);
+        mirrors.set(s.file, { text: s.text, expected });
+      }
+      return [s.file, expected];
     }),
   );
   // Keep the association private to this document, even after a React remount.
   function locate(instance: string) {
     if (live) return identify(live.node) === instance ? live.node : undefined;
-    return Array.from(document.querySelectorAll("*")).find(
-      (node) => ids.get(node) === instance,
-    );
+    const hit = reverse.get(instance)?.deref();
+    if (hit && hit.getRootNode() === document && ids.get(hit) === instance)
+      return hit;
+    reverse.delete(instance);
+    for (const el of elements) {
+      if (ids.get(el) === instance) {
+        identify(el);
+        return el;
+      }
+    }
+    return undefined;
   }
   function capture(
     input: { point: Point } | { instance: string },
@@ -176,9 +218,32 @@ export function openProbe({
       for (let parent = el.parentElement; parent; parent = parent.parentElement)
         data.containers.push([parent.clientWidth, parent.clientHeight]);
     }
-    for (const node of document.querySelectorAll("*")) {
+    // A capture is synchronous. Never carry these results into another
+    // frame: :hover, CSSOM and media changes may emit no DOM mutations.
+    const queries = new Map<string, NodeListOf<Element>>();
+    let retained = 0;
+    function matching(selector: string) {
+      const prior = queries.get(selector);
+      if (prior) return prior;
+      const nodes = document.querySelectorAll(selector);
+      if (queries.size < 512 && retained + nodes.length <= 16384) {
+        queries.set(selector, nodes);
+        retained += nodes.length;
+      }
+      return nodes;
+    }
+    if (observer?.takeRecords().length) structure = undefined;
+    if (structure) {
+      data.parents = { ...structure.parents };
+      if (structure.calls) data.calls = { ...structure.calls };
+    }
+    const reuse = !!structure;
+    const nodes = reuse
+      ? document.querySelectorAll("[style]")
+      : Array.from(elements);
+    for (const node of nodes) {
       const id = identify(node);
-      const call = node.getAttribute("data-quil-call");
+      const call = !reuse && node.getAttribute("data-quil-call");
       if (call) (data.calls ??= {})[id] = call;
       if (traceStyles) {
         const computed = getComputedStyle(node);
@@ -195,9 +260,22 @@ export function openProbe({
           ),
         };
       }
-      if (node.parentElement) data.parents[id] = identify(node.parentElement);
+      if (!reuse && node.parentElement)
+        data.parents[id] = identify(node.parentElement);
       if (node.hasAttribute("style") && "style" in node)
         data.overrides[id] = Array.from((node as HTMLElement).style);
+    }
+    if (!reuse && observer && nodes.length <= 16384) {
+      structure = {
+        parents: { ...data.parents },
+        calls: data.calls && { ...data.calls },
+      };
+      observer.observe(document, {
+        subtree: true,
+        childList: true,
+        attributes: true,
+        attributeFilter: ["data-quil-call"],
+      });
     }
     for (const animation of document.getAnimations()) {
       const effect = animation.effect;
@@ -310,17 +388,15 @@ export function openProbe({
                 selector: rule.selectorText,
                 value: rule.style.getPropertyValue("width"),
                 important: !!rule.style.getPropertyPriority("width"),
-                consumers: Array.from(
-                  document.querySelectorAll(rule.selectorText),
-                  (node) => ({ id: node.id, site: node.getAttribute(marker) }),
-                ),
+                consumers: Array.from(matching(rule.selectorText), (node) => ({
+                  id: node.id,
+                  site: node.getAttribute(marker),
+                })),
               });
             }
             if (!source) {
               if (active)
-                for (const node of document.querySelectorAll(
-                  rule.selectorText,
-                )) {
+                for (const node of matching(rule.selectorText)) {
                   (data.opaque[identify(node)] ??= []).push(
                     ...Array.from(rule.style),
                   );
@@ -330,9 +406,7 @@ export function openProbe({
             const matches = active
               ? rule.selectorText.split(",").map((selector) => ({
                   selector: selector.trim(),
-                  ids: Array.from(document.querySelectorAll(selector)).map(
-                    identify,
-                  ),
+                  ids: Array.from(matching(selector)).map(identify),
                 }))
               : [];
             const accepted = [

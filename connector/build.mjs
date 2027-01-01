@@ -28,6 +28,7 @@ await mkdir(join(dest, "dist"));
 const entries = [
   "connector/cli",
   "runtime/diff-worker",
+  "runtime/globals-worker",
   "runtime/vite-child",
   "runtime/vite-bridge",
   "runtime/next-child",
@@ -61,6 +62,8 @@ for (const name of [
   "geometry",
   "layout-guest",
   "playback",
+    "scenes",
+    "transport",
   "inspection",
   "draft-guest",
   "guest",

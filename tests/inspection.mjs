@@ -57,6 +57,13 @@ async function setup(t, external = false) {
     click: (name) => s.live.getByRole("button", { name, exact: true }).click(),
   };
 }
+// Fit scales the frame and the inspection overlay independently. Measure
+// the rendered frame so we can check the overlay against source CSS pixels.
+async function previewScale(page) {
+  return page.locator(".runtime iframe").evaluate(
+    frame => frame.getBoundingClientRect().width / frame.offsetWidth,
+  );
+}
 for (const external of [false, true])
   test(
     "inspect repeated mounts, MCP privacy and revalidation, external=" +
@@ -105,11 +112,14 @@ for (const external of [false, true])
       await page.locator(".inspect-flash").waitFor();
       assert.equal((await ask("get_selection")).instance, selected.instance);
       assert.equal(await row.first().evaluate(() => counts.click), 1);
+      const scale = await previewScale(page);
       const startHmr = performance.now();
       await write("app.css", css + "\n.rows button{width:108px}");
       await page.waitForFunction(
-        () =>
-          document.querySelector(".inspect-outline")?.style.width === "108px",
+        scale => Math.abs(
+          document.querySelector(".inspect-outline")?.getBoundingClientRect().width / scale - 108,
+        ) < 0.1,
+        scale,
       );
       assert.equal((await ask("get_selection")).instance, selected.instance);
       console.log(
@@ -191,6 +201,7 @@ test("scroll, motion, route identity and disconnected agent", async (t) => {
   const item = frame.locator("#inside");
   await item.click();
   await page.locator(".inspect-outline").waitFor();
+  const scale = await previewScale(page);
   const y = (await page.locator(".inspect-outline").boundingBox()).y;
   await page.evaluate(() => {
     window.ticks = [];
@@ -211,13 +222,10 @@ test("scroll, motion, route identity and disconnected agent", async (t) => {
     return performance.timeOrigin + performance.now();
   });
   await page.waitForFunction(
-    (y) =>
-      Math.abs(
-        document.querySelector(".inspect-outline").getBoundingClientRect().y -
-          y +
-          20,
-      ) < 1,
-    y,
+    ({y, scale}) => Math.abs(
+      (document.querySelector(".inspect-outline").getBoundingClientRect().y - y) / scale + 20,
+    ) < 1,
+    {y, scale},
   );
   console.log(
     "scroll to outline",
@@ -232,10 +240,14 @@ test("scroll, motion, route identity and disconnected agent", async (t) => {
   );
   await frame.locator("#scroll").evaluate((el) => (el.scrollTop = 70));
   await page.waitForFunction(
-    () => document.querySelector(".inspect-outline")?.style.height === "14px",
+    scale => Math.abs(
+      document.querySelector(".inspect-outline")?.getBoundingClientRect().height / scale - 14,
+    ) < 0.1,
+    scale,
   );
   await frame.locator("#scroll").evaluate((el) => (el.scrollTop = 20));
   await item.evaluate((el) => (el.style.animation = "spin 5s infinite"));
+  await page.getByText("Layout evidence", { exact: true }).click();
   await page.getByText(/Motion · transform/).waitFor();
   const old = await ask("get_view_context");
   await item.evaluate(() => history.pushState({}, "", "?secret=never-forward"));
@@ -543,4 +555,21 @@ test("active tab signals, focus, transformed fixed geometry and unknown business
   await tab.evaluate((el) => (el.hidden = true));
   await page.locator(".inspect-outline").waitFor({ state: "detached" });
   assert.equal(await ask("get_selection"), null);
+});
+
+test("one late source-invalidated reply cannot satisfy a new request", async () => {
+  const channel = inspectionChannel();
+  const first = channel.ask("s","get_selection");
+  const old = await channel.exchange("s","poll");
+  channel.reset(true);
+  await assert.rejects(first, /STALE_TARGET/);
+  const next = channel.ask("s","get_selection");
+  const active = await channel.exchange("s","poll");
+  const late = JSON.stringify({request:old.request,value:null});
+  await assert.rejects(channel.exchange("other",late),/STALE_TARGET/);
+  // Only the authenticated HTTP adapter acknowledges this first retired response.
+  await assert.rejects(channel.exchange("s",late),e=>e.reason==="STALE_TARGET"&&e.retired===true);
+  await assert.rejects(channel.exchange("s",late),e=>e.reason==="STALE_TARGET"&&!e.retired);
+  await channel.exchange("s",JSON.stringify({request:active.request,value:null}));
+  assert.equal(await next,null);
 });

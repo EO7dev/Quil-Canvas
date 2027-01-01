@@ -26,12 +26,15 @@ import {
   ChartNoAxesCombined,
   Target,
   PiggyBank,
+  Split,
   Settings,
   Menu,
   ArrowDownLeft,
 } from "lucide-react";
 import { installOrbit } from "./fixtures";
 import { Flows, initial, money, Modal } from "./flows";
+import { SplitBill } from "./SplitBill";
+import "./split-bill.css";
 const pages = {
   "/": ["Overview", LayoutDashboard],
   "/transactions": ["Transactions", ArrowLeftRight],
@@ -42,6 +45,7 @@ const pages = {
   "/budgets": ["Budgets", Target],
   "/savings": ["Savings", PiggyBank],
   "/analytics": ["Analytics", ChartNoAxesCombined],
+  "/split": ["Split a bill", Split],
   "/settings": ["Settings", Settings],
 };
 function Balance({ model }) {
@@ -419,7 +423,9 @@ function App() {
               </a>
             )}
           </div>
-          {current === "/" ? (
+          {current === "/split" ? (
+            <SplitBill model={model} edit={edit} scene={active} />
+          ) : current === "/" ? (
             <>
               <div className="panels" data-quil-layer="Overview panels">
                 <Balance model={model} />
